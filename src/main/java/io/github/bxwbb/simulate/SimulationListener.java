@@ -24,9 +24,18 @@ public interface SimulationListener {
     default void onSay(String message, SourceLocation location) {
     }
 
+    /** 带 Java 版 § 格式码样式的聊天文本；默认退化为可见纯文本。 */
+    default void onFormattedSay(FormattedText message, SourceLocation location) {
+        onSay(message.plain(), location);
+    }
+
     /** tellraw 的文本组件被提取为纯文本后的输出；默认与 say 共用聊天输出。 */
     default void onTellraw(String targets, String message, SourceLocation location) {
         onSay(message, location);
+    }
+
+    default void onFormattedTellraw(String targets, FormattedText message, SourceLocation location) {
+        onFormattedSay(message, location);
     }
 
     default void onData(String path, NbtTag value, SourceLocation location) {

@@ -6,6 +6,7 @@ import io.github.bxwbb.debug.DebugSession;
 import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.debug.StopInfo;
 import io.github.bxwbb.simulate.ExecuteTrace;
+import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.CommandInvocationPredictor;
 import io.github.bxwbb.debug.StorageMutation;
 import io.github.bxwbb.debug.TerminationInfo;
@@ -88,6 +89,7 @@ public final class EmacsSession {
     private int debugOriginLeftColumn;
     private int debugOriginGoalColumn;
     private final List<String> debugOutputLines = new ArrayList<>();
+    private final List<FormattedText> debugFormattedOutputLines = new ArrayList<>();
     private final List<String> pendingDebugOutputs = new ArrayList<>();
     private final Map<SourceLineKey, List<String>> debugLineSummaries = new HashMap<>();
     private final Map<SourceLineKey, List<StorageMutation>> debugLineStorageMutations = new HashMap<>();
@@ -790,7 +792,8 @@ public final class EmacsSession {
             return;
         }
         SimulationRunner.Result result = SimulationRunner.run(mainFile);
-        EditorBuffer reportBuffer = EditorBuffer.output(SimulationRunner.OUTPUT_BUFFER_NAME, result.bufferText());
+            EditorBuffer reportBuffer = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
+                    result.bufferText(), result.styledLines());
         installOutputBuffer(outputTarget, reportBuffer);
 
         if (result.fatalMessage() != null) {
@@ -877,6 +880,7 @@ public final class EmacsSession {
         debugOriginLeftColumn = selected.leftColumn;
         debugOriginGoalColumn = selected.goalColumn;
         debugOutputLines.clear();
+        debugFormattedOutputLines.clear();
         pendingDebugOutputs.clear();
         debugLineSummaries.clear();
         debugLineStorageMutations.clear();
@@ -894,8 +898,8 @@ public final class EmacsSession {
         debugFatalMessage = null;
         debugReportDirty = false;
         clearDebugHighlight();
-        EditorBuffer initialReport = EditorBuffer.output(
-                SimulationRunner.OUTPUT_BUFFER_NAME, buildDebugReportText());
+        EditorBuffer initialReport = EditorBuffer.outputFormatted(
+                SimulationRunner.OUTPUT_BUFFER_NAME, buildDebugReportText(), buildDebugReportLines());
         installOutputBuffer(target, initialReport);
         if (outputBuffer != initialReport) {
             return;
@@ -933,31 +937,40 @@ public final class EmacsSession {
             debugPackRoot = null;
             debugFatalMessage = detailOf(exception);
             debugPhase = "failed: " + debugFatalMessage;
-            debugOutputLines.add("[错误] 调试启动失败：" + debugFatalMessage);
+            addDebugOutputLine(FormattedText.plain("[错误] 调试启动失败：" + debugFatalMessage));
             refreshDebugReport();
             message = "Debug simulation failed to start: " + debugFatalMessage;
         }
     }
 
+    private void addDebugOutputLine(FormattedText line) {
+        debugOutputLines.add(line.plain());
+        debugFormattedOutputLines.add(line);
+    }
+
+    private List<FormattedText> buildDebugReportLines() {
+        List<FormattedText> lines = new ArrayList<>();
+        lines.add(FormattedText.plain("RedTrace debug simulation"));
+        lines.add(FormattedText.plain("File: "
+                + (debugMainFile == null ? "" : debugMainFile.toAbsolutePath().normalize())));
+        lines.add(FormattedText.plain("Status: " + debugPhase));
+        if (!"running".equals(debugPhase) && !"paused".equals(debugPhase)) {
+            lines.add(FormattedText.plain("Commands: " + debugExecutedCommands
+                    + "  Failed: " + debugFailedCommands));
+        }
+        lines.add(FormattedText.plain(""));
+        if (debugOutputLines.isEmpty()) {
+            lines.add(FormattedText.plain(("running".equals(debugPhase) || "paused".equals(debugPhase))
+                    ? "(no output yet)" : "(no chat or data output)"));
+        } else {
+            lines.addAll(debugFormattedOutputLines);
+        }
+        return List.copyOf(lines);
+    }
+
     private String buildDebugReportText() {
         StringBuilder text = new StringBuilder();
-        text.append("RedTrace debug simulation\n");
-        text.append("File: ").append(debugMainFile == null ? "" : debugMainFile.toAbsolutePath().normalize())
-                .append('\n');
-        text.append("Status: ").append(debugPhase).append('\n');
-        if (!"running".equals(debugPhase) && !"paused".equals(debugPhase)) {
-            text.append("Commands: ").append(debugExecutedCommands)
-                    .append("  Failed: ").append(debugFailedCommands).append('\n');
-        }
-        text.append('\n');
-        if (debugOutputLines.isEmpty()) {
-            text.append(("running".equals(debugPhase) || "paused".equals(debugPhase))
-                    ? "(no output yet)\n" : "(no chat or data output)\n");
-        } else {
-            for (String line : debugOutputLines) {
-                text.append(line).append('\n');
-            }
-        }
+        for (FormattedText line : buildDebugReportLines()) text.append(line.plain()).append('\n');
         return text.toString();
     }
 
@@ -967,7 +980,8 @@ public final class EmacsSession {
                 || !WindowLayout.contains(windowTree, outputWindow)) {
             return;
         }
-        EditorBuffer report = EditorBuffer.output(SimulationRunner.OUTPUT_BUFFER_NAME, buildDebugReportText());
+        EditorBuffer report = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
+                buildDebugReportText(), buildDebugReportLines());
         outputWindow.buffer = report;
         outputBuffer = report;
         int lastLine = Math.max(0, report.lineCount() - 1);
@@ -993,19 +1007,20 @@ public final class EmacsSession {
                 }
                 case DebugEvent.Stopped stopped -> handleDebugStopped(stopped.info());
                 case DebugEvent.Chat chat -> {
-                    String line = "[聊天] " + chat.message();
-                    debugOutputLines.add(line);
-                    pendingDebugOutputs.add(line);
+                    FormattedText formatted = (chat.formatted() == null
+                            ? FormattedText.fromLegacy(chat.message()) : chat.formatted()).prefix("[聊天] ");
+                    addDebugOutputLine(formatted);
+                    pendingDebugOutputs.add(formatted.plain());
                     debugReportDirty = true;
                 }
                 case DebugEvent.Data data -> {
                     String line = "[数据] " + data.path() + " = " + data.value().toSnbt();
-                    debugOutputLines.add(line);
+                    addDebugOutputLine(FormattedText.plain(line));
                     pendingDebugOutputs.add(line);
                     debugReportDirty = true;
                 }
                 case DebugEvent.Error error -> {
-                    debugOutputLines.add("[错误] " + error.message());
+                    addDebugOutputLine(FormattedText.plain("[错误] " + error.message()));
                     debugReportDirty = true;
                 }
                 case DebugEvent.Command command -> {
@@ -1479,11 +1494,11 @@ public final class EmacsSession {
         debugFailedCommands = info.failedCommands();
         if (info.cancelled()) {
             debugPhase = "cancelled";
-            debugOutputLines.add("[中止] 调试会话已取消");
+            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消"));
         } else if (info.error() != null) {
             debugFatalMessage = detailOf(info.error());
             debugPhase = "failed: " + debugFatalMessage;
-            debugOutputLines.add("[错误] 调试模拟失败：" + debugFatalMessage);
+            addDebugOutputLine(FormattedText.plain("[错误] 调试模拟失败：" + debugFatalMessage));
         } else {
             debugPhase = debugFailedCommands > 0 ? "finished with errors" : "finished";
         }
@@ -1529,7 +1544,7 @@ public final class EmacsSession {
         debugPackRoot = null;
         if (forExit && outputWindow != null && outputBuffer != null) {
             debugPhase = "cancelled";
-            debugOutputLines.add("[中止] 调试会话已取消");
+            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消"));
             refreshDebugReport();
         }
     }

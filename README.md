@@ -335,6 +335,17 @@ tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 
 `color`、`bold`、`italic`、`underlined`、`strikethrough`、`obfuscated`、`font`、`insertion`、`clickEvent`/`click_event`、`hoverEvent`/`hover_event` 等只影响视觉效果或交互的字段会被解析接受但忽略；RedTrace 仍只输出纯文本。未知组件类型会产生命令错误。组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法。`tellraw` 与 `say` 的输出都通过 `[聊天]` 标签展示（批处理 CLI 和 `C-c C-r` 结果窗口均如此）。
 
+### Java 版格式化代码
+
+`say` 和 `tellraw` 的可见文本支持 **Minecraft Java 版**的传统 `§` 格式化代码，并会把代码从可见文本中剥离、转为终端 ANSI 样式：
+
+- 颜色：`§0`–`§9`、`§a`–`§f`；`§x§R§R§G§G§B§B` 六位 RGB 颜色
+- `§k` 混淆（保留原文，终端报告使用闪烁样式，是否闪烁由终端决定）
+- `§l` 粗体、`§m` 删除线、`§n` 下划线、`§o` 斜体
+- `§r` 重置颜色和全部格式
+
+遵循 Java 版语义：颜色码只改变颜色，**不会清除**已有的粗体/斜体等格式，必须用 `§r` 显式重置。只实现 Java 版代码；基岩版独有的代码（如 `§g`）不会被识别为格式码，而是作为原字符保留在可见文本中。批处理 CLI 与编辑器右侧输出窗口会渲染这些 ANSI 样式；源窗口的内联调试摘要显示去掉代码后的可见文本。
+
 ### `data`
 
 ```mcfunction

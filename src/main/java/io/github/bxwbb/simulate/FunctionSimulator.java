@@ -532,7 +532,7 @@ public final class FunctionSimulator {
 
     private CommandResult executeSay(McFunctionParser.Com_sayContext say, CommandCall call) {
         String message = say.MESSAGE() == null ? "" : say.MESSAGE().getText().stripLeading();
-        listener.onSay(message, call.location());
+        listener.onFormattedSay(FormattedText.fromLegacy(message), call.location());
         return CommandResult.success(1);
     }
 
@@ -581,8 +581,8 @@ public final class FunctionSimulator {
         } catch (IllegalArgumentException exception) {
             throw new CommandExecutionException("tellraw 的 JSON 文本组件无效：" + messageOf(exception));
         }
-        listener.onTellraw(targets,
-                TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard()),
+        listener.onFormattedTellraw(targets, FormattedText.fromLegacy(
+                        TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard())),
                 call.location());
         return CommandResult.success(1);
     }

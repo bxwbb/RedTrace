@@ -3,6 +3,7 @@ package io.github.bxwbb.debug;
 import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.ExecuteTrace;
+import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.storage.NbtTag;
 
@@ -22,7 +23,16 @@ public sealed interface DebugEvent permits DebugEvent.Started, DebugEvent.Resume
     record Stopped(DebugSession session, StopInfo info) implements DebugEvent {
     }
 
-    record Chat(DebugSession session, String message, SourceLocation location) implements DebugEvent {
+    record Chat(DebugSession session, String message, SourceLocation location,
+                FormattedText formatted) implements DebugEvent {
+        public Chat {
+            formatted = formatted == null ? FormattedText.fromLegacy(message) : formatted;
+            message = formatted.plain();
+        }
+
+        public Chat(DebugSession session, String message, SourceLocation location) {
+            this(session, message, location, FormattedText.fromLegacy(message));
+        }
     }
 
     /** data get 的输出；value 是事件创建时的深拷贝。 */

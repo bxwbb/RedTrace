@@ -4,6 +4,7 @@ import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.ExecuteTrace;
+import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.PredicateEvaluator;
@@ -857,9 +858,14 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
 
     @Override
     public void onSay(String message, SourceLocation location) {
+        onFormattedSay(FormattedText.fromLegacy(message), location);
+    }
+
+    @Override
+    public void onFormattedSay(FormattedText message, SourceLocation location) {
         synchronized (lock) {
             if (!abortRequested) {
-                publishLocked(new DebugEvent.Chat(this, message, location));
+                publishLocked(new DebugEvent.Chat(this, message.plain(), location, message));
             }
         }
     }

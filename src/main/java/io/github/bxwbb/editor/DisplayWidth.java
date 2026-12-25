@@ -1,5 +1,7 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.simulate.FormattedText;
+
 import org.jline.utils.WCWidth;
 
 import java.util.ArrayList;
@@ -194,6 +196,28 @@ final class DisplayWidth {
             default -> "";
         };
         return "\u001b[0m" + code;
+    }
+
+    /** 渲染带 Java 格式码样式的只读报告行，按显示宽度截断或补齐。 */
+    static String renderFormatted(FormattedText line, int width) {
+        if (width <= 0) return "";
+        if (line.spans().isEmpty()) return renderRange(line.plain(), 0, width);
+        StringBuilder out = new StringBuilder(width);
+        FormattedText.Style active = FormattedText.Style.DEFAULT;
+        int used = 0;
+        for (Glyph glyph : layout(line.plain())) {
+            if (used + glyph.width() > width) break;
+            FormattedText.Style style = line.styleAt(glyph.sourceOffset());
+            if (!style.equals(active)) {
+                out.append(style.ansiSequence());
+                active = style;
+            }
+            out.append(glyph.text());
+            used += glyph.width();
+        }
+        if (!active.isDefault()) out.append(FormattedText.Style.DEFAULT.ansiSequence());
+        if (used < width) out.append(" ".repeat(width - used));
+        return out.toString();
     }
 
     /** 不带 ANSI 的纯文本，按显示宽度截断或补空格到 width。 */

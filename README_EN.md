@@ -275,6 +275,17 @@ The target selector is accepted but ignored. RedTrace extracts visible plain tex
 
 Visual/interaction fields such as `color`, `bold`, `italic`, `underlined`, `strikethrough`, `obfuscated`, `font`, `insertion`, `clickEvent`/`click_event` and `hoverEvent`/`hover_event` are parsed but ignored; RedTrace still outputs plain text only. Unknown component types produce a command error. Components use the same parser as SNBT, so single-quoted/unquoted keys are also accepted. `say` and `tellraw` both appear as `[聊天]`.
 
+### Java Edition formatting codes
+
+Visible text from `say` and `tellraw` supports **Minecraft: Java Edition** legacy `§` formatting codes. Codes are stripped from the visible text and converted to terminal ANSI styles:
+
+- Colors: `§0`–`§9`, `§a`–`§f`; `§x§R§R§G§G§B§B` six-digit RGB colors
+- `§k` obfuscated (keeps the original characters and sets the terminal blink style; actual blinking depends on the terminal)
+- `§l` bold, `§m` strikethrough, `§n` underline, `§o` italic
+- `§r` resets color and all formatting
+
+Java semantics are followed: a color code changes only the color and **does not clear** existing bold/italic formatting; use `§r` to reset explicitly. Only Java Edition codes are implemented. Bedrock-only codes such as `§g` are not recognized as formatting codes and remain as literal characters in the visible text. The batch CLI and the editor's right-hand output window render these ANSI styles; inline debug summaries in the source window show the visible text with codes removed.
+
 ### `data`
 
 ```mcfunction

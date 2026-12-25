@@ -5,6 +5,7 @@ import io.github.bxwbb.parser.FunctionParseException;
 import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.FunctionSimulator;
+import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.SimulationLimitException;
 import io.github.bxwbb.simulate.SimulationListener;
@@ -216,7 +217,12 @@ public final class BatchMain {
 
         @Override
         public void onSay(String message, SourceLocation location) {
-            out.println("[聊天] " + message);
+            onFormattedSay(FormattedText.fromLegacy(message), location);
+        }
+
+        @Override
+        public void onFormattedSay(FormattedText message, SourceLocation location) {
+            out.println("[聊天] " + message.toAnsi());
         }
 
         @Override

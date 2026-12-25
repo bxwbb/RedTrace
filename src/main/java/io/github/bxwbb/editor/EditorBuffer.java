@@ -1,5 +1,7 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.simulate.FormattedText;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -29,6 +31,7 @@ public final class EditorBuffer {
     private final boolean bom;
     private final boolean readOnly;
     private boolean modified;
+    private List<FormattedText> formattedLines = List.of();
 
     private static final Comparator<Entry> ENTRY_ORDER = Comparator
             .comparing((Entry entry) -> !entry.directory())
@@ -63,6 +66,17 @@ public final class EditorBuffer {
         String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
         return new EditorBuffer(null, displayName, List.of(normalized.split("\n", -1)), false,
                 List.of(), "\n", false, true);
+    }
+
+    /** 只读报告缓冲区，同时保留每行的终端样式区间。 */
+    public static EditorBuffer outputFormatted(String displayName, String text, List<FormattedText> styledLines) {
+        EditorBuffer buffer = output(displayName, text);
+        buffer.formattedLines = styledLines == null ? List.of() : List.copyOf(styledLines);
+        return buffer;
+    }
+
+    FormattedText formattedLine(int index) {
+        return index >= 0 && index < formattedLines.size() ? formattedLines.get(index) : null;
     }
 
     public static EditorBuffer open(Path path) throws IOException {

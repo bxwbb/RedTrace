@@ -327,6 +327,11 @@ public final class EmacsRenderer {
         if (window.buffer.isMcFunction()) {
             return gutter + DisplayWidth.renderRange(text, 0, textColumns, styles);
         }
+        var formattedLine = window.buffer.formattedLine(bufferLine);
+        if (formattedLine != null) {
+            return gutter + DisplayWidth.renderFormatted(
+                    formattedLine.substring(segment.start(), segment.end()), textColumns);
+        }
         return gutter + DisplayWidth.renderRange(text, 0, textColumns);
     }
 

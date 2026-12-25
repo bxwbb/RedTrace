@@ -1334,4 +1334,14 @@ class FunctionSimulatorTest {
                 "1 | 2"), run.recorder().says);
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
     }
+
+    @Test
+    void sayAndTellrawStripJavaFormattingCodesButNotBedrockOnlyCodes() throws IOException {
+        Run run = run("""
+                say §c红色 §l粗体§r 普通 §g金色
+                tellraw @s {"text":"§aGreen","extra":[{"text":"§l Bold"}]}
+                """);
+        assertEquals(List.of("红色 粗体 普通 §g金色", "Green Bold"), run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
 }

@@ -5,6 +5,7 @@ import io.github.bxwbb.parser.FunctionParseException;
 import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.FunctionSimulator;
+import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.SimulationLimitException;
 import io.github.bxwbb.simulate.SimulationListener;
@@ -22,7 +23,7 @@ final class SimulationRunner {
     static final String OUTPUT_BUFFER_NAME = "*RedTrace Output*";
 
     record Result(String bufferText, boolean success, long executedCommands, long failedCommands,
-                  String fatalMessage) {
+                  String fatalMessage, List<FormattedText> styledLines) {
     }
 
     private SimulationRunner() {
@@ -30,25 +31,33 @@ final class SimulationRunner {
 
     static Result run(Path mainFile) {
         List<String> outputLines = new ArrayList<>();
+        List<FormattedText> styledOutputLines = new ArrayList<>();
         FunctionSimulator simulator = new FunctionSimulator(
                 new MinecraftContext(), mainFile, null,
                 new SimulationListener() {
                     @Override
                     public void afterCommand(CommandCall call, CommandResult result) {
                         if (result.error() != null) {
-                            outputLines.add("[错误] " + call.location() + " | " + result.error());
+                            String line = "[错误] " + call.location() + " | " + result.error();
+                            outputLines.add(line);
+                            styledOutputLines.add(FormattedText.plain(line));
                         }
                     }
 
                     @Override
-                    public void onSay(String message, io.github.bxwbb.simulate.SourceLocation location) {
-                        outputLines.add("[聊天] " + message);
+                    public void onFormattedSay(FormattedText message,
+                                               io.github.bxwbb.simulate.SourceLocation location) {
+                        FormattedText line = message.prefix("[聊天] ");
+                        outputLines.add(line.plain());
+                        styledOutputLines.add(line);
                     }
 
                     @Override
                     public void onData(String path, NbtTag value,
                                        io.github.bxwbb.simulate.SourceLocation location) {
-                        outputLines.add("[数据] " + path + " = " + value.toSnbt());
+                        String line = "[数据] " + path + " = " + value.toSnbt();
+                        outputLines.add(line);
+                        styledOutputLines.add(FormattedText.plain(line));
                     }
                 },
                 SimulationOptions.defaults());
@@ -59,17 +68,25 @@ final class SimulationRunner {
         } catch (FunctionParseException exception) {
             fatalMessage = "语法错误";
             for (Diagnostic diagnostic : exception.getDiagnostics()) {
-                outputLines.add("[错误] " + diagnostic);
+                String line = "[错误] " + diagnostic;
+                outputLines.add(line);
+                styledOutputLines.add(FormattedText.plain(line));
             }
         } catch (SimulationLimitException exception) {
             fatalMessage = detailOf(exception);
-            outputLines.add("[中止] " + fatalMessage);
+            String line = "[中止] " + fatalMessage;
+            outputLines.add(line);
+            styledOutputLines.add(FormattedText.plain(line));
         } catch (UncheckedIOException exception) {
             fatalMessage = detailOf(exception);
-            outputLines.add("[错误] " + fatalMessage);
+            String line = "[错误] " + fatalMessage;
+            outputLines.add(line);
+            styledOutputLines.add(FormattedText.plain(line));
         } catch (RuntimeException exception) {
             fatalMessage = detailOf(exception);
-            outputLines.add("[错误] 模拟运行失败：" + fatalMessage);
+            String line = "[错误] 模拟运行失败：" + fatalMessage;
+            outputLines.add(line);
+            styledOutputLines.add(FormattedText.plain(line));
         }
 
         long executed = simulator.getExecutedCommandCount();
@@ -78,20 +95,20 @@ final class SimulationRunner {
         String status = fatalMessage != null ? "aborted: " + fatalMessage
                 : failed > 0 ? "completed with errors" : "OK";
 
-        StringBuilder text = new StringBuilder();
-        text.append("RedTrace simulation run\n");
-        text.append("File: ").append(mainFile.toAbsolutePath().normalize()).append('\n');
-        text.append("Status: ").append(status).append('\n');
-        text.append("Commands: ").append(executed).append("  Failed: ").append(failed).append('\n');
-        text.append('\n');
+        List<FormattedText> reportLines = new ArrayList<>();
+        reportLines.add(FormattedText.plain("RedTrace simulation run"));
+        reportLines.add(FormattedText.plain("File: " + mainFile.toAbsolutePath().normalize()));
+        reportLines.add(FormattedText.plain("Status: " + status));
+        reportLines.add(FormattedText.plain("Commands: " + executed + "  Failed: " + failed));
+        reportLines.add(FormattedText.plain(""));
         if (outputLines.isEmpty()) {
-            text.append("(no chat or data output)\n");
+            reportLines.add(FormattedText.plain("(no chat or data output)"));
         } else {
-            for (String line : outputLines) {
-                text.append(line).append('\n');
-            }
+            reportLines.addAll(styledOutputLines);
         }
-        return new Result(text.toString(), success, executed, failed, fatalMessage);
+        StringBuilder text = new StringBuilder();
+        for (FormattedText line : reportLines) text.append(line.plain()).append('\n');
+        return new Result(text.toString(), success, executed, failed, fatalMessage, List.copyOf(reportLines));
     }
 
     private static String detailOf(Throwable exception) {
