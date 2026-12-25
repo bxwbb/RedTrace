@@ -1,0 +1,483 @@
+# RedTrace
+
+[中文](README.md) | **English**
+
+RedTrace is a **Minecraft: Java Edition `.mcfunction` simulator written in Java**. It runs without launching the game: it reads function files directly, maintains `storage` in memory, and interprets a documented subset of commands. It is intended for validating data transformations, conditions, function calls and macro expansion in data packs.
+
+It has three entry points:
+
+- `ConsoleMain`: an **Emacs-style, multi-window terminal editor** with Dired, syntax highlighting, relative line numbers, soft wrap, breakpoints, step-by-step debugging and interactive execution traces.
+- An embeddable **debugger API** (`DebugSession`) for NeoForge mods or other JVM applications.
+- The original **batch CLI** (`BatchMain`).
+
+> RedTrace implements an explicit command subset. It is not a Minecraft server and cannot load real worlds. See [Supported commands](#supported-commands) and [Differences and limitations](#differences-and-limitations).
+
+## Quick start
+
+Requirements: JDK 21. The repository includes the Gradle wrapper.
+
+```powershell
+# Open the Emacs-style full-screen editor in a real interactive terminal
+.\gradlew.bat run --args="examples/hello.mcfunction"
+
+# Build the runnable fat jar
+.\gradlew.bat shadowJar
+java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+
+# Batch runner (minimal example / complete traced example)
+.\gradlew.bat runBatch --args="examples/hello.mcfunction"
+java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+
+# Tests
+.\gradlew.bat test
+```
+
+On Linux/macOS use `./gradlew` and `/` path separators.
+
+[examples/pack](examples/pack) demonstrates a real data-pack layout. When a file is passed directly, RedTrace infers the data-pack root from the nearest parent `data` directory, so calls such as `function demo:lib/announce` resolve automatically.
+
+## Emacs-style console editor
+
+[ConsoleMain.java](src/main/java/io/github/bxwbb/cli/ConsoleMain.java) opens a multi-window editor in a single terminal. The mode line is at the bottom of each window and the globally shared echo area/minibuffer is the last terminal row.
+
+Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
+
+```powershell
+java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.0-cli-all.jar --help
+```
+
+### Key bindings
+
+| Key | Action |
+| --- | --- |
+| `C-x C-f` | Find a file or directory; `Tab` completes paths in the minibuffer |
+| `C-x C-s` / `C-x s` | Save the current file (plain `C-s` is not save) |
+| `C-x C-w` | Write to another file |
+| `C-x C-c` | Quit; asks `yes` / `no` if there are unsaved changes |
+| `C-x space` | Toggle a breakpoint on the current `.mcfunction` line |
+| `C-x 2` / `C-x 3` | Split the selected window below / to the right |
+| `C-x o` | Select the next window |
+| `C-x 0` / `C-x 1` | Delete the selected window / keep only the selected window |
+| `C-x ^` / `C-x -` | Grow / shrink the selected window vertically |
+| `C-x }` / `C-x {` | Widen / narrow the selected window |
+| `C-x +` | Balance all windows |
+| `C-c C-r` | Run the saved `.mcfunction` and show output on the right; debug mode runs with breakpoints |
+| `C-c s` | Step over while paused |
+| `C-c i` | Step into while paused |
+| `C-c C-n` / `C-c n` | Continue to the next breakpoint or completion |
+| `C-c C-d` | Enter debug mode (`-- DEBUG --`) |
+| `C-c C-q` | Leave debug mode and cancel the active debug session |
+| `C-f` / `C-b` | Move forward / backward one character |
+| `C-n` / `C-p` | Move down / up a line |
+| `C-a` / `C-e` | Beginning / end of line |
+| `M-f` / `M-b` | Move forward / backward one word |
+| `M-<` / `M->` | Beginning / end of buffer |
+| `C-v` / `M-v` | Page down / up |
+| `C-l` | Recenter the current line |
+| `C-g` | Cancel a prefix or minibuffer prompt |
+| Arrow keys, `Home` / `End`, `PageUp` / `PageDown` | Equivalent cursor and page movement |
+| `Enter` | Newline in text buffers; open a file/directory in Dired; toggle tree nodes while debugging |
+| `Backspace` / `Delete` / `C-d` | Delete adjacent text or join lines |
+
+`M-` means `Esc` followed by the key. `C-c` is a command prefix and is not an exit or SIGINT key in the editor. The echo area lists available second keys after `C-x` or `C-c`.
+
+### Windows
+
+An Emacs **window** here is a viewport inside the terminal, not an operating-system window.
+
+- `C-x 2` splits below and `C-x 3` splits to the right; the new window is selected and initially shows the same buffer with its own cursor and scroll state.
+- `C-x o` cycles windows in layout order. `C-x 0` deletes the selected window; `C-x 1` keeps only it.
+- `C-x ^`, `C-x -`, `C-x }`, `C-x {` resize by one row/column; `C-x +` restores equal 50/50 splits.
+- Adjacent windows are separated by one-row/one-column box-drawing lines with dark gray styling.
+- Minimum sizes prevent unusable splits. An overly small terminal collapses to the selected window with a message.
+- Window deletion/replacement refuses to discard the only view of a modified buffer.
+- `C-x C-f` and Dired affect only the selected window. Shared buffers share modification state but have independent cursors and scrolling.
+
+### Editing, saving and display
+
+- UTF-8 saving preserves the original BOM and LF/CRLF/CR line endings when possible; save errors leave the modified state intact.
+- `C-x C-w` prompts before overwriting an existing different file and migrates breakpoints to the new path.
+- Characters, wide characters, tabs and control characters are rendered with display-width awareness. Control/escape characters cannot inject terminal sequences.
+- **Relative line numbers** follow Emacs style: the cursor's logical line shows its absolute line number, highlighted with an **orange background and bold white text**; other lines show their distance from the cursor line.
+- **Soft wrapping** wraps long source lines at the current window width. Wrapped rows preserve syntax highlighting and the current-line highlight; continuation rows keep blank line-number/marker gutters. Cursor visibility scrolling accounts for wrapped rows, inline summaries and trees.
+- `.mcfunction` syntax highlighting is Catppuccin Mocha-inspired: command names blue, subcommands/keywords purple, strings green, numbers peach, comments gray-purple and macro parameters yellow.
+- Every `.mcfunction` line that actually contains a function invocation has a green **`ƒ`** marker in the left gutter. This covers direct `function`, `execute ... run function`, `execute if/unless function`, and `return run function`. The marker is separate from breakpoint dots and the yellow pause arrow, and does not disappear when the command is horizontally scrolled or cropped.
+- Directories use a simplified Dired: `../` appears first, directories sort before files, `Enter` opens a file/enters a directory, and `^` goes to the parent. Marking, renaming, deleting and searching are not implemented.
+
+The main editor currently has no undo/redo, region selection, clipboard operations, incremental search or configurable window-layout persistence.
+
+## Debugging
+
+### Breakpoints
+
+- Move to a line in a `.mcfunction` buffer and press `C-x space` to toggle a breakpoint. Breakpoint rows show a pink/red `●`; the echo area reports `Breakpoint set at file:line` or `Breakpoint cleared at ...`.
+- Breakpoints are stored by normalized absolute file path and 1-based line number. They survive editing operations that shift lines, Save As migration, and editor restarts.
+- Default persistent file:
+  - Windows: `%APPDATA%\RedTrace\breakpoints.properties`
+  - Other systems: `~/.redtrace/RedTrace/breakpoints.properties`
+- Override with `-Dredtrace.breakpoints.file=...`.
+- `C-c C-r` in debug mode snapshots the current breakpoints into the debug session. Breakpoints can also be changed while a session is paused or running.
+- Breakpoint toggles are persisted immediately. Inserting/deleting lines adjusts saved line numbers; malformed config entries are ignored.
+
+### Running and stepping
+
+- `C-c C-d` enters debug mode; `C-c C-r` starts the saved `.mcfunction` asynchronously with breakpoints and leaves focus in the source window. Output goes to the read-only `*RedTrace Output*` window on the right.
+- `C-c C-n` continues to the next breakpoint/completion. The yellow pause arrow, blue highlight and inline summary disappear while running.
+- Ordinary breakpoint/step pauses happen **after** the command executes, so the inline summary describes the command just executed.
+- A breakpoint on a function-invoking line pauses **before** the call, so you can decide whether to enter it.
+- `C-c i` steps into a called function and opens its `.mcfunction`; `execute ... run function` and `return run function` are supported too. The caller buffer and cursor are restored when debugging ends.
+- `C-c s` is step over. When the next executable command does not call a function, step over and step into behave the same.
+- When the next executable command **will call a function**, `C-c s` asks before executing it:
+
+```text
+Next line calls a function: i Into  s Over  (C-g Cancel)
+```
+
+  - `i` / `C-c i`: step into
+  - `s` / `C-c s`: step over; execute the whole function without pausing inside it
+  - `C-g` / `Esc`: cancel and restore the previous paused state
+  - While the prompt is open, arrows, `PageUp`/`PageDown`, `C-n`/`C-p`/`C-f`/`C-b`/`C-a`/`C-e`/`C-v` remain available for cursor/tree navigation, and `Enter` still toggles tree nodes. The prompt stays visible.
+- `C-c s` prediction is read-only and respects current storage, scoreboard and execute conditions:
+  - `execute ... run function` with a false `if`/`unless` condition does not prompt because the function will not run.
+  - Deterministic conditions (`data storage`, `predicate`, `score`, multiple conditions, `store`, nested execute) are evaluated against a snapshot without side effects.
+  - When the next command is an `execute ... run function` with deterministic conditions and those conditions pass, pressing `C-c s` first shows a read-only **execute condition preview tree** on that line, then displays the step prompt. Cancel restores the previous line and trace.
+  - Conditions using `if/unless function` or random providers are not pre-evaluated; a conservative confirmation is shown instead.
+
+### Inline execution summaries and trees
+
+Only the current paused line is highlighted, with its inline execution summary and trees shown below it. Previous summaries are cleared on the next stop; text/files are never modified by summaries.
+
+- A pale blue block contains a blank line, summary lines, a blank line, and interactive trees. The yellow `▸` pause arrow is at the left gutter, alongside the pink breakpoint dot if present.
+- Summaries include chat (`say`/`tellraw`), `data get`, storage changes, command errors, function call/completion and failures.
+- Storage mutation rows show **old value → new value**, including `(不存在) → new value` for newly created keys/containers and red highlighting for changed rows. The storage tree includes `存储 → storage IDs → children` and a scoreboard node when objectives exist.
+- **execute execution tree**: every executed `execute` command adds a tree under the paused line showing the overall result, each `if`/`unless` subcommand and its result, detailed checks, stores, and the `run` command/result. For example:
+
+```text
+▾ {} execute 执行结果：成功，result=1
+  ├ ▾ {} unless 子命令：通过
+  │   ├ "" NBT 存储：minecraft:__memory__
+  │   ├ "" 匹配模式：{break_0:1}
+  │   └ "" 匹配结果：result=0
+  └ ▾ {} run 子命令
+      ├ ▾ {} 数值提供器计算树：整数 → 5
+      │   └ ▾ {} add：整数求和
+      ...
+      ├ "" 运行命令：data modify storage minecraft:__memory__ ...
+      └ "" 执行结果：成功，result=1
+```
+
+- **Predicate trace tree**: recursive details for `all_of`, `any_of`, `inverted`, `int_value_check`, `float_value_check`, `storage`, `random_chance`, `entity_scores`, and `weather_check` predicates. Value providers in predicates show their type, inputs, intermediate values and result.
+- **Numeric provider computation tree**: `compute default ...` and `data modify ... set compute default ...` show a recursive tree of the provider expression, including constants, storage values, arithmetic nodes, inputs, results and nested providers. This tree also appears inside an `execute ... run data modify ...` trace.
+- `run` command text is sliced from the original input character stream, so user spacing and formatting are preserved.
+- Storage/scoreboard/execute/numeric-provider trees use the same interactive tree widget: `C-n`/`C-p` or up/down select nodes; `Enter` expands/collapses branches; `C-b`/`C-f` or left/right move among expandable nodes; trees scroll with selection.
+- The tree and summary block participates in viewport scrolling; moving the cursor keeps it visible on screen, including wrapped source rows.
+
+### Debug output window
+
+- `*RedTrace Output*` is a read-only virtual buffer with no file, modification state or persistence. The selected/source window remains focused.
+- `C-c C-r` in normal mode runs once synchronously using a fresh `MinecraftContext`, ignores breakpoints and does not pause. In debug mode it runs asynchronously with breakpoints.
+- Repeated runs reuse and refresh the right-hand output window. If it was closed/replaced or there is insufficient space, RedTrace recreates it or reports an error.
+- Reports start with `RedTrace simulation run` / `RedTrace debug simulation`, `File:`, `Status:` and `Commands: N  Failed: M`, followed by captured `[聊天]`, `[数据]` and `[错误]` records. Debug reports do not contain pause-log spam.
+- Normal mode rejects unsaved buffers or non-`.mcfunction` files.
+- Editing, opening another file, Save As, deleting windows or replacing buffers while a debug session is active is rejected to prevent source/breakpoint mismatch.
+
+## Embedding the debugger API
+
+`io.github.bxwbb.debug.DebugSession` is UI- and loader-independent:
+
+```kotlin
+dependencies {
+    implementation(files("libs/RedTrace-1.0.0-cli-all.jar"))
+}
+```
+
+```java
+DebugSession session = DebugSession.builder(Path.of("path/to/main.mcfunction"))
+        .packRoot(Path.of("path/to/datapack"))            // optional; inferred when omitted
+        .eventExecutor(Minecraft.getInstance()::execute) // deliver events on the client thread
+        .listener(event -> {
+            switch (event) {
+                case DebugEvent.Stopped stopped -> {
+                    StopInfo info = stopped.info();
+                    List<String> ids = stopped.session().getStorageIds();
+                }
+                case DebugEvent.Terminated ended -> { /* finished */ }
+                default -> { /* other events */ }
+            }
+        })
+        .build();
+
+session.addBreakpoint("demo:lib/add_counter", 2);
+session.start();
+session.stepOver();
+```
+
+The API provides asynchronous start/resume/step over/step into/step out/pause/terminate/close, line breakpoints by function ID or path (conditions, enable/disable, hit counts, verification), start/resume/stop/chat/data/error/breakpoint-update/termination events, pause context (reason, location, call stack, command, error), storage inspection/write/delete while paused, watch expressions and predicate evaluation, and an event executor for NeoForge's client thread.
+
+See [docs/DEBUG_API.md](docs/DEBUG_API.md) for the full API and NeoForge integration example, and [DebugSessionTest.java](src/test/java/io/github/bxwbb/debug/DebugSessionTest.java) for executable usage coverage.
+
+## Batch CLI (`BatchMain`)
+
+The original non-interactive runner remains at [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java). Run it with `gradlew runBatch --args="..."` or `java -cp ... io.github.bxwbb.cli.BatchMain ...`; `java -jar` now opens the editor.
+
+```text
+io.github.bxwbb.cli.BatchMain [options] <function-file>
+
+  -r, --root <dir>   Data-pack root (containing data/) or the data directory
+  -t, --trace        Print the result of every executed command
+  -s, --step         Wait for Enter before each function command
+  -h, --help         Show help
+  -V, --version      Show version
+```
+
+- Without `--root`, RedTrace searches upward for the nearest `data` directory and uses its parent; otherwise it falls back to the entry file's directory.
+- `--trace` prints source location, command text, status and integer result.
+- `--step` waits before each command, including commands in called functions; EOF continues execution.
+- Exit codes: `0` completed with no command errors; `1` at least one command failed or a recursion/command limit was hit; `2` argument, read or entry syntax error. Ordinary command failures continue with later lines.
+
+Output uses `[聊天]` for say/tellraw text and `[数据]` for `data get`; errors go to stderr.
+
+## Supported commands
+
+### `say`
+
+```mcfunction
+say Hello, world
+```
+
+The rest of the line after `say` is the message; leading message separator whitespace is removed and trailing whitespace is kept. Empty messages are allowed. Selectors such as `@a` are not expanded.
+
+### `tellraw`
+
+```mcfunction
+tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
+```
+
+The target selector is accepted but ignored. RedTrace extracts visible plain text by recursively joining `text` and `extra`; when `text` is absent it uses the `translate` key without localization. Roots may be objects, arrays, strings. Styling/click/hover/font/score/NBT display fields are ignored. Invalid JSON is reported as a command error. `say` and `tellraw` both appear as `[聊天]`.
+
+### `data`
+
+```mcfunction
+data get storage <id> <path>
+data remove storage <id> <path>
+data modify storage <id> <path> set|merge|append|prepend|insert <index>|compute <op> <source>
+data modify storage <id> <path> set compute default integer|float <numeric-provider>
+
+<source> := value <SNBT> | from storage <id> <path>
+```
+
+Only the `storage` source is supported. `get` prints selected tags; if exactly one numeric tag is selected its floored value is the command result, otherwise the number of selected tags is. `remove` deletes selected tags (multi-select indices are processed high-to-low). `set` creates missing plain-key compound paths. `merge` recursively merges compounds. `append`/`prepend` insert the whole source tag as one element, even when the source is a list or compound. `insert` uses a zero-based index and does not create missing targets. Negative indices follow Minecraft/Python style; `[]` selects all elements. `compute <operator>` supports add/sub/mul/div/mod while preserving the numeric NBT type. `from storage` deep-copies one selected tag. Value types are strict: `{level:3}` does not match `{level:3b}`.
+
+RedTrace also supports `set compute default integer|float <provider>` using the numeric-provider expression format described below. Numeric providers are evaluated once and written as the requested numeric type.
+
+### `function`, tags and macros
+
+```mcfunction
+function demo:lib/announce
+function demo:lib/add_counter {amount:5,label:"hi"}
+function demo:lib/add_counter with storage demo:data macro_args
+function demo:lib/add_counter with storage demo:data
+function #demo:lib/all
+```
+
+- Function IDs use `namespace:path`, resolved to `<pack-root>/data/<namespace>/function/<path>.mcfunction` (also legacy `functions` directories).
+- Direct SNBT compound arguments and `with storage <id> [<path>]` are supported; omitted path uses the whole storage root. `with block/entity` is unsupported because there is no block/entity model.
+- Function tags read `data/<namespace>/tags/function/<path>.json` with ordered string entries or `{"id":"...","required":false}` objects. Nested tags, deduplication, optional missing entries, missing required entries and cycle errors are handled. Return values from non-Void target functions are summed; all-Void tags return Void. `return run function #tag` stops at the first non-Void result; `execute if/unless function #tag` executes tag entries in order until the first non-Void result.
+- The entry file is fully parsed before running; a called function parse failure fails only the calling line. `return` immediately ends that function and propagates its success/result; reaching the end without `return` produces **Void**. `return run` treats a Void inner command as a failure returning 0. Outer `execute store result/success ... run return ...` can capture the return's own result before the function ends.
+- A function is a **macro function** if any line's first non-whitespace character is `$`. Only `$` lines are macro commands: remove `$`, substitute `$(key)` from the call arguments, then parse as a normal command. At least one valid placeholder is required per macro line; keys are `[A-Za-z0-9_]`. Extra unused arguments are allowed; missing used keys or calling a macro without arguments fail that call. Non-macro functions ignore supplied arguments.
+- Argument substitution follows the wiki: Byte/Short/Int/Long become decimal without suffixes; Float/Double become plain decimal text with at most 15 fractional digits (scientific notation expanded); String uses the raw value without outer quotes; List/Compound/arrays use SNBT.
+
+### `return`
+
+```mcfunction
+return 9
+return fail
+return run function demo:lib/helper
+execute store result storage demo:data out int 1 run return run data get storage demo:data x
+```
+
+`return <int32>` must be a 32-bit integer literal; `return fail` is an explicit failure with result 0 (no `[错误]`); `return run <command>` runs one inner command and ends the function with its success/result. `return` is itself a command with success/result, so outer `execute store` can capture it. `return run execute ... run ...` always returns and ends the function; an outer `execute ... run return run ...` does not execute `return` if the outer condition fails. `execute if/unless function` treats a value as true only when the function returns a result and it is non-zero.
+
+### `random`
+
+```mcfunction
+random value 5..10
+random roll 1000.. minecraft:blocks/acacia_leaves
+random value 1..2147483646 redscript:class
+random reset *
+random reset demo:test 42 false true
+```
+
+`random value|roll <range> [<sequence>]` draws a uniformly distributed integer. Ranges may be `a..b`, `..b`, `a..`, `..`, or one value `a`; bounds are 32-bit integers. The range must produce at least two possible values; single-value or `min > max` ranges fail with success=0/result=0 and no error. Large ranges use rejection sampling. Optional named sequences are created on first use with saved defaults (`seed=0, includeWorldSeed=true, includeSequenceId=true`); `reset *` removes sequences and updates defaults when arguments are provided; `reset <sequence>` recreates that sequence with optional seed/world/sequence flags. The simulator is deterministic with a fixed simulated world seed and is **not guaranteed to match real Minecraft randomness bit-for-bit**.
+
+### `scoreboard`
+
+RedTrace provides an in-memory scoreboard subset:
+
+- `scoreboard objectives add|remove|list`
+- `scoreboard players set|add|remove|get|reset|operation` with `= += -= *= /= %= >< < >`
+- `execute if/unless score <holder> <objective> (<comparator> <holder> <objective> | matches <int_range>)`
+- `execute store result|success score <holder> <objective>`
+
+Only literal holders are supported; selectors, teams, display/enable/disable and reading objectives as NBT/data are not.
+
+### `compute`
+
+`compute default integer|float <provider> [scale]` evaluates a numeric provider and returns its integer result. Float results are scaled when provided, floored and clamped to the 32-bit integer range. Integer values reject a scale.
+
+### `execute`
+
+Supported building blocks:
+
+```text
+execute <subcommands>... run <command>
+execute <subcommands>... (if|unless) <condition>
+
+subcommand := if <condition>
+            | unless <condition>
+            | store result|success storage <id> <path> <type> <scale>
+            | store result|success score <holder> <objective>
+
+condition  := data storage <id> <path>
+            | data storage <id> <SNBT>
+            | predicate <SNBT>
+            | function <id>
+            | score ...
+```
+
+- Subcommands run left-to-right. A false intermediate condition aborts the branch: later conditions, stores and `run` do not execute, and **nothing is written by already-recorded stores**. This returns success=0/result=0 without an error.
+- A trailing `if`/`unless` without `run` returns the condition's result (selected tag count for a path, 1 for matched SNBT/predicate, or 0). Stores recorded before a finishing condition do write based on the final success/result.
+- `store result` writes the integer result; `store success` writes 1/0. The value is multiplied by `scale` and converted to the requested NBT type. A Void inner command skips the write entirely. A completed failing inner command (`run`/trailing condition) writes 0; an aborted intermediate condition writes nothing.
+- `data storage <id> <path>` matches if at least one tag is selected. The SNBT form matches the whole root with subset compound matching, equal-length/ordered lists and arrays, exact NBT types/values, and `true`/`false` as `1b`/`0b`.
+- `function <id>` runs the function once (side effects are preserved) and tests whether it has a non-zero return value.
+- `store` can be repeated; targets use the same rules as `data modify set`.
+- World-context modifiers/conditions (`align`, `anchored`, `as`, `at`, `facing`, `in`, `on`, `positioned`, `rotated`, `summon`, `store block/bossbar/entity`, biome/block/entity/items/loaded/slots/etc.) are not implemented.
+
+### Inline predicates
+
+`execute if predicate <SNBT>` uses RedTrace's inline form instead of data-pack predicate JSON files. Supported forms:
+
+| Form | Meaning |
+| --- | --- |
+| `true` / `false` or non-zero / zero numeric | Constant true/false |
+| `{"type":"all_of","terms":[...]}` | All subpredicates pass |
+| `{"type":"any_of","terms":[...]}` | Any subpredicate passes |
+| `{"type":"inverted","term":<predicate>}` | Negates a subpredicate |
+| `{"type":"int_value_check","value":...,"test":...}` | Integer provider check (range min/max or equality) |
+| `{"type":"float_value_check","value":...,"test":...}` | Floating-point provider check |
+| `{"type":"storage","storage":"<id>","path":"<path>","match":<SNBT>}` | RedTrace extension: path exists, or a selected tag matches `match` |
+| `{"type":"random_chance","chance":...}` | Random chance using a numeric provider |
+| `{"type":"entity_scores","entity":"...","scores":{...}}` | Simplified literal-holder scoreboard checks |
+| `{"type":"weather_check",...}` | Simulated world defaults to clear weather |
+
+`type` may carry a `minecraft:` prefix. Unsupported/world-dependent predicate types produce an unsupported-predicate error.
+
+### Numeric providers
+
+Numeric providers are used by `compute default`, `data modify ... set compute default`, inline predicate value checks and `random_chance`. Implemented forms include:
+
+- `constant`, `storage` (with optional `fallback`)
+- `add`, `sub`, `mul`, `div`, `mod`, `floor_div`, `floor_mod`, `pow`, `abs`, `negate`, `min`, `max`, `avg`
+- `conditional`, `number_dispatcher`
+- `uniform`, `weighted_list`, `binomial`
+- `from_float`, `from_int`, `floor`, `ceil`, `round`, `truncate`, `sqrt`, `sin`, `cos`, and float `length`
+
+Storage provider IDs without a namespace resolve under the default `minecraft:` namespace (for example `"__memory__"` reads `minecraft:__memory__`). The simulator reports these computations as a recursive tree: provider type, inputs, storage/path/value or constant value, intermediate node results and final result. Random providers display their actual sampled result without being sampled again for display.
+
+## SNBT and NBT paths
+
+SNBT supports byte `b/B`, short `s/S`, int (no suffix), long `L/l`, float `f/F`, double `d/D`, booleans `true`/`false`, typed arrays `[B;...]`, `[I;...]`, `[L;...]`, lists, compounds, quoted strings with common escapes and bare string words. Unsuffixed decimals/scientific literals default to **Float**; use `d/D` for Double. `NaN`/`Infinity` are unsupported. Integers must fit their type and floats must be finite.
+
+Paths use `.` for compound keys and `[...]` for list/array elements:
+
+```text
+stack[-1][-2][-1]
+new_class.class
+list[]
+list[0,2,-1]
+map."a.b".x
+```
+
+Indices are zero-based and negative indices count from the end. `[]` selects all children; out-of-range multi-select indices are ignored. Bare keys follow SNBT identifiers; quote keys containing dots/spaces. `SnbtParser.parse(...)` and `NbtPath.parse(...)` are available APIs.
+
+## Using the simulator directly
+
+```java
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.simulate.*;
+import io.github.bxwbb.storage.*;
+
+import java.nio.file.Path;
+
+MinecraftContext context = new MinecraftContext();
+SimulationListener listener = new SimulationListener() {
+    @Override
+    public void onSay(String message, SourceLocation location) {
+        System.out.println(message);
+    }
+};
+
+FunctionSimulator simulator = new FunctionSimulator(
+        context,
+        Path.of("examples/pack/data/demo/function/main.mcfunction"),
+        null, // pack root; null means infer
+        listener,
+        SimulationOptions.defaults());
+
+CommandResult result = simulator.run();
+NbtCompound data = context.storage().findRoot("demo:data");
+NbtTag level = NbtPath.parse("user.level").getOne(data);
+```
+
+`CommandResult.success()`, `result()` and `error()` describe a command. `error() == null && !success()` means an execute condition did not hold. `SimulationListener` has `beforeCommand`, `afterCommand`, chat/data/error hooks; the overload with execute traces receives structured execution steps for debugging UIs. Re-running the same simulator restarts from the main file with reset counters but does not clear existing storage. Defaults: maximum function depth 64 and 100,000 executed command lines; override via `SimulationOptions`. Limit violations abort with `SimulationLimitException`; entry syntax errors throw `FunctionParseException` with diagnostics.
+
+## Project layout
+
+```text
+src/main/antlr/                 ANTLR4 lexer/parser grammars (generated code goes to build/)
+src/main/java/io/github/bxwbb/
+  antlr/ErrorCollector.java     Syntax diagnostic collection
+  parser/                       Function/SNBT parsing and parsed-line structures
+  storage/                      Typed NBT tags, storage, paths, operations and matching
+  simulate/                     MinecraftContext, FunctionSimulator, listeners, providers, traces
+  debug/                        DebugSession, events, breakpoints, stack/stop context
+  editor/                       Emacs-style windows, editing, rendering, Dired, trees and terminal loop
+  cli/ConsoleMain.java          Interactive editor entry point
+  cli/BatchMain.java            Original non-interactive runner
+src/test/java/                  JUnit 5 tests
+examples/                       Minimal and data-pack examples
+docs/DEBUG_API.md               Debugger API and NeoForge integration
+```
+
+## Tests
+
+```powershell
+.\gradlew.bat test
+```
+
+Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
+
+## Contributing
+
+RedTrace is still evolving; many command edge cases and debugging interactions are refined through real-world usage. If you hit an exception, find behavior that differs from expectations, or have an idea for the editor experience, please open an Issue to discuss it. If you would like to improve something yourself, pull requests are very welcome.
+
+To make reports easy to reproduce, include a minimal `.mcfunction`, any required initial storage values, the actual output and the expected output. For UI, key-binding or debugging-flow changes, describe the steps and the use case. Small behavior fixes and new command support are both valuable.
+
+## Differences and limitations
+
+- Only `storage` is modeled. There are no worlds, blocks, entities, players, coordinates, selectors, `block`/`entity` NBT sources, tags-on-entities, bossbars, schedules or `tick`/`load` scheduling. Randomness is a deterministic simulation with a fixed world seed, not bit-identical Minecraft randomness.
+- Function tags are read; predicate, loot-table and advancement JSON resources are not. Inline predicates are a RedTrace SNBT extension. `function ... with block/entity` is unsupported.
+- `say` and `tellraw` only produce visible plain text; selectors, colors, hover/click events and real receivers are not modeled.
+- `compute`, inline predicates and some `data modify ... insert` index details are RedTrace-defined semantics; see the tests when exact parity matters.
+- Functions are parsed on each call (macros after expansion). There is no Java hot reload, concurrent scheduling or generic world persistence. A failing ordinary command does not roll back earlier data changes.
+- This is an interpreter, not a Minecraft server. Matching command text for one Minecraft version does not guarantee every vanilla edge case.
+- In debug mode, `if/unless function` chains still use a conservative pre-line confirmation path rather than pausing individually at each `if function`.
+
+## AI-assisted development
+
+AI-assisted tools were used during code implementation, troubleshooting, tests and documentation. Their output was reviewed, verified and curated by the maintainer before being included. Feature decisions, final code and releases remain the maintainer's responsibility.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE), copyright (c) 2026 BXWBB. You may use, modify and distribute it, including commercially, provided the copyright and license notices are retained.

@@ -1,5 +1,7 @@
 # RedTrace
 
+**中文** | [English](README_EN.md)
+
 RedTrace 是一个用 Java 编写的 **Minecraft Java 版 `.mcfunction` 函数文件模拟器**。它不需要启动游戏，直接读取函数文件，在内存中维护 `storage` 命令存储并解释执行受支持的指令，适合用来验证数据包里的数据变换、条件分支、函数调用和宏展开逻辑。
 
 它包含三种入口：主控制台 `ConsoleMain` 是一个**仿 Emacs 的多窗口文本编辑器**（带目录列表、语法高亮和断点）；嵌入 NeoForge 模组或其他 JVM 程序的**调试器 API**（断点、单步、暂停、调用栈、变量检查）；以及原来的**批处理命令行执行器** `BatchMain`。
