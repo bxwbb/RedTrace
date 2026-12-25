@@ -1,0 +1,1474 @@
+package io.github.bxwbb.simulate;
+
+import io.github.bxwbb.antlr.McFunctionParser;
+import io.github.bxwbb.parser.FunctionParseException;
+import io.github.bxwbb.parser.FunctionParser;
+import io.github.bxwbb.parser.ParsedFunction;
+import io.github.bxwbb.parser.ParsedLine;
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.simulate.FunctionRepository.LoadedFunction;
+import io.github.bxwbb.storage.DataDoesNotExistException;
+import io.github.bxwbb.storage.IncorrectOperationException;
+import io.github.bxwbb.storage.NbtByte;
+import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtDouble;
+import io.github.bxwbb.storage.NbtFloat;
+import io.github.bxwbb.storage.NbtInt;
+import io.github.bxwbb.storage.NbtLong;
+import io.github.bxwbb.storage.NbtList;
+import io.github.bxwbb.storage.NbtPath;
+import io.github.bxwbb.storage.NbtScalar;
+import io.github.bxwbb.storage.NbtShort;
+import io.github.bxwbb.storage.NbtString;
+import io.github.bxwbb.storage.NbtTag;
+import io.github.bxwbb.storage.NbtMatcher;
+import org.antlr.v4.runtime.tree.TerminalNode;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Random;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 执行 .mcfunction 文件的核心模拟器。
+ *
+ * <p>一个实例保存一份 storage。重复调用 {@link #run()} 会从主文件重新执行，但不会清空已有数据。</p>
+ */
+public final class FunctionSimulator {
+
+    private static final Pattern MACRO_PLACEHOLDER = Pattern.compile("\\$\\(([A-Za-z0-9_]+)\\)");
+    /** RedTrace 没有真实世界种子，用一个固定的模拟世界种子让 includeWorldSeed 参数有可重复的效果。 */
+    private static final long SIMULATED_WORLD_SEED = 0x5245445452414345L;
+
+    private final MinecraftContext context;
+    private final FunctionRepository repository;
+    private final SimulationListener listener;
+    private final SimulationOptions options;
+    private final Random worldRandom = new Random(0x5EED_2026L);
+    private final Map<String, RandomSequence> randomSequences = new LinkedHashMap<>();
+    private long randomDefaultSeed;
+    private boolean randomDefaultIncludeWorldSeed = true;
+    private boolean randomDefaultIncludeSequenceId = true;
+    /** return run 直接执行的 function 命令遇到首个非 Void 返回值时停止后续标签函数。 */
+    private boolean stopFunctionSequenceAtFirstResult;
+    /** 当前正在执行命令的 execute 步骤收集器；嵌套函数命令会临时替换再恢复。 */
+    private List<ExecuteTrace> activeTraceNodes;
+
+    private volatile long executedCommands;
+    private volatile long failedCommands;
+
+    public FunctionSimulator(Path mainFile) {
+        this(new MinecraftContext(), mainFile, null, SimulationListener.NOOP, SimulationOptions.defaults());
+    }
+
+    public FunctionSimulator(MinecraftContext context, Path mainFile) {
+        this(context, mainFile, null, SimulationListener.NOOP, SimulationOptions.defaults());
+    }
+
+    public FunctionSimulator(MinecraftContext context, Path mainFile, Path packRoot,
+                             SimulationListener listener, SimulationOptions options) {
+        this.context = Objects.requireNonNull(context, "context");
+        this.repository = new FunctionRepository(Objects.requireNonNull(mainFile, "mainFile"), packRoot);
+        this.listener = Objects.requireNonNull(listener, "listener");
+        this.options = Objects.requireNonNull(options, "options");
+    }
+
+    /** 执行主函数。主文件语法错误直接抛出 FunctionParseException，危险递归则抛出 SimulationLimitException。 */
+    public CommandResult run() {
+        executedCommands = 0;
+        failedCommands = 0;
+        LoadedFunction main;
+        try {
+            main = repository.loadMain();
+        } catch (IOException exception) {
+            throw new UncheckedIOException("无法读取主函数文件：" + messageOf(exception), exception);
+        }
+        ParsedFunction parsed = prepare(main, null);
+        return executeParsed(parsed, 0);
+    }
+
+    /** 已执行的命令行数（包括被调用的函数中的行）。 */
+    public long getExecutedCommandCount() {
+        return executedCommands;
+    }
+
+    /** 执行过程中返回明确错误的命令行数；条件不成立的 execute 不计入。 */
+    public long getFailedCommandCount() {
+        return failedCommands;
+    }
+
+    public Path getPackRoot() {
+        return repository.packRoot();
+    }
+
+    private ParsedFunction prepare(LoadedFunction function, NbtCompound macroArguments) {
+        String content = function.content();
+        if (!hasMacroLines(content)) {
+            // 非宏函数即使被传入了参数复合标签也直接忽略参数。
+            return FunctionParser.parse(function.id(), content);
+        }
+        if (macroArguments == null) {
+            throw new CommandExecutionException("宏函数 " + function.id() + " 必须提供参数复合标签");
+        }
+        StringBuilder expanded = new StringBuilder(content.length());
+        for (String line : content.split("(?<=\\n)", -1)) {
+            int end = line.length();
+            while (end > 0 && (line.charAt(end - 1) == '\n' || line.charAt(end - 1) == '\r')) {
+                end--;
+            }
+            String body = line.substring(0, end);
+            String lineEnding = line.substring(end);
+            int prefix = 0;
+            while (prefix < body.length() && (body.charAt(prefix) == ' ' || body.charAt(prefix) == '\t')) {
+                prefix++;
+            }
+            if (prefix >= body.length() || body.charAt(prefix) != '$') {
+                expanded.append(line);
+                continue;
+            }
+            // 只有以 $ 开头（允许前导空白）的行是宏命令；只替换这些行里的占位符。
+            String macroLine = body.substring(0, prefix) + body.substring(prefix + 1);
+            Matcher matcher = MACRO_PLACEHOLDER.matcher(macroLine);
+            StringBuilder replaced = new StringBuilder(macroLine.length());
+            boolean hasPlaceholder = false;
+            while (matcher.find()) {
+                hasPlaceholder = true;
+                String key = matcher.group(1);
+                if (!macroArguments.contains(key)) {
+                    throw new CommandExecutionException(
+                            "宏函数 " + function.id() + " 缺少参数 $(" + key + ")");
+                }
+                matcher.appendReplacement(replaced,
+                        Matcher.quoteReplacement(macroArgumentText(macroArguments.require(key))));
+            }
+            matcher.appendTail(replaced);
+            if (!hasPlaceholder) {
+                throw new CommandExecutionException(
+                        "宏函数 " + function.id() + " 的宏行缺少有效的 $(参数) 占位符：" + body.strip());
+            }
+            expanded.append(replaced).append(lineEnding);
+        }
+        return FunctionParser.parse(function.id(), expanded.toString());
+    }
+
+    private static boolean hasMacroLines(String content) {
+        for (String line : content.split("\\R", -1)) {
+            int prefix = 0;
+            while (prefix < line.length() && (line.charAt(prefix) == ' ' || line.charAt(prefix) == '\t')) {
+                prefix++;
+            }
+            if (prefix < line.length() && line.charAt(prefix) == '$') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 宏参数替换文本：字符串使用不带引号的原始值，数字不带类型后缀并转为普通十进制文本，
+     * 列表/复合标签/数组使用 SNBT。见 Minecraft Wiki Java版函数#宏。
+     */
+    private static String macroArgumentText(NbtTag tag) {
+        if (tag instanceof NbtString string) {
+            return string.value();
+        }
+        if (tag instanceof NbtByte value) {
+            return Byte.toString(value.value());
+        }
+        if (tag instanceof NbtShort value) {
+            return Short.toString(value.value());
+        }
+        if (tag instanceof NbtInt value) {
+            return Integer.toString(value.value());
+        }
+        if (tag instanceof NbtLong value) {
+            return Long.toString(value.value());
+        }
+        if (tag instanceof NbtFloat value) {
+            return macroDecimalText(new BigDecimal(Float.toString(value.value())));
+        }
+        if (tag instanceof NbtDouble value) {
+            return macroDecimalText(BigDecimal.valueOf(value.value()));
+        }
+        return tag.toSnbt();
+    }
+
+    private static String macroDecimalText(BigDecimal value) {
+        if (value.compareTo(BigDecimal.ZERO) == 0) {
+            return "0";
+        }
+        BigDecimal plain = value.stripTrailingZeros();
+        if (plain.scale() > 15) {
+            plain = plain.setScale(15, RoundingMode.HALF_UP).stripTrailingZeros();
+        }
+        return plain.toPlainString();
+    }
+
+    private CommandResult executeParsed(ParsedFunction function, int depth) {
+        for (ParsedLine line : function.lines()) {
+            if (executedCommands >= options.maxCommands()) {
+                throw new SimulationLimitException(
+                        "命令执行数超过上限 " + options.maxCommands() + "，可能出现了无限递归或死循环");
+            }
+            executedCommands++;
+            CommandCall call = new CommandCall(
+                    new SourceLocation(function.sourceName(), line.lineNumber()), line.text(), depth,
+                    invokesFunction(line.command()));
+            listener.beforeCommand(call);
+            List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
+            activeTraceNodes = new ArrayList<>();
+            try {
+                CommandResult result;
+                ReturnSignal returned = null;
+                try {
+                    result = executeCommand(line.command(), call);
+                } catch (ReturnSignal signal) {
+                    returned = signal;
+                    result = signal.result;
+                } catch (CommandExecutionException | IncorrectOperationException
+                         | DataDoesNotExistException | IllegalArgumentException exception) {
+                    result = CommandResult.failure(messageOf(exception));
+                }
+                if (result.error() != null) {
+                    failedCommands++;
+                }
+                List<ExecuteTrace> commandTrace = List.copyOf(activeTraceNodes);
+                if (!commandTrace.isEmpty() && line.command().com_execute() != null) {
+                    commandTrace = List.of(new ExecuteTrace("execute 执行结果：" + resultSummary(result),
+                            commandTrace));
+                }
+                listener.afterCommand(call, result, commandTrace);
+                if (returned != null) {
+                    return result;
+                }
+            } finally {
+                activeTraceNodes = previousTraceNodes;
+            }
+        }
+        // 函数正常执行到末尾但没有执行过 return：这是没有 success/result 输出的 Void 结果。
+        return CommandResult.voidResult();
+    }
+
+    private static String messageOf(Throwable throwable) {
+        String message = throwable.getMessage();
+        return message == null || message.isBlank() ? throwable.getClass().getSimpleName() : message;
+    }
+
+    private CommandResult executeCommand(McFunctionParser.CommandContext command, CommandCall call) {
+        if (command.com_say() != null) {
+            return executeSay(command.com_say(), call);
+        }
+        if (command.com_tellraw() != null) {
+            return executeTellraw(command.com_tellraw(), call);
+        }
+        if (command.com_data() != null) {
+            return executeData(command.com_data(), call);
+        }
+        if (command.com_function() != null) {
+            return executeFunction(command.com_function(), call);
+        }
+        if (command.com_execute() != null) {
+            return executeExecute(command.com_execute(), call);
+        }
+        if (command.com_return() != null) {
+            return executeReturn(command.com_return(), call);
+        }
+        if (command.com_random() != null) {
+            return executeRandom(command.com_random());
+        }
+        if (command.com_compute() != null) {
+            return executeCompute(command.com_compute());
+        }
+        if (command.com_scoreboard() != null) {
+            return executeScoreboard(command.com_scoreboard(), call);
+        }
+        throw new CommandExecutionException("不支持的命令：" + command.getText());
+    }
+
+    /** 包含 function 命令本身、execute if/unless function，或嵌套在 execute/return run 链里的 function。 */
+    private static boolean invokesFunction(McFunctionParser.CommandContext command) {
+        if (command.com_function() != null) {
+            return true;
+        }
+        if (command.com_execute() != null) {
+            McFunctionParser.Com_executeContext execute = command.com_execute();
+            for (McFunctionParser.ExecPartContext part : execute.execPart()) {
+                if (part.condition() != null && part.condition().KW_FUNCTION() != null) {
+                    return true;
+                }
+            }
+            return execute.command() != null && invokesFunction(execute.command());
+        }
+        if (command.com_return() != null && command.com_return().KW_RUN() != null) {
+            return invokesFunction(command.com_return().command());
+        }
+        return false;
+    }
+
+    /**
+     * return run <command> / return <int> / return fail：立即结束当前函数。
+     * 函数成败标志和返回值等于这条 return 自身的 success/result 输出。
+     */
+    private CommandResult executeReturn(McFunctionParser.Com_returnContext ret, CommandCall call) {
+        CommandResult result;
+        if (ret.KW_FAIL() != null) {
+            // return fail 是明确的命令失败，但不是语法/执行错误，不应输出 [错误]。
+            result = CommandResult.failed();
+        } else if (ret.NUMBER() != null) {
+            try {
+                result = CommandResult.success(Integer.parseInt(ret.NUMBER().getText()));
+            } catch (NumberFormatException exception) {
+                throw new CommandExecutionException("return 的数值无效：" + ret.NUMBER().getText());
+            }
+        } else {
+            boolean previousStopMode = stopFunctionSequenceAtFirstResult;
+            stopFunctionSequenceAtFirstResult = true;
+            try {
+                result = executeCommand(ret.command(), call);
+            } catch (CommandExecutionException | IncorrectOperationException
+                     | DataDoesNotExistException | IllegalArgumentException exception) {
+                // 内层命令抛出失败也必须由 return 结束当前函数，不能退回普通命令错误后继续下行。
+                result = CommandResult.failure(messageOf(exception));
+            } finally {
+                stopFunctionSequenceAtFirstResult = previousStopMode;
+            }
+            if (!result.hasResult()) {
+                // return run 一个没有返回值的 Void 函数：return run 自身执行失败，输出 0。
+                result = CommandResult.failed();
+            }
+        }
+        throw new ReturnSignal(result);
+    }
+
+    /**
+     * random value|roll <int_range> [<sequence>]：使用世界默认随机源或指定随机序列抽取整数。
+     * value 与 roll 的数值/结果相同，区别仅在于聊天栏提示的接收者；本模拟器不模拟玩家提示接收者。
+     */
+    private CommandResult executeRandom(McFunctionParser.Com_randomContext randomContext) {
+        if (randomContext.KW_RESET() != null) {
+            return executeRandomReset(randomContext);
+        }
+        RandomRange range = parseRandomRange(randomContext.randomRange());
+        if (range == null) {
+            // range 格式合法但可能值个数不在 2..2147483646：执行失败，输出 success=0、result=0。
+            return CommandResult.failed();
+        }
+        Random rng;
+        if (randomContext.resourceLocation() != null) {
+            String id = randomContext.resourceLocation().getText();
+            RandomSequence sequence = randomSequences.get(id);
+            if (sequence == null) {
+                sequence = new RandomSequence(id, randomDefaultSeed, randomDefaultIncludeWorldSeed,
+                        randomDefaultIncludeSequenceId);
+                randomSequences.put(id, sequence);
+            }
+            rng = sequence.random;
+        } else {
+            rng = worldRandom;
+        }
+        int value = sampleRandom(rng, range.min(), range.count());
+        return CommandResult.success(value);
+    }
+
+    /** 对 2..2^32 个可能值做无偏均匀抽样；较大范围用 32 位拒绝采样避免 int bound 溢出。 */
+    private static int sampleRandom(Random rng, int min, long count) {
+        if (count <= Integer.MAX_VALUE) {
+            return (int) (min + (long) rng.nextInt((int) count));
+        }
+        long limit = (1L << 32) - ((1L << 32) % count);
+        long sample;
+        do {
+            sample = rng.nextLong() & 0xFFFFFFFFL;
+        } while (sample >= limit);
+        return (int) ((long) min + sample % count);
+    }
+
+    private CommandResult executeRandomReset(McFunctionParser.Com_randomContext randomContext) {
+        McFunctionParser.RandomResetOptionsContext options = randomContext.randomResetOptions();
+        long seed = randomDefaultSeed;
+        boolean includeWorldSeed = randomDefaultIncludeWorldSeed;
+        boolean includeSequenceId = randomDefaultIncludeSequenceId;
+        if (options != null) {
+            seed = parseRandomSeed(options.NUMBER().getText());
+            List<Boolean> flags = new ArrayList<>();
+            for (int i = 0; i < options.getChildCount(); i++) {
+                String token = options.getChild(i).getText();
+                if (token.equals("true")) {
+                    flags.add(true);
+                } else if (token.equals("false")) {
+                    flags.add(false);
+                }
+            }
+            if (!flags.isEmpty()) {
+                includeWorldSeed = flags.get(0);
+            }
+            if (flags.size() > 1) {
+                includeSequenceId = flags.get(1);
+            }
+        }
+
+        McFunctionParser.ResetTargetContext target = randomContext.resetTarget();
+        if (target.STAR() != null) {
+            int resetCount = randomSequences.size();
+            randomSequences.clear();
+            if (options != null) {
+                // reset * 带参数时同时更新 random_sequences.dat 的默认生成参数，供以后现场创建序列使用。
+                randomDefaultSeed = seed;
+                randomDefaultIncludeWorldSeed = includeWorldSeed;
+                randomDefaultIncludeSequenceId = includeSequenceId;
+            }
+            return CommandResult.success(resetCount);
+        }
+        String id = target.resourceLocation().getText();
+        randomSequences.put(id, new RandomSequence(id, seed, includeWorldSeed, includeSequenceId));
+        return CommandResult.success(1);
+    }
+
+    /** 解析 int_range；返回 null 表示可能值少于 2 个（如单值或 min>max），属于命令执行失败。 */
+    private static RandomRange parseRandomRange(McFunctionParser.RandomRangeContext rangeContext) {
+        String text = rangeContext.getText();
+        int min;
+        int max;
+        if (rangeContext.INT_RANGE() == null) {
+            min = parseRandomBound(text, text);
+            max = min;
+        } else if (text.equals("..")) {
+            min = Integer.MIN_VALUE;
+            max = Integer.MAX_VALUE;
+        } else if (text.startsWith("..")) {
+            min = Integer.MIN_VALUE;
+            max = parseRandomBound(text.substring(2), text);
+        } else if (text.endsWith("..")) {
+            min = parseRandomBound(text.substring(0, text.length() - 2), text);
+            max = Integer.MAX_VALUE;
+        } else {
+            int separator = text.indexOf("..");
+            min = parseRandomBound(text.substring(0, separator), text);
+            max = parseRandomBound(text.substring(separator + 2), text);
+        }
+        long count = (long) max - min + 1;
+        if (count < 2) {
+            return null;
+        }
+        return new RandomRange(min, max, count);
+    }
+
+    private static int parseRandomBound(String bound, String fullRange) {
+        if (!bound.matches("[+-]?[0-9]+")) {
+            throw new CommandExecutionException("random 的 <range> 必须是 32 位整数范围：" + fullRange);
+        }
+        try {
+            return Integer.parseInt(bound);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("random 的 <range> 超出 32 位整数范围：" + fullRange);
+        }
+    }
+
+    private static long parseRandomSeed(String text) {
+        if (!text.matches("[+-]?[0-9]+")) {
+            throw new CommandExecutionException("random reset 的 <seed> 必须是 32 位整数：" + text);
+        }
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("random reset 的 <seed> 超出 32 位整数范围：" + text);
+        }
+    }
+
+    private record RandomRange(int min, int max, long count) {
+    }
+
+    private static final class RandomSequence {
+        private final Random random;
+
+        private RandomSequence(String id, long seed, boolean includeWorldSeed, boolean includeSequenceId) {
+            this.random = new Random(deriveSequenceSeed(id, seed, includeWorldSeed, includeSequenceId));
+        }
+    }
+
+    private static long deriveSequenceSeed(String id, long seed, boolean includeWorldSeed,
+                                           boolean includeSequenceId) {
+        long value = mix64(seed ^ 0x9E3779B97F4A7C15L);
+        if (includeSequenceId) {
+            long idHash = 0xCBF29CE484222325L;
+            for (int i = 0; i < id.length(); i++) {
+                idHash ^= id.charAt(i);
+                idHash *= 0x100000001B3L;
+            }
+            value = mix64(value ^ idHash);
+        }
+        if (includeWorldSeed) {
+            value = mix64(value ^ SIMULATED_WORLD_SEED);
+        }
+        return mix64(value);
+    }
+
+    private static long mix64(long value) {
+        value = (value ^ (value >>> 30)) * 0xBF58476D1CE4E5B9L;
+        value = (value ^ (value >>> 27)) * 0x94D049BB133111EBL;
+        return value ^ (value >>> 31);
+    }
+
+    /** 只用于在同一函数内提前返回；被调函数自己的 executeParsed 会捕获它并返回普通 CommandResult。 */
+    private static final class ReturnSignal extends RuntimeException {
+        private final CommandResult result;
+
+        private ReturnSignal(CommandResult result) {
+            super(null, null, false, false);
+            this.result = result;
+        }
+    }
+
+    private CommandResult executeSay(McFunctionParser.Com_sayContext say, CommandCall call) {
+        String message = say.MESSAGE() == null ? "" : say.MESSAGE().getText().stripLeading();
+        listener.onSay(message, call.location());
+        return CommandResult.success(1);
+    }
+
+    /** tellraw 的受支持子集：忽略目标选择器，把 JSON 文本组件里的 text/translate/extra 提取为纯文本。 */
+    private CommandResult executeTellraw(McFunctionParser.Com_tellrawContext tellraw, CommandCall call) {
+        String raw = tellraw.MESSAGE() == null ? "" : tellraw.MESSAGE().getText().stripLeading();
+        if (raw.isBlank()) {
+            throw new CommandExecutionException("tellraw 需要目标选择器和 JSON 文本组件");
+        }
+        int index = 0;
+        String targets;
+        if (raw.charAt(0) == '"') {
+            int end = 1;
+            while (end < raw.length()) {
+                char current = raw.charAt(end);
+                if (current == '\\') {
+                    end += 2;
+                } else if (current == '"') {
+                    end++;
+                    break;
+                } else {
+                    end++;
+                }
+            }
+            if (end > raw.length() || raw.charAt(end - 1) != '"') {
+                throw new CommandExecutionException("tellraw 的目标选择器缺少结束引号");
+            }
+            targets = raw.substring(1, end - 1);
+            index = end;
+        } else {
+            while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) {
+                index++;
+            }
+            targets = raw.substring(0, index);
+        }
+        while (index < raw.length() && Character.isWhitespace(raw.charAt(index))) {
+            index++;
+        }
+        String json = raw.substring(index).strip();
+        if (targets.isEmpty() || json.isEmpty()) {
+            throw new CommandExecutionException("tellraw 需要目标选择器和 JSON 文本组件");
+        }
+        NbtTag component;
+        try {
+            component = SnbtParser.parse(json);
+        } catch (IllegalArgumentException exception) {
+            throw new CommandExecutionException("tellraw 的 JSON 文本组件无效：" + messageOf(exception));
+        }
+        listener.onTellraw(targets, tellrawText(component), call.location());
+        return CommandResult.success(1);
+    }
+
+    private static String tellrawText(NbtTag tag) {
+        if (tag instanceof NbtString string) {
+            return string.value();
+        }
+        if (tag instanceof NbtList list) {
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < list.size(); i++) {
+                builder.append(tellrawText(list.get(i)));
+            }
+            return builder.toString();
+        }
+        if (tag instanceof NbtCompound compound) {
+            StringBuilder builder = new StringBuilder();
+            boolean recognized = false;
+            NbtTag text = compound.get("text");
+            if (text != null) {
+                builder.append(tellrawText(text));
+                recognized = true;
+            } else {
+                NbtTag translate = compound.get("translate");
+                if (translate instanceof NbtString string) {
+                    builder.append(string.value());
+                    recognized = true;
+                }
+            }
+            NbtTag extra = compound.get("extra");
+            if (extra != null) {
+                builder.append(tellrawText(extra));
+                recognized = true;
+            }
+            return recognized ? builder.toString() : compound.toSnbt();
+        }
+        return tag.toSnbt();
+    }
+
+    private CommandResult executeData(McFunctionParser.Com_dataContext data, CommandCall call) {
+        String storageId = data.resourceLocation().getText();
+
+        if (data.CH_GET() != null) {
+            NbtCompound root = context.storage().findRoot(storageId);
+            if (root == null) {
+                throw new CommandExecutionException("storage " + storageId + " 不存在");
+            }
+            if (data.nbt_expr() == null) {
+                listener.onData(storageId, root.copy(), call.location());
+                return CommandResult.success(1);
+            }
+            NbtPath path = NbtPath.parse(data.nbt_expr().getText());
+            List<NbtTag> values = path.get(root);
+            if (values.isEmpty()) {
+                throw new CommandExecutionException(
+                        "storage " + storageId + " 中不存在路径 " + path.describe());
+            }
+            for (NbtTag value : values) {
+                listener.onData(path.describe(), value, call.location());
+            }
+            if (data.NUMBER() != null) {
+                if (values.size() != 1 || !(values.getFirst() instanceof NbtScalar scalar)
+                        || scalar instanceof NbtString) {
+                    throw new CommandExecutionException("data get 带 scale 时路径必须恰好选中一个数字标签");
+                }
+                double scaled = scalar.asDouble() * parseScale(data.NUMBER().getText());
+                if (!Double.isFinite(scaled)) throw new CommandExecutionException("data get 的缩放结果不是有限数");
+                int result = (int) Math.floor(scaled);
+                if (scaled >= Integer.MAX_VALUE) result = Integer.MAX_VALUE;
+                else if (scaled <= Integer.MIN_VALUE) result = Integer.MIN_VALUE;
+                return CommandResult.success(result);
+            }
+            return CommandResult.success(values.size() == 1
+                    ? numericResult(values.getFirst())
+                    : values.size());
+        }
+
+        if (data.CH_MERGE() != null) {
+            NbtTag value = SnbtParser.build(data.snbt());
+            if (!(value instanceof NbtCompound compound)) {
+                throw new CommandExecutionException("data merge 需要复合标签，实际为 " + value.toSnbt());
+            }
+            context.storage().root(storageId).merge(compound);
+            return CommandResult.success(1);
+        }
+
+        if (data.CH_REMOVE() != null) {
+            NbtPath path = NbtPath.parse(data.nbt_expr().getText());
+            NbtCompound root = context.storage().findRoot(storageId);
+            if (root == null) {
+                throw new CommandExecutionException("storage " + storageId + " 不存在");
+            }
+            int removed = path.remove(root);
+            if (removed == 0) {
+                throw new CommandExecutionException(
+                        "无法删除 storage " + storageId + " 的路径 " + path.describe() + "：目标不存在");
+            }
+            return CommandResult.success(removed);
+        }
+
+        if (data.CH_MODIFY() != null) {
+            NbtPath path = NbtPath.parse(data.nbt_expr().getText());
+            McFunctionParser.DataActionContext action = data.dataAction();
+            NbtTag value = resolveDataSource(action.dataSource());
+            NbtCompound root = context.storage().root(storageId);
+            int changed;
+            if (action.CH_SET() != null) {
+                changed = path.set(root, value);
+            } else if (action.CH_MERGE() != null) {
+                if (!(value instanceof NbtCompound compound)) {
+                    throw new CommandExecutionException(
+                            "merge 的数据源必须是复合标签，实际为 " + value.toSnbt());
+                }
+                changed = path.merge(root, compound);
+            } else if (action.CH_APPEND() != null) {
+                changed = path.append(root, value);
+            } else if (action.CH_PREPEND() != null) {
+                changed = path.prepend(root, value);
+            } else if (action.CH_INSERT() != null) {
+                int index;
+                try {
+                    index = Integer.parseInt(action.NUMBER().getText());
+                } catch (NumberFormatException exception) {
+                    throw new CommandExecutionException("insert 的下标无效：" + action.NUMBER().getText());
+                }
+                changed = path.insert(root, index, value);
+            } else if (action.CH_COMPUTE() != null) {
+                if (!(value instanceof NbtScalar scalar)) {
+                    throw new CommandExecutionException(
+                            "compute 的数据源必须是数字，实际为 " + value.toSnbt());
+                }
+                changed = path.compute(root, action.ID().getText(), scalar);
+            } else {
+                throw new CommandExecutionException("不支持的 data modify 操作");
+            }
+
+            if (changed == 0) {
+                throw new CommandExecutionException(
+                        "无法修改 storage " + storageId + " 的路径 " + path.describe()
+                                + "：目标不存在、类型不符或下标越界");
+            }
+            return CommandResult.success(changed);
+        }
+
+        throw new CommandExecutionException("不支持的 data 子命令");
+    }
+
+    private NbtTag resolveDataSource(McFunctionParser.DataSourceContext source) {
+        if (source.CH_VALUE() != null) {
+            return SnbtParser.build(source.snbt()).copy();
+        }
+        if (source.KW_DEFAULT() != null) {
+            NbtTag provider = SnbtParser.build(source.snbt());
+            String kind = source.computeKind().getText();
+            if (kind.equals("integer") || kind.equals("int")) {
+                int value = NumericProviderEvaluator.integer(provider, context.storage());
+                emitExecuteTrace(NumericProviderEvaluator.traceInteger(provider, context.storage(), value));
+                return new NbtInt(value);
+            }
+            if (kind.equals("float")) {
+                float value = NumericProviderEvaluator.floating(provider, context.storage());
+                emitExecuteTrace(NumericProviderEvaluator.traceFloat(provider, context.storage(), value));
+                return new NbtFloat(value);
+            }
+            throw new CommandExecutionException("data modify compute 的类型必须是 integer 或 float：" + kind);
+        }
+        String storageId = source.resourceLocation().getText();
+        NbtCompound root = context.storage().findRoot(storageId);
+        if (root == null) {
+            throw new CommandExecutionException("storage " + storageId + " 不存在");
+        }
+        if (source.nbt_expr() == null) {
+            if (source.CH_STRING() != null) {
+                throw new CommandExecutionException("string 数据源需要字符串或数字标签的路径");
+            }
+            return root.copy();
+        }
+        NbtPath path = NbtPath.parse(source.nbt_expr().getText());
+        List<NbtTag> tags = path.get(root);
+        if (tags.isEmpty()) {
+            throw new CommandExecutionException(
+                    "storage " + storageId + " 中不存在路径 " + path.describe());
+        }
+        if (tags.size() > 1) {
+            throw new CommandExecutionException(
+                    "数据源路径 " + path.describe() + " 选中了 " + tags.size() + " 个标签，需要恰好一个");
+        }
+        NbtTag found = tags.getFirst();
+        if (source.CH_STRING() == null) {
+            return found.copy();
+        }
+        String text;
+        if (found instanceof NbtString string) {
+            text = string.value();
+        } else if (found instanceof NbtScalar scalar) {
+            text = macroArgumentText(scalar);
+        } else {
+            throw new CommandExecutionException("string 数据源必须是字符串或数字标签");
+        }
+        List<TerminalNode> nums = source.NUMBER();
+        int length = text.codePointCount(0, text.length());
+        try {
+            int start = nums.size() >= 1 ? Integer.parseInt(nums.get(0).getText()) : 0;
+            int end = nums.size() >= 2 ? Integer.parseInt(nums.get(1).getText()) : length;
+            if (start < 0) start += length;
+            if (end < 0) end += length;
+            if (start < 0 || start > length || end < 0 || end > length || start > end) {
+                throw new CommandExecutionException("字符串切片下标无效：" + start + ".." + end);
+            }
+            int from = text.offsetByCodePoints(0, start);
+            int to = text.offsetByCodePoints(0, end);
+            return new NbtString(text.substring(from, to));
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("string 数据源的 start/end 必须是整数");
+        }
+    }
+
+    private CommandResult executeCompute(McFunctionParser.Com_computeContext compute) {
+        String kind = compute.computeKind().getText();
+        NbtTag provider = SnbtParser.build(compute.snbt());
+        if (kind.equals("integer") || kind.equals("int")) {
+            if (compute.NUMBER() != null) {
+                throw new CommandExecutionException("compute default integer 不接受 scale 参数");
+            }
+            int value = NumericProviderEvaluator.integer(provider, context.storage());
+            emitExecuteTrace(NumericProviderEvaluator.traceInteger(provider, context.storage(), value));
+            return CommandResult.success(value);
+        }
+        if (!kind.equals("float")) {
+            throw new CommandExecutionException("compute default 的类型必须是 integer 或 float：" + kind);
+        }
+        double value = NumericProviderEvaluator.floating(provider, context.storage());
+        emitExecuteTrace(NumericProviderEvaluator.traceFloat(provider, context.storage(), (float) value));
+        if (compute.NUMBER() != null) {
+            value *= parseScale(compute.NUMBER().getText());
+        }
+        if (!Double.isFinite(value)) throw new CommandExecutionException("compute float 的结果不是有限数");
+        double floor = Math.floor(value);
+        int result = floor >= Integer.MAX_VALUE ? Integer.MAX_VALUE
+                : floor <= Integer.MIN_VALUE ? Integer.MIN_VALUE : (int) floor;
+        return CommandResult.success(result);
+    }
+
+    private CommandResult executeScoreboard(McFunctionParser.Com_scoreboardContext ctx, CommandCall call) {
+        List<String> args = new ArrayList<>();
+        for (McFunctionParser.ScoreArgContext arg : ctx.scoreArg()) {
+            args.add(arg.getText());
+        }
+        if (args.isEmpty()) {
+            throw new CommandExecutionException("scoreboard 缺少子命令");
+        }
+        Scoreboard board = context.scoreboard();
+        if (ctx.KW_OBJECTIVES() != null) {
+            String action = args.get(0);
+            if (action.equals("add")) {
+                if (args.size() < 3 || args.size() > 4) {
+                    throw new CommandExecutionException("scoreboard objectives add 需要名称和准则");
+                }
+                String name = args.get(1);
+                if (!board.addObjective(name, args.get(2))) {
+                    throw new CommandExecutionException("记分项 " + name + " 已存在");
+                }
+                return CommandResult.success(1);
+            }
+            if (action.equals("remove")) {
+                if (args.size() != 2) {
+                    throw new CommandExecutionException("scoreboard objectives remove 需要名称");
+                }
+                if (!board.removeObjective(args.get(1))) {
+                    throw new CommandExecutionException("记分项 " + args.get(1) + " 不存在");
+                }
+                return CommandResult.success(1);
+            }
+            if (action.equals("list")) {
+                listener.onData("scoreboard objectives",
+                        new NbtString(String.join(", ", board.objectiveNames())), call.location());
+                return CommandResult.success(board.objectiveNames().size());
+            }
+            throw new CommandExecutionException("不支持的 scoreboard objectives 子命令：" + action);
+        }
+
+        String action = args.get(0);
+        if (action.equals("operation")) {
+            if (args.size() != 6) {
+                throw new CommandExecutionException("scoreboard players operation 需要 target objective op source objective");
+            }
+            String target = args.get(1);
+            String targetObjective = args.get(2);
+            String operation = args.get(3);
+            String source = args.get(4);
+            String sourceObjective = args.get(5);
+            if (!board.hasObjective(targetObjective) || !board.hasObjective(sourceObjective)) {
+                throw new CommandExecutionException("scoreboard operation 的记分项不存在");
+            }
+            int left = board.get(target, targetObjective) == null ? 0 : board.get(target, targetObjective);
+            int right = board.get(source, sourceObjective) == null ? 0 : board.get(source, sourceObjective);
+            int value = switch (operation) {
+                case "=" -> right;
+                case "+=" -> clampScore((long) left + right);
+                case "-=" -> clampScore((long) left - right);
+                case "*=" -> clampScore((long) left * right);
+                case "/=" -> {
+                    if (right == 0) throw new CommandExecutionException("scoreboard operation 除数为 0");
+                    yield left / right;
+                }
+                case "%=" -> {
+                    if (right == 0) throw new CommandExecutionException("scoreboard operation 除数为 0");
+                    yield left % right;
+                }
+                case "><" -> {
+                    board.set(target, targetObjective, right);
+                    board.set(source, sourceObjective, left);
+                    yield right;
+                }
+                case "<" -> Math.min(left, right);
+                case ">" -> Math.max(left, right);
+                default -> throw new CommandExecutionException("不支持的 scoreboard operation：" + operation);
+            };
+            board.set(target, targetObjective, value);
+            return CommandResult.success(1);
+        }
+        if (args.size() < 3) {
+            throw new CommandExecutionException("scoreboard players " + action + " 需要目标与记分项");
+        }
+        String holder = args.get(1);
+        String objective = args.get(2);
+        if (!board.hasObjective(objective)) {
+            throw new CommandExecutionException("记分项 " + objective + " 不存在");
+        }
+        switch (action) {
+            case "set", "add", "remove" -> {
+                if (args.size() != 4) {
+                    throw new CommandExecutionException("scoreboard players " + action + " 需要整数分数");
+                }
+                int operand = parseScoreInt(args.get(3));
+                int current = board.get(holder, objective) == null ? 0 : board.get(holder, objective);
+                int value = switch (action) {
+                    case "set" -> operand;
+                    case "add" -> clampScore((long) current + operand);
+                    default -> clampScore((long) current - operand);
+                };
+                board.set(holder, objective, value);
+                return CommandResult.success(1);
+            }
+            case "get" -> {
+                Integer score = board.get(holder, objective);
+                if (score == null) {
+                    throw new CommandExecutionException(holder + " 没有记分项 " + objective + " 的分数");
+                }
+                listener.onData("scoreboard " + holder + " " + objective, new NbtInt(score), call.location());
+                return CommandResult.success(score);
+            }
+            case "reset" -> {
+                board.reset(holder, objective);
+                return CommandResult.success(1);
+            }
+            default -> throw new CommandExecutionException("不支持的 scoreboard players 子命令：" + action);
+        }
+    }
+
+    private static int parseScoreInt(String raw) {
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("分数必须是 32 位整数：" + raw);
+        }
+    }
+
+    private static int clampScore(long value) {
+        return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, value));
+    }
+
+    private CommandResult executeFunction(McFunctionParser.Com_functionContext function, CommandCall call) {
+        String name = function.functionTarget().getText();
+        NbtCompound macroArguments = resolveMacroArguments(function.functionArguments());
+        List<String> targets = resolveFunctionTargets(name);
+        boolean stopAtFirstResult = stopFunctionSequenceAtFirstResult;
+        boolean previousStopMode = stopFunctionSequenceAtFirstResult;
+        stopFunctionSequenceAtFirstResult = false;
+        try {
+            return invokeFunctionTargets(targets, macroArguments, call, stopAtFirstResult);
+        } finally {
+            stopFunctionSequenceAtFirstResult = previousStopMode;
+        }
+    }
+
+    /** 解析 function 命令的参数：直接 SNBT 复合标签，或 with storage <id> [<path>]。 */
+    private NbtCompound resolveMacroArguments(McFunctionParser.FunctionArgumentsContext arguments) {
+        if (arguments == null) {
+            return null;
+        }
+        if (arguments.KW_WITH() != null) {
+            String storageId = arguments.resourceLocation().getText();
+            NbtCompound root = context.storage().findRoot(storageId);
+            if (root == null) {
+                throw new CommandExecutionException("storage " + storageId + " 不存在，无法传递宏参数");
+            }
+            if (arguments.nbt_expr() == null) {
+                return root.copy();
+            }
+            NbtPath path = NbtPath.parse(arguments.nbt_expr().getText());
+            List<NbtTag> values = path.get(root);
+            if (values.size() != 1) {
+                throw new CommandExecutionException(
+                        "宏参数路径 " + path.describe() + " 需要恰好选中一个复合标签，实际选中 "
+                                + values.size() + " 个");
+            }
+            if (!(values.getFirst() instanceof NbtCompound compound)) {
+                throw new CommandExecutionException(
+                        "宏参数必须是复合标签，实际为 " + values.getFirst().toSnbt());
+            }
+            return compound.copy();
+        }
+        NbtTag direct = SnbtParser.build(arguments.snbt());
+        if (!(direct instanceof NbtCompound compound)) {
+            throw new CommandExecutionException(
+                    "function 的直接参数必须是复合标签 SNBT，实际为 " + direct.toSnbt());
+        }
+        return compound.copy();
+    }
+
+    /** 把单个函数或 #函数标签 展开为按首次出现顺序去重的函数 id 列表。 */
+    private List<String> resolveFunctionTargets(String name) {
+        if (!name.startsWith("#")) {
+            return List.of(name);
+        }
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        collectFunctionTag(name.substring(1), ordered, new LinkedHashSet<>());
+        return new ArrayList<>(ordered);
+    }
+
+    private void collectFunctionTag(String tagId, LinkedHashSet<String> ordered, Set<String> visiting) {
+        if (!visiting.add(tagId)) {
+            throw new CommandExecutionException("函数标签循环引用：#" + tagId);
+        }
+        try {
+            List<FunctionRepository.TagEntry> entries;
+            try {
+                entries = repository.loadTag(tagId);
+            } catch (IOException exception) {
+                throw new CommandExecutionException("无法加载函数标签 #" + tagId + "：" + messageOf(exception));
+            }
+            for (FunctionRepository.TagEntry entry : entries) {
+                if (entry.tagReference()) {
+                    try {
+                        collectFunctionTag(entry.id().substring(1), ordered, visiting);
+                    } catch (CommandExecutionException exception) {
+                        if (entry.required()) {
+                            throw exception;
+                        }
+                    }
+                } else {
+                    try {
+                        repository.loadFunction(entry.id());
+                        ordered.add(entry.id());
+                    } catch (IOException exception) {
+                        if (entry.required()) {
+                            throw new CommandExecutionException(
+                                    "函数标签 #" + tagId + " 引用的函数不存在：" + entry.id());
+                        }
+                    }
+                }
+            }
+        } finally {
+            visiting.remove(tagId);
+        }
+    }
+
+    /**
+     * 直接 /function 调用多个函数时全部按顺序执行，返回所有非 Void 返回值之和；
+     * stopAtFirstResult（return run 或 execute if function 的内部模式）时在首个非 Void 结果处停止。
+     */
+    private CommandResult invokeFunctionTargets(List<String> targets, NbtCompound macroArguments,
+                                                CommandCall call, boolean stopAtFirstResult) {
+        if (targets.isEmpty()) {
+            return CommandResult.voidResult();
+        }
+        if (targets.size() == 1) {
+            return invokeFunction(targets.getFirst(), macroArguments, call);
+        }
+        boolean anyResult = false;
+        int sum = 0;
+        String lastError = null;
+        for (String functionId : targets) {
+            CommandResult result = invokeFunction(functionId, macroArguments, call);
+            if (!result.hasResult()) {
+                continue;
+            }
+            if (stopAtFirstResult) {
+                return result;
+            }
+            anyResult = true;
+            sum += result.result();
+            if (result.error() != null) {
+                lastError = result.error();
+            }
+        }
+        if (!anyResult) {
+            return CommandResult.voidResult();
+        }
+        return lastError == null ? CommandResult.success(sum) : CommandResult.failure(lastError);
+    }
+
+    /** 加载并执行单个函数；宏函数按运行时传入的复合标签替换占位符后再解析。 */
+    private CommandResult invokeFunction(String functionId, NbtCompound macroArguments, CommandCall call) {
+        int nextDepth = call.depth() + 1;
+        if (nextDepth > options.maxFunctionDepth()) {
+            throw new SimulationLimitException(
+                    "函数递归深度超过上限 " + options.maxFunctionDepth() + "：调用 " + functionId);
+        }
+
+        LoadedFunction definition;
+        try {
+            definition = repository.loadFunction(functionId);
+        } catch (IOException exception) {
+            throw new CommandExecutionException("无法加载函数 " + functionId + "：" + messageOf(exception));
+        }
+
+        ParsedFunction parsed;
+        try {
+            parsed = prepare(definition, macroArguments);
+        } catch (FunctionParseException exception) {
+            throw new CommandExecutionException("函数 " + functionId + " 无法解析：" + exception.getMessage());
+        }
+        return executeParsed(parsed, nextDepth);
+    }
+
+    private CommandResult executeExecute(McFunctionParser.Com_executeContext execute, CommandCall call) {
+        List<StoreOperation> stores = new ArrayList<>();
+        for (McFunctionParser.ExecPartContext part : execute.execPart()) {
+            if (part.condition() != null) {
+                ConditionResult outcome = evaluateConditionForTrace(part.condition(), call, part.KW_UNLESS() != null);
+                boolean holds = part.KW_UNLESS() == null ? outcome.matches() : !outcome.matches();
+                if (!holds) {
+                    // 中途条件使当前分支执行中断：run 和所有存储子命令都不执行，已有的 store 记录也不写入。
+                    emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
+                    return CommandResult.conditionFalse();
+                }
+            } else if (part.KW_STORE() != null) {
+                StoreOperation store = parseStore(part);
+                stores.add(store);
+                emitExecuteTrace(ExecuteTrace.leaf("store 子命令：" + describeStore(store)));
+            } else {
+                throw new CommandExecutionException("不支持的 execute 子命令：" + part.getText());
+            }
+        }
+
+        McFunctionParser.FinalConditionContext finalCondition = execute.finalCondition();
+        if (finalCondition != null) {
+            ConditionResult outcome = evaluateTerminalConditionForTrace(finalCondition.terminalCondition(), call,
+                    finalCondition.KW_UNLESS() != null);
+            boolean unless = finalCondition.KW_UNLESS() != null;
+            boolean holds = unless ? !outcome.matches() : outcome.matches();
+            CommandResult result = holds
+                    ? CommandResult.success(unless ? 1 : outcome.resultCount())
+                    : CommandResult.conditionFalse();
+            // 结尾条件本身执行完毕：if 成功输出匹配数量，unless 成功输出 1；失败输出 0。
+            // 此时存储子命令会按最终 success/result 写入（包括失败时的 0）。
+            applyStores(stores, result.success() ? 1 : 0, result.result());
+            return result;
+        }
+
+        if (execute.command() == null) {
+            throw new CommandExecutionException("execute 缺少 run 或结尾条件子命令");
+        }
+        CommandResult inner;
+        ReturnSignal returnSignal = null;
+        List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
+        List<ExecuteTrace> innerTrace = new ArrayList<>();
+        activeTraceNodes = innerTrace;
+        try {
+            inner = executeCommand(execute.command(), call);
+        } catch (ReturnSignal signal) {
+            // execute store ... run return ...：先按 return 自身的 success/result 完成外层存储，
+            // 再把同一个提前返回信号继续传给所在函数，函数仍然立刻结束。
+            returnSignal = signal;
+            inner = signal.result;
+        } catch (CommandExecutionException | IncorrectOperationException
+                 | DataDoesNotExistException | IllegalArgumentException exception) {
+            inner = CommandResult.failure(messageOf(exception));
+        } finally {
+            activeTraceNodes = previousTraceNodes;
+        }
+        List<ExecuteTrace> runChildren = new ArrayList<>(innerTrace);
+        runChildren.add(ExecuteTrace.leaf("运行命令：" + originalCommandText(call.command(), execute.command())));
+        runChildren.add(ExecuteTrace.leaf("执行结果：" + resultSummary(inner)
+                + (returnSignal != null ? "（return 立即结束当前函数）" : "")));
+        emitExecuteTrace(new ExecuteTrace("run 子命令", runChildren));
+        if (inner.hasResult()) {
+            applyStores(stores, inner.success() ? 1 : 0, inner.result());
+        }
+        if (returnSignal != null) {
+            throw returnSignal;
+        }
+        return inner;
+    }
+
+    private void emitExecuteTrace(ExecuteTrace node) {
+        if (activeTraceNodes != null) {
+            activeTraceNodes.add(node);
+        }
+    }
+
+    /** 用语法树 token 在原始命令中的下标截取，保留用户输入的空格、缩进和压缩写法。 */
+    static String originalCommandText(String source,
+                                      org.antlr.v4.runtime.ParserRuleContext context) {
+        if (context != null && context.getStart() != null && context.getStop() != null) {
+            int start = context.getStart().getStartIndex();
+            int stop = context.getStop().getStopIndex();
+            if (start >= 0 && stop >= start) {
+                try {
+                    // 整个文件解析时 token 下标是文件全局下标，直接向原始字符流取区间才保留真实空格。
+                    return context.getStart().getInputStream().getText(
+                            org.antlr.v4.runtime.misc.Interval.of(start, stop));
+                } catch (RuntimeException ignored) {
+                    // 退回到 token 拼接文本
+                }
+            }
+        }
+        return context == null ? "" : context.getText();
+    }
+
+    private static String resultSummary(CommandResult result) {
+        if (result.error() != null) return "失败：" + result.error();
+        if (!result.success()) return "条件不成立（result=0）";
+        if (!result.hasResult()) return "Void（无返回值）";
+        return "成功，result=" + result.result();
+    }
+
+    private static String describeStore(StoreOperation store) {
+        String mode = store.successMode() ? "success" : "result";
+        if (store.scoreHolder() != null) {
+            return "store " + mode + " score " + store.scoreHolder() + " " + store.objective();
+        }
+        return "store " + mode + " storage " + store.storageId() + " " + store.path().describe()
+                + "（类型 " + store.type() + "，倍率 " + store.scale() + "）";
+    }
+
+    private ConditionResult evaluateConditionForTrace(McFunctionParser.ConditionContext condition,
+                                                       CommandCall call, boolean unless) {
+        List<ExecuteTrace> details = new ArrayList<>();
+        ConditionResult outcome;
+        if (condition.KW_FUNCTION() == null && condition.terminalCondition() != null
+                && condition.terminalCondition().KW_PREDICATE() != null) {
+            PredicateEvaluator.PredicateTrace evaluated = PredicateEvaluator.evaluateDetailed(
+                    SnbtParser.build(condition.terminalCondition().snbt()), context.storage(), context.scoreboard());
+            outcome = new ConditionResult(evaluated.passed(), evaluated.passed() ? 1 : 0);
+            details.add(evaluated.trace());
+        } else if (condition.KW_FUNCTION() == null && condition.terminalCondition() != null) {
+            // data storage / score 等中间条件与结尾条件使用同一套详情节点。
+            return evaluateTerminalConditionForTrace(condition.terminalCondition(), call, unless);
+        } else {
+            outcome = evaluateCondition(condition, call);
+            if (condition.KW_FUNCTION() != null) {
+                details.add(ExecuteTrace.leaf("函数：" + condition.functionTarget().getText()
+                        + "，返回结果：" + (outcome.matches() ? "存在且非 0" : "不存在 / 为 0 / 失败")));
+            }
+        }
+        boolean holds = unless ? !outcome.matches() : outcome.matches();
+        emitExecuteTrace(new ExecuteTrace((unless ? "unless" : "if") + " 子命令："
+                + (holds ? "通过" : "不通过"), details));
+        return outcome;
+    }
+
+    private ConditionResult evaluateTerminalConditionForTrace(McFunctionParser.TerminalConditionContext condition,
+                                                               CommandCall call, boolean unless) {
+        List<ExecuteTrace> details = new ArrayList<>();
+        ConditionResult outcome;
+        if (condition.KW_PREDICATE() != null) {
+            PredicateEvaluator.PredicateTrace evaluated = PredicateEvaluator.evaluateDetailed(
+                    SnbtParser.build(condition.snbt()), context.storage(), context.scoreboard());
+            outcome = new ConditionResult(evaluated.passed(), evaluated.passed() ? 1 : 0);
+            details.add(evaluated.trace());
+        } else {
+            outcome = evaluateTerminalCondition(condition, call);
+            if (condition.COM_DATA() != null) {
+                details.add(ExecuteTrace.leaf("NBT 存储：" + condition.resourceLocation().getText()));
+                details.add(ExecuteTrace.leaf(condition.nbt_expr() != null
+                        ? "路径：" + condition.nbt_expr().getText()
+                        : "匹配模式：" + condition.snbt().getText()));
+                details.add(ExecuteTrace.leaf("匹配结果：result=" + outcome.resultCount()));
+            } else if (condition.KW_SCORE() != null) {
+                List<McFunctionParser.NameContext> names = condition.name();
+                details.add(ExecuteTrace.leaf("记分板：" + names.get(0).getText() + " " + names.get(1).getText()
+                        + (names.size() > 2 ? " " + condition.scoreComparator().getText() + " "
+                        + names.get(2).getText() + " " + names.get(3).getText() : " matches "
+                        + condition.randomRange().getText())));
+                details.add(ExecuteTrace.leaf("匹配结果：result=" + outcome.resultCount()));
+            }
+        }
+        boolean holds = unless ? !outcome.matches() : outcome.matches();
+        emitExecuteTrace(new ExecuteTrace((unless ? "unless" : "if") + " 子命令："
+                + (holds ? "通过" : "不通过"), details));
+        return outcome;
+    }
+
+    private ConditionResult evaluateCondition(McFunctionParser.ConditionContext condition, CommandCall call) {
+        if (condition.KW_FUNCTION() != null) {
+            List<String> targets = resolveFunctionTargets(condition.functionTarget().getText());
+            boolean previousStopMode = stopFunctionSequenceAtFirstResult;
+            stopFunctionSequenceAtFirstResult = false;
+            CommandResult result;
+            try {
+                result = invokeFunctionTargets(targets, null, call, true);
+            } finally {
+                stopFunctionSequenceAtFirstResult = previousStopMode;
+            }
+            if (result.error() != null) {
+                throw new CommandExecutionException(result.error());
+            }
+            // execute if function 判断的是函数的返回结果：存在返回值且不为 0。
+            boolean matched = result.hasResult() && result.result() != 0;
+            return new ConditionResult(matched, matched ? 1 : 0);
+        }
+        return evaluateTerminalCondition(condition.terminalCondition(), call);
+    }
+
+    private ConditionResult evaluateTerminalCondition(McFunctionParser.TerminalConditionContext condition,
+                                                      CommandCall call) {
+        if (condition.COM_DATA() != null) {
+            String storageId = condition.resourceLocation().getText();
+            NbtCompound root = context.storage().findRoot(storageId);
+            if (condition.nbt_expr() != null) {
+                if (root == null) {
+                    return new ConditionResult(false, 0);
+                }
+                List<NbtTag> matches = NbtPath.parse(condition.nbt_expr().getText()).get(root);
+                // if data storage ... <path> 的 result 是路径实际选中的标签数量。
+                return new ConditionResult(!matches.isEmpty(), matches.size());
+            }
+            boolean matched = root != null && NbtMatcher.matches(SnbtParser.build(condition.snbt()), root);
+            return new ConditionResult(matched, matched ? 1 : 0);
+        }
+        if (condition.KW_PREDICATE() != null) {
+            boolean matched = PredicateEvaluator.evaluate(SnbtParser.build(condition.snbt()),
+                    context.storage(), context.scoreboard());
+            return new ConditionResult(matched, matched ? 1 : 0);
+        }
+        if (condition.KW_SCORE() != null) {
+            List<McFunctionParser.NameContext> names = condition.name();
+            String holder = names.get(0).getText();
+            String objective = names.get(1).getText();
+            boolean matched = false;
+            Integer left = holder.equals("*") ? null : context.scoreboard().get(holder, objective);
+            if (left != null) {
+                if (condition.scoreComparator() != null) {
+                    Integer right = names.get(2).getText().equals("*") ? null
+                            : context.scoreboard().get(names.get(2).getText(), names.get(3).getText());
+                    if (right != null) {
+                        int compare = Integer.compare(left, right);
+                        matched = switch (condition.scoreComparator().getText()) {
+                            case "=" -> compare == 0;
+                            case "<" -> compare < 0;
+                            case "<=" -> compare <= 0;
+                            case ">" -> compare > 0;
+                            case ">=" -> compare >= 0;
+                            default -> false;
+                        };
+                    }
+                } else if (condition.KW_MATCHES() != null) {
+                    String text = condition.randomRange().getText();
+                    int min = Integer.MIN_VALUE;
+                    int max = Integer.MAX_VALUE;
+                    if (condition.randomRange().INT_RANGE() != null) {
+                        if (!text.equals("..")) {
+                            int sep = text.indexOf("..");
+                            if (!text.startsWith("..")) min = parseRandomBound(text.substring(0, sep), text);
+                            if (!text.endsWith("..")) max = parseRandomBound(text.substring(sep + 2), text);
+                        }
+                    } else {
+                        min = parseRandomBound(text, text);
+                        max = min;
+                    }
+                    matched = left >= min && left <= max;
+                }
+            }
+            return new ConditionResult(matched, matched ? 1 : 0);
+        }
+        throw new CommandExecutionException("不支持的 execute 条件");
+    }
+
+    private record ConditionResult(boolean matches, int resultCount) {
+    }
+
+    private StoreOperation parseStore(McFunctionParser.ExecPartContext part) {
+        List<TerminalNode> ids = part.ID();
+        if (ids.isEmpty()) {
+            throw new CommandExecutionException("execute store 语法应为 result|success 与数据类型");
+        }
+        boolean successMode = switch (ids.get(0).getText()) {
+            case "result" -> false;
+            case "success" -> true;
+            default -> throw new CommandExecutionException(
+                    "execute store 的第一个参数必须是 result 或 success，实际为 " + ids.get(0).getText());
+        };
+        if (part.KW_SCORE() != null) {
+            List<McFunctionParser.NameContext> names = part.name();
+            if (names.size() != 2) {
+                throw new CommandExecutionException("execute store score 语法应为 result|success score <target> <objective>");
+            }
+            return new StoreOperation(null, null, successMode, null, 1.0,
+                    names.get(0).getText(), names.get(1).getText());
+        }
+        if (ids.size() != 2) {
+            throw new CommandExecutionException("execute store 语法应为 result|success 与数据类型");
+        }
+        StoreType type = switch (ids.get(1).getText()) {
+            case "byte" -> StoreType.BYTE;
+            case "short" -> StoreType.SHORT;
+            case "int" -> StoreType.INT;
+            case "long" -> StoreType.LONG;
+            case "float" -> StoreType.FLOAT;
+            case "double" -> StoreType.DOUBLE;
+            default -> throw new CommandExecutionException(
+                    "execute store 的数据类型无效：" + ids.get(1).getText());
+        };
+        double scale = parseScale(part.NUMBER().getText());
+        return new StoreOperation(part.resourceLocation().getText(),
+                NbtPath.parse(part.nbt_expr().getText()), successMode, type, scale, null, null);
+    }
+
+    private static double parseScale(String raw) {
+        char last = raw.charAt(raw.length() - 1);
+        String body = Character.isLetter(last) ? raw.substring(0, raw.length() - 1) : raw;
+        double scale;
+        try {
+            scale = Double.parseDouble(body);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("execute store 的缩放值无效：" + raw);
+        }
+        if (!Double.isFinite(scale)) {
+            throw new CommandExecutionException("execute store 的缩放值必须是有限数：" + raw);
+        }
+        return scale;
+    }
+
+    private void applyStores(List<StoreOperation> stores, int successValue, int result) {
+        for (StoreOperation store : stores) {
+            if (store.scoreHolder() != null) {
+                int value = store.successMode() ? successValue : result;
+                context.scoreboard().set(store.scoreHolder(), store.objective(), value);
+                continue;
+            }
+            double scaled = (double) (store.successMode ? successValue : result) * store.scale;
+            if (!Double.isFinite(scaled)) {
+                throw new CommandExecutionException("execute store 的写入值溢出");
+            }
+            NbtTag value = switch (store.type) {
+                case BYTE -> new NbtByte((byte) scaled);
+                case SHORT -> new NbtShort((short) scaled);
+                case INT -> new NbtInt((int) scaled);
+                case LONG -> new NbtLong((long) scaled);
+                case FLOAT -> new NbtFloat((float) scaled);
+                case DOUBLE -> new NbtDouble(scaled);
+            };
+            NbtCompound root = context.storage().root(store.storageId);
+            int changed = store.path.set(root, value);
+            if (changed == 0) {
+                throw new CommandExecutionException(
+                        "execute store 无法写入 storage " + store.storageId + " 的路径 "
+                                + store.path.describe());
+            }
+        }
+    }
+
+    private static int numericResult(NbtTag tag) {
+        if (!(tag instanceof NbtScalar scalar) || scalar instanceof NbtString) {
+            return 1;
+        }
+        double numeric = scalar.asDouble();
+        if (!Double.isFinite(numeric)) {
+            return 1;
+        }
+        double floored = Math.floor(numeric);
+        if (floored >= Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        if (floored <= Integer.MIN_VALUE) {
+            return Integer.MIN_VALUE;
+        }
+        return (int) floored;
+    }
+
+    private enum StoreType {
+        BYTE, SHORT, INT, LONG, FLOAT, DOUBLE
+    }
+
+    private record StoreOperation(String storageId, NbtPath path, boolean successMode,
+                                  StoreType type, double scale, String scoreHolder, String objective) {
+    }
+}

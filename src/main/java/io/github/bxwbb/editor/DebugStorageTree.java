@@ -1,0 +1,217 @@
+package io.github.bxwbb.editor;
+
+import io.github.bxwbb.storage.NbtArray;
+import io.github.bxwbb.storage.NbtByte;
+import io.github.bxwbb.storage.NbtByteArray;
+import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtDouble;
+import io.github.bxwbb.storage.NbtFloat;
+import io.github.bxwbb.storage.NbtInt;
+import io.github.bxwbb.storage.NbtIntArray;
+import io.github.bxwbb.storage.NbtList;
+import io.github.bxwbb.storage.NbtLong;
+import io.github.bxwbb.storage.NbtLongArray;
+import io.github.bxwbb.storage.NbtShort;
+import io.github.bxwbb.storage.NbtStorage;
+import io.github.bxwbb.storage.NbtString;
+import io.github.bxwbb.storage.NbtTag;
+import io.github.bxwbb.simulate.Scoreboard;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+
+/** 暂停调试时展示的只读 storage 树快照，只包含节点名称和层级。 */
+final class DebugStorageTree {
+
+    static final String ROOT_PATH = "$";
+    static final String ROOT_LABEL = "存储";
+    static final String SCOREBOARD_PATH = ROOT_PATH + "/__scoreboard__";
+
+    private static final DebugStorageTree EMPTY = new DebugStorageTree(new Node(
+            ROOT_PATH, ROOT_LABEL, TagType.COMPOUND, null, List.of()));
+
+    /** NBT 标签类型；界面根据它绘制带颜色和类型字符的小徽标。 */
+    enum TagType {
+        BYTE, SHORT, INT, LONG, FLOAT, DOUBLE,
+        BYTE_ARRAY, INT_ARRAY, LONG_ARRAY, LIST, STRING, COMPOUND
+    }
+
+    record Node(String path, String label, TagType type, String valueText, List<Node> children) {
+        boolean hasChildren() {
+            return !children.isEmpty();
+        }
+    }
+
+    /** 树中的一行；hasChildren/expanded 决定左侧箭头。 */
+    record Row(String path, String label, TagType type, String valueText,
+               int depth, boolean hasChildren, boolean expanded) {
+    }
+
+    private final Node root;
+
+    private DebugStorageTree(Node root) {
+        this.root = root;
+    }
+
+    static DebugStorageTree empty() {
+        return EMPTY;
+    }
+
+    static DebugStorageTree from(NbtStorage storage) {
+        return from(storage, null);
+    }
+
+    static DebugStorageTree from(NbtStorage storage, Scoreboard scoreboard) {
+        List<String> ids = new ArrayList<>(storage.ids());
+        Collections.sort(ids);
+        List<Node> storages = new ArrayList<>(ids.size());
+        for (String id : ids) {
+            String path = ROOT_PATH + "/" + escapeKey(id);
+            NbtCompound value = storage.findRoot(id);
+            storages.add(new Node(path, id, TagType.COMPOUND, null, children(path, value)));
+        }
+        List<Node> rootChildren = new ArrayList<>(storages);
+        if (scoreboard != null && !scoreboard.objectiveNames().isEmpty()) {
+            List<Node> objectives = new ArrayList<>();
+            for (String objective : scoreboard.objectiveNames()) {
+                String objectivePath = SCOREBOARD_PATH + "/" + escapeKey(objective);
+                List<String> holders = new ArrayList<>(scoreboard.holders(objective));
+                Collections.sort(holders);
+                List<Node> scores = new ArrayList<>(holders.size());
+                for (String holder : holders) {
+                    scores.add(new Node(objectivePath + "/" + escapeKey(holder), holder,
+                            TagType.INT, String.valueOf(scoreboard.get(holder, objective)), List.of()));
+                }
+                String criteria = scoreboard.criteria(objective);
+                String label = criteria == null || criteria.isBlank()
+                        ? objective : objective + " [" + criteria + "]";
+                objectives.add(new Node(objectivePath, label, TagType.COMPOUND, null, List.copyOf(scores)));
+            }
+            rootChildren.add(new Node(SCOREBOARD_PATH, "计分板", TagType.COMPOUND, null,
+                    List.copyOf(objectives)));
+        }
+        return new DebugStorageTree(new Node(ROOT_PATH, ROOT_LABEL, TagType.COMPOUND, null,
+                List.copyOf(rootChildren)));
+    }
+
+    /** 按当前展开集合展开为前序可见行，折叠节点的整棵子树不会出现。 */
+    List<Row> visibleRows(Set<String> expandedPaths) {
+        List<Row> rows = new ArrayList<>();
+        appendVisible(rows, root, 0, expandedPaths);
+        return List.copyOf(rows);
+    }
+
+    /** 从根到目标节点的路径；目标不存在时返回空列表。 */
+    List<String> pathFromRoot(String targetPath) {
+        List<String> path = new ArrayList<>();
+        return collectPath(root, targetPath, path) ? List.copyOf(path) : List.of();
+    }
+
+    private static boolean collectPath(Node node, String targetPath, List<String> path) {
+        path.add(node.path());
+        if (node.path().equals(targetPath)) {
+            return true;
+        }
+        for (Node child : node.children()) {
+            if (collectPath(child, targetPath, path)) {
+                return true;
+            }
+        }
+        path.removeLast();
+        return false;
+    }
+
+    private static void appendVisible(List<Row> rows, Node node, int depth, Set<String> expandedPaths) {
+        boolean hasChildren = node.hasChildren();
+        boolean expanded = hasChildren && expandedPaths.contains(node.path());
+        rows.add(new Row(node.path(), node.label(), node.type(), node.valueText(),
+                depth, hasChildren, expanded));
+        if (expanded) {
+            for (Node child : node.children()) {
+                appendVisible(rows, child, depth + 1, expandedPaths);
+            }
+        }
+    }
+
+    private static List<Node> children(String parentPath, NbtTag tag) {
+        if (tag == null) {
+            return List.of();
+        }
+        List<Node> children = new ArrayList<>();
+        if (tag instanceof NbtCompound compound) {
+            for (String key : compound.keys()) {
+                String path = parentPath + "/" + escapeKey(key);
+                NbtTag value = compound.get(key);
+                children.add(new Node(path, key, typeOf(value), valueText(value), children(path, value)));
+            }
+        } else if (tag instanceof NbtList list) {
+            for (int i = 0; i < list.size(); i++) {
+                String label = "[" + i + "]";
+                String path = parentPath + label;
+                NbtTag value = list.get(i);
+                children.add(new Node(path, label, typeOf(value), valueText(value), children(path, value)));
+            }
+        } else if (tag instanceof NbtArray array) {
+            for (int i = 0; i < array.size(); i++) {
+                String label = "[" + i + "]";
+                String path = parentPath + label;
+                NbtTag value = array.get(i);
+                children.add(new Node(path, label, typeOf(value), valueText(value), children(path, value)));
+            }
+        }
+        return List.copyOf(children);
+    }
+
+    private static TagType typeOf(NbtTag tag) {
+        if (tag instanceof NbtByte) {
+            return TagType.BYTE;
+        } else if (tag instanceof NbtShort) {
+            return TagType.SHORT;
+        } else if (tag instanceof NbtInt) {
+            return TagType.INT;
+        } else if (tag instanceof NbtLong) {
+            return TagType.LONG;
+        } else if (tag instanceof NbtFloat) {
+            return TagType.FLOAT;
+        } else if (tag instanceof NbtDouble) {
+            return TagType.DOUBLE;
+        } else if (tag instanceof NbtByteArray) {
+            return TagType.BYTE_ARRAY;
+        } else if (tag instanceof NbtIntArray) {
+            return TagType.INT_ARRAY;
+        } else if (tag instanceof NbtLongArray) {
+            return TagType.LONG_ARRAY;
+        } else if (tag instanceof NbtList) {
+            return TagType.LIST;
+        } else if (tag instanceof NbtString) {
+            return TagType.STRING;
+        } else if (tag instanceof NbtCompound) {
+            return TagType.COMPOUND;
+        }
+        throw new IllegalArgumentException("未知的 NBT 标签类型：" + tag.getClass().getName());
+    }
+
+    /** 复合标签和列表用子节点展示结构，不在本行重复整个值；其他类型（含数组、字符串、数字）显示当前值。 */
+    private static String valueText(NbtTag tag) {
+        if (tag instanceof NbtCompound || tag instanceof NbtList) {
+            return null;
+        }
+        return tag.toSnbt();
+    }
+
+    /** 路径只用作展开状态键，转义后避免普通键名与列表下标路径冲突。 */
+    private static String escapeKey(String key) {
+        StringBuilder escaped = new StringBuilder(key.length());
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            switch (c) {
+                case '\\' -> escaped.append("\\\\");
+                case '/', '[', ']' -> escaped.append('\\').append(c);
+                default -> escaped.append(c);
+            }
+        }
+        return escaped.toString();
+    }
+}

@@ -1,0 +1,2539 @@
+package io.github.bxwbb.editor;
+
+import io.github.bxwbb.debug.Breakpoint;
+import io.github.bxwbb.debug.DebugEvent;
+import io.github.bxwbb.debug.DebugSession;
+import io.github.bxwbb.debug.DebugState;
+import io.github.bxwbb.debug.StopInfo;
+import io.github.bxwbb.simulate.ExecuteTrace;
+import io.github.bxwbb.simulate.CommandInvocationPredictor;
+import io.github.bxwbb.debug.StorageMutation;
+import io.github.bxwbb.debug.TerminationInfo;
+import io.github.bxwbb.simulate.CommandCall;
+import io.github.bxwbb.simulate.CommandResult;
+import io.github.bxwbb.simulate.SourceLocation;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+
+/**
+ * 与终端无关的 Emacs 风格文本编辑器状态机。
+ *
+ * <p>单终端、多窗口。多个 Emacs 窗口可共享同一缓冲区，也可显示不同文件；每个窗口有独立的光标
+ * 和滚动位置以及自己的 mode line。支持基本编辑与保存、打开文件/目录、补全、断点和调试模式开关；
+ * Dired 目录列表只读。</p>
+ */
+public final class EmacsSession {
+
+    public enum InputMode {
+        NORMAL,
+        PREFIX_C_X,
+        PREFIX_C_C,
+        MINIBUFFER
+    }
+
+    private static final String READ_ONLY_MESSAGE =
+            "Buffer is read-only";
+
+    private enum MinibufferAction {
+        FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT
+    }
+
+    private EditorWindow selected;
+    private WindowLayout.Node windowTree;
+    private WindowLayout.Plan windowPlan = new WindowLayout.Plan(List.of(), List.of());
+    private int screenRows = 24;
+    private int screenColumns = 80;
+
+    private InputMode mode = InputMode.NORMAL;
+    private final StringBuilder minibuffer = new StringBuilder();
+    private int minibufferCursor;
+    private String prompt = "";
+    private String message;
+    private boolean quitRequested;
+    private final FileNameCompleter fileNameCompleter;
+
+    private String completionInput;
+    private int completionCursor = -1;
+    private List<String> completionCandidates = List.of();
+    private int completionPage;
+    private int completionPageCount = 1;
+    private boolean completionListShown;
+    private final BreakpointRegistry breakpoints;
+    private MinibufferAction minibufferAction = MinibufferAction.FIND_FILE;
+    private Path pendingOverwritePath;
+    private boolean debugMode;
+    private EditorWindow outputWindow;
+    private EditorBuffer outputBuffer;
+    private final ConcurrentLinkedQueue<DebugEvent> debugEvents = new ConcurrentLinkedQueue<>();
+    private final Map<DebugBreakpointKey, Long> debugBreakpointIds = new HashMap<>();
+    private DebugSession debugSession;
+    private Path debugMainFile;
+    private Path debugPackRoot;
+    private EditorWindow debugSourceWindow;
+    private EditorBuffer debugOriginBuffer;
+    private int debugOriginLine;
+    private int debugOriginCharOffset;
+    private int debugOriginTopLine;
+    private int debugOriginLeftColumn;
+    private int debugOriginGoalColumn;
+    private final List<String> debugOutputLines = new ArrayList<>();
+    private final List<String> pendingDebugOutputs = new ArrayList<>();
+    private final Map<SourceLineKey, List<String>> debugLineSummaries = new HashMap<>();
+    private final Map<SourceLineKey, List<StorageMutation>> debugLineStorageMutations = new HashMap<>();
+    private final Map<SourceLineKey, List<ExecuteTrace>> debugLineExecuteTraces = new HashMap<>();
+    private final Map<String, StorageMutation> debugTreeMutations = new HashMap<>();
+    private final Set<Path> debugTraceFiles = new HashSet<>();
+    private DebugStorageTree debugStorageTree = DebugStorageTree.empty();
+    private final Set<String> debugTreeExpanded = new HashSet<>();
+    private String debugTreeSelectedPath = DebugStorageTree.ROOT_PATH;
+    private int debugTreeScrollStart;
+    private String debugPhase = "idle";
+    private long debugExecutedCommands;
+    private long debugFailedCommands;
+    private String debugFatalMessage;
+    private EditorWindow debugHighlightWindow;
+    private int debugHighlightLine = -1;
+    private boolean debugCallStepPromptActive;
+    private EditorWindow debugPreviewPreviousWindow;
+    private int debugPreviewPreviousLine = -1;
+    private static final String DEBUG_CALL_STEP_PROMPT_MESSAGE =
+            "Next line calls a function: i Into  s Over  (C-g Cancel)";
+    private boolean debugReportDirty;
+
+    public EmacsSession(EditorBuffer initialBuffer) {
+        this(initialBuffer, FileNameCompleter.system(), null);
+    }
+
+    EmacsSession(EditorBuffer initialBuffer, FileNameCompleter fileNameCompleter) {
+        this(initialBuffer, fileNameCompleter, null);
+    }
+
+    /** 主控制台使用的持久化会话：断点保存在用户配置目录的 properties 文件中。 */
+    public static EmacsSession persistent(EditorBuffer initialBuffer) {
+        return openWithBreakpointStore(initialBuffer, BreakpointRegistry.defaultStorageFile());
+    }
+
+    /** 指定断点持久化文件打开会话（便于测试和自定义部署）。 */
+    public static EmacsSession openWithBreakpointStore(EditorBuffer initialBuffer, Path breakpointFile) {
+        return new EmacsSession(initialBuffer, FileNameCompleter.system(), breakpointFile);
+    }
+
+    private EmacsSession(EditorBuffer initialBuffer, FileNameCompleter fileNameCompleter, Path breakpointFile) {
+        this.fileNameCompleter = Objects.requireNonNull(fileNameCompleter, "fileNameCompleter");
+        this.breakpoints = new BreakpointRegistry(breakpointFile);
+        EditorWindow initial = new EditorWindow(Objects.requireNonNull(initialBuffer, "buffer"));
+        this.selected = initial;
+        this.windowTree = new WindowLayout.Leaf(initial);
+        this.message = initialBuffer.path().map(path -> openedMessage(initialBuffer, path))
+                .orElse("RedTrace Emacs-like multi-window editor. C-x C-f: open file, C-x C-c: quit");
+        resize(screenRows, screenColumns);
+    }
+
+    public EditorBuffer buffer() {
+        return selected.buffer;
+    }
+
+    public int lineIndex() {
+        return selected.lineIndex;
+    }
+
+    public int charOffset() {
+        return selected.charOffset;
+    }
+
+    public int visualColumn() {
+        return DisplayWidth.columnAt(currentLine(), selected.charOffset);
+    }
+
+    public int topLine() {
+        return selected.topLine;
+    }
+
+    public int leftColumn() {
+        return selected.leftColumn;
+    }
+
+    public int viewportRows() {
+        return selected.viewportRows;
+    }
+
+    public int viewportColumns() {
+        return selected.viewportColumns;
+    }
+
+    public InputMode mode() {
+        return mode;
+    }
+
+    public String minibuffer() {
+        return minibuffer.toString();
+    }
+
+    public int minibufferCursor() {
+        return minibufferCursor;
+    }
+
+    public String prompt() {
+        return prompt;
+    }
+
+    public String message() {
+        return message == null ? "" : message;
+    }
+
+    public boolean isQuitRequested() {
+        return quitRequested;
+    }
+
+    /** 终端尺寸变化时由渲染器调用：rows/columns 是整个终端，包含所有 mode line 和 echo area。 */
+    public void resize(int rows, int columns) {
+        screenRows = Math.max(3, rows);
+        screenColumns = Math.max(1, columns);
+        applyWindowGeometry();
+    }
+
+    /**
+     * 按当前屏幕尺寸重新划分窗口区域，并把内容高宽（不含断点栏）写回每个窗口。
+     * 如果终端缩得太小，无法继续容纳当前分割布局，则退化为只保留选中窗口。
+     */
+    private void applyWindowGeometry() {
+        int availableRows = Math.max(1, screenRows - 1); // 最后一行永远是全局 echo area
+        WindowLayout.Plan plan = WindowLayout.plan(windowTree, availableRows, screenColumns);
+        if (plan == null) {
+            windowTree = new WindowLayout.Leaf(selected);
+            plan = WindowLayout.plan(windowTree, availableRows, screenColumns);
+            message = "Window layout collapsed: terminal too small";
+        }
+        if (plan == null) {
+            windowPlan = new WindowLayout.Plan(List.of(), List.of());
+            return;
+        }
+        windowPlan = plan;
+        List<WindowLayout.Placement> placements = plan.placements();
+        for (WindowLayout.Placement placement : placements) {
+            EditorWindow window = placement.window();
+            window.viewportRows = Math.max(1, placement.rows() - 1); // 去掉该窗口自己的 mode line
+            int gutterWidth = window.buffer.isMcFunction() ? EmacsRenderer.breakpointGutterWidth() : 0;
+            window.viewportColumns = Math.max(1, placement.columns() - gutterWidth);
+        }
+        for (WindowLayout.Placement placement : placements) {
+            ensureCursorVisible(placement.window());
+        }
+    }
+
+    /** 当前终端上所有窗口，按布局树的从左到右、从上到下顺序。 */
+    public List<EditorWindow> windows() {
+        return WindowLayout.windows(windowTree);
+    }
+
+    public int windowCount() {
+        return WindowLayout.windows(windowTree).size();
+    }
+
+    public EditorWindow selectedWindow() {
+        return selected;
+    }
+
+    /** 当前帧的窗口几何信息；渲染器在 resize 之后使用。 */
+    List<WindowLayout.Placement> windowPlacements() {
+        return windowPlan.placements();
+    }
+
+    /** 当前帧窗口之间的制表符分隔线段；渲染器在 resize 之后使用。 */
+    List<WindowLayout.Separator> windowSeparators() {
+        return windowPlan.separators();
+    }
+
+    /** C-x 2：上下拆分当前窗口，新窗口显示同一个缓冲区并成为选中窗口。 */
+    public boolean splitWindowBelow() {
+        return splitSelectedWindow(WindowLayout.Orientation.STACKED);
+    }
+
+    /** C-x 3：左右拆分当前窗口，新窗口显示同一个缓冲区并成为选中窗口。 */
+    public boolean splitWindowRight() {
+        return splitSelectedWindow(WindowLayout.Orientation.SIDE_BY_SIDE);
+    }
+
+    private boolean splitSelectedWindow(WindowLayout.Orientation orientation) {
+        EditorWindow created = selected.copyForSplit();
+        WindowLayout.Node newTree = WindowLayout.insertSplit(windowTree, selected, created, orientation);
+        if (newTree == null) {
+            message = "Selected window is not in the layout";
+            return false;
+        }
+        WindowLayout.Plan plan =
+                WindowLayout.plan(newTree, Math.max(1, screenRows - 1), screenColumns);
+        if (plan == null) {
+            message = orientation == WindowLayout.Orientation.STACKED
+                    ? "Window is too small to split below"
+                    : "Window is too small to split right";
+            return false;
+        }
+        windowTree = newTree;
+        selected = created;
+        applyWindowGeometry();
+        message = orientation == WindowLayout.Orientation.STACKED
+                ? "Split below: new window selected"
+                : "Split right: new window selected";
+        return true;
+    }
+
+    /** C-x o：循环选择下一个窗口。 */
+    public boolean otherWindow() {
+        List<EditorWindow> all = windows();
+        if (all.size() < 2) {
+            message = "Only one window";
+            return false;
+        }
+        int index = all.indexOf(selected);
+        int next = (index + 1) % all.size();
+        selected = all.get(next);
+        ensureCursorVisible(selected);
+        message = "Window " + (next + 1) + "/" + all.size();
+        return true;
+    }
+
+    /** C-x 0：删除选中窗口；只剩一个窗口时不删除。 */
+    public boolean deleteSelectedWindow() {
+        if (debugSessionActive()) {
+            message = "Cannot delete windows while debugging; finish or press C-c C-q";
+            return false;
+        }
+        List<EditorWindow> all = windows();
+        if (all.size() < 2) {
+            message = "Only one window";
+            return false;
+        }
+        boolean bufferShownElsewhere = all.stream()
+                .anyMatch(window -> window != selected && window.buffer == selected.buffer);
+        if (selected.buffer.isModified() && !bufferShownElsewhere) {
+            message = "Unsaved changes; save before deleting the only window showing this buffer";
+            return false;
+        }
+        int index = all.indexOf(selected);
+        EditorWindow next = all.get((index + 1) % all.size());
+        windowTree = WindowLayout.remove(windowTree, selected);
+        selected = next;
+        applyWindowGeometry();
+        message = "Deleted window";
+        return true;
+    }
+
+    /**
+     * C-x 1：只保留选中窗口。
+     * 如果其他窗口显示着未保存且选中窗口没有显示的缓冲区，会拒绝以避免丢修改。
+     */
+    public boolean deleteOtherWindows() {
+        if (debugSessionActive()) {
+            message = "Cannot delete windows while debugging; finish or press C-c C-q";
+            return false;
+        }
+        List<EditorWindow> all = windows();
+        if (all.size() < 2) {
+            message = "Only one window";
+            return false;
+        }
+        for (EditorWindow window : all) {
+            if (window == selected) {
+                continue;
+            }
+            if (window.buffer.isModified() && window.buffer != selected.buffer) {
+                message = "Unsaved changes in another window; save before deleting other windows";
+                return false;
+            }
+        }
+        windowTree = new WindowLayout.Leaf(selected);
+        applyWindowGeometry();
+        message = "Deleted other windows";
+        return true;
+    }
+
+    /** C-x ^：把选中窗口增高一行（从其同方向兄弟窗口借一行）。 */
+    public boolean enlargeWindowHeight() {
+        return resizeSelectedWindow(true, 1);
+    }
+
+    /** C-x -：把选中窗口变矮一行。 */
+    public boolean shrinkWindowHeight() {
+        return resizeSelectedWindow(true, -1);
+    }
+
+    /** C-x }：把选中窗口加宽一列。 */
+    public boolean enlargeWindowWidth() {
+        return resizeSelectedWindow(false, 1);
+    }
+
+    /** C-x {：把选中窗口变窄一列。 */
+    public boolean shrinkWindowWidth() {
+        return resizeSelectedWindow(false, -1);
+    }
+
+    private boolean resizeSelectedWindow(boolean vertical, int delta) {
+        int availableRows = Math.max(1, screenRows - 1);
+        WindowLayout.Orientation orientation = vertical
+                ? WindowLayout.Orientation.STACKED : WindowLayout.Orientation.SIDE_BY_SIDE;
+        WindowLayout.Node resized = WindowLayout.resizeWindow(
+                windowTree, selected, vertical, delta, availableRows, screenColumns);
+        if (resized == null) {
+            message = WindowLayout.hasSplitFor(windowTree, selected, orientation)
+                    ? "Cannot resize further: window is at minimum size"
+                    : "No split window to resize in that direction";
+            return false;
+        }
+        windowTree = resized;
+        applyWindowGeometry();
+        message = vertical
+                ? (delta > 0 ? "Enlarged window height" : "Shrank window height")
+                : (delta > 0 ? "Enlarged window width" : "Shrank window width");
+        return true;
+    }
+
+    /** C-x +：把当前所有窗口的分割比例恢复为均匀分配。 */
+    public boolean balanceWindows() {
+        if (windowCount() < 2) {
+            message = "Only one window";
+            return false;
+        }
+        WindowLayout.Node balanced = WindowLayout.balance(windowTree);
+        if (WindowLayout.plan(balanced, Math.max(1, screenRows - 1), screenColumns) == null) {
+            message = "Cannot balance windows at current terminal size";
+            return false;
+        }
+        windowTree = balanced;
+        applyWindowGeometry();
+        message = "Balanced windows";
+        return true;
+    }
+
+    /**
+     * 在指定窗口显示一个已经存在的缓冲区，而不把它写回磁盘或创建新文件。
+     * 这是后续“输出/调试”面板的基础：先拆出窗口，再把内存缓冲区交给那个窗口。
+     */
+    public boolean showBufferInWindow(EditorWindow window, EditorBuffer newBuffer) {
+        Objects.requireNonNull(window, "window");
+        Objects.requireNonNull(newBuffer, "newBuffer");
+        if (debugSessionActive()) {
+            message = "Cannot replace window buffers while debugging; finish or press C-c C-q";
+            return false;
+        }
+        if (!WindowLayout.contains(windowTree, window)) {
+            message = "Window is not part of this session layout";
+            return false;
+        }
+        if (window.buffer == newBuffer) {
+            return true;
+        }
+        boolean oldBufferStillVisible = windows().stream()
+                .anyMatch(other -> other != window && other.buffer == window.buffer);
+        if (window.buffer.isModified() && !oldBufferStillVisible) {
+            message = "Unsaved changes; save before replacing this window's buffer";
+            return false;
+        }
+        window.buffer = newBuffer;
+        window.lineIndex = newBuffer.initialCursorLine();
+        window.charOffset = 0;
+        window.topLine = 0;
+        window.leftColumn = 0;
+        window.goalColumn = -1;
+        applyWindowGeometry();
+        message = "Showing " + newBuffer.displayName();
+        return true;
+    }
+
+    public void handleKey(KeyEvent key) {
+        Objects.requireNonNull(key, "key");
+        if (key.kind() == KeyEvent.Kind.EOF) {
+            terminateActiveDebugSession(false);
+            quitRequested = true;
+            return;
+        }
+        if (debugCallStepPromptActive && mode == InputMode.NORMAL) {
+            handleDebugCallStepPrompt(key);
+            return;
+        }
+        switch (mode) {
+            case MINIBUFFER -> handleMinibufferKey(key);
+            case PREFIX_C_X -> handlePrefixKey(key);
+            case PREFIX_C_C -> handlePrefixCtrlCKey(key);
+            case NORMAL -> handleNormalKey(key);
+        }
+    }
+
+    private void handleNormalKey(KeyEvent key) {
+        if (debugStorageTreeNavigationActive()) {
+            if (key.kind() == KeyEvent.Kind.UP || key.isCtrl('p')) {
+                moveDebugStorageTreeSelection(-1);
+                return;
+            }
+            if (key.kind() == KeyEvent.Kind.DOWN || key.isCtrl('n')) {
+                moveDebugStorageTreeSelection(1);
+                return;
+            }
+            if (key.kind() == KeyEvent.Kind.ENTER) {
+                toggleSelectedDebugStorageTreeNode();
+                return;
+            }
+            if (key.kind() == KeyEvent.Kind.LEFT || key.isCtrl('b')) {
+                moveDebugStorageTreeSelectionToExpandable(-1);
+                return;
+            }
+            if (key.kind() == KeyEvent.Kind.RIGHT || key.isCtrl('f')) {
+                moveDebugStorageTreeSelectionToExpandable(1);
+                return;
+            }
+        }
+        switch (key.kind()) {
+            case CTRL -> {
+                switch (key.codePoint()) {
+                    case 'x' -> {
+                        mode = InputMode.PREFIX_C_X;
+                        message = "";
+                    }
+                    case 'c' -> {
+                        mode = InputMode.PREFIX_C_C;
+                        message = "";
+                    }
+                    case 'f' -> moveForwardChar();
+                    case 'b' -> moveBackwardChar();
+                    case 'n' -> moveVertical(1);
+                    case 'p' -> moveVertical(-1);
+                    case 'a' -> moveBeginningOfLine();
+                    case 'e' -> moveEndOfLine();
+                    case 'v' -> moveVertical(Math.max(1, selected.viewportRows));
+                    case 'l' -> recenter();
+                    case 'd' -> deleteForwardChar();
+                    case 'g' -> message = "Quit";
+                    case 's' -> message = "C-s is undefined; save with C-x C-s";
+                    default -> message = key.describe() + " is undefined";
+                }
+            }
+            case META -> {
+                if (key.isMeta('f')) {
+                    moveWordForward();
+                } else if (key.isMeta('b')) {
+                    moveWordBackward();
+                } else if (key.isMeta('<')) {
+                    moveBufferStart();
+                } else if (key.isMeta('>')) {
+                    moveBufferEnd();
+                } else if (key.isMeta('v')) {
+                    moveVertical(-Math.max(1, selected.viewportRows));
+                } else {
+                    message = key.describe() + " is undefined";
+                }
+            }
+            case UP -> moveVertical(-1);
+            case DOWN -> moveVertical(1);
+            case LEFT -> moveBackwardChar();
+            case RIGHT -> moveForwardChar();
+            case HOME -> moveBeginningOfLine();
+            case END -> moveEndOfLine();
+            case PAGE_UP -> moveVertical(-Math.max(1, selected.viewportRows));
+            case PAGE_DOWN -> moveVertical(Math.max(1, selected.viewportRows));
+            case ENTER -> enterPressed();
+            case CHARACTER -> handleCharacter(key.codePoint());
+            case BACKSPACE -> backspacePressed();
+            case DELETE -> deleteForwardChar();
+            case ESCAPE -> message = "Quit";
+            default -> message = key.describe() + " is undefined";
+        }
+    }
+
+    /** 只有当前选中窗口正是暂停源窗口时，上下键和 Enter 才操作存储树。 */
+    private boolean debugStorageTreeNavigationActive() {
+        return isDebugTracePaused() && debugHighlightWindow != null && selected == debugHighlightWindow;
+    }
+
+    private void enterPressed() {
+        if (selected.buffer.isDirectoryListing()) {
+            openCurrentDirectoryEntry();
+        } else {
+            insertNewline();
+        }
+    }
+
+    private void handleCharacter(int codePoint) {
+        if (selected.buffer.isDirectoryListing()) {
+            if (codePoint == '^') {
+                openParentDirectory();
+            } else {
+                message = READ_ONLY_MESSAGE;
+            }
+            return;
+        }
+        if (codePoint == '\t' || codePoint >= 32) {
+            insertCharacter(codePoint);
+        } else {
+            message = READ_ONLY_MESSAGE;
+        }
+    }
+
+    private void insertCharacter(int codePoint) {
+        if (!selected.buffer.isEditable()) {
+            message = READ_ONLY_MESSAGE;
+            return;
+        }
+        if (blockedByDebugSession()) {
+            return;
+        }
+        String text = new String(Character.toChars(codePoint));
+        selected.buffer.insertInLine(selected.lineIndex, selected.charOffset, text);
+        selected.charOffset += text.length();
+        selected.goalColumn = -1;
+        message = "";
+        ensureCursorVisible();
+    }
+
+    private void insertNewline() {
+        if (!selected.buffer.isEditable()) {
+            message = READ_ONLY_MESSAGE;
+            return;
+        }
+        if (blockedByDebugSession()) {
+            return;
+        }
+        int oldLineNumber = selected.lineIndex + 1;
+        selected.buffer.splitLine(selected.lineIndex, selected.charOffset);
+        breakpoints.insertLineBreak(selected.buffer.path().orElse(null), oldLineNumber);
+        selected.lineIndex++;
+        selected.charOffset = 0;
+        selected.goalColumn = -1;
+        message = "";
+        ensureCursorVisible();
+    }
+
+    private void backspacePressed() {
+        if (!selected.buffer.isEditable()) {
+            message = READ_ONLY_MESSAGE;
+            return;
+        }
+        if (blockedByDebugSession()) {
+            return;
+        }
+        if (selected.charOffset > 0) {
+            String line = currentLine();
+            int start = line.offsetByCodePoints(selected.charOffset, -1);
+            selected.buffer.replaceLine(selected.lineIndex, line.substring(0, start) + line.substring(selected.charOffset));
+            selected.charOffset = start;
+        } else if (selected.lineIndex > 0) {
+            String previous = selected.buffer.line(selected.lineIndex - 1);
+            int mergedOffset = previous.length();
+            selected.buffer.replaceLine(selected.lineIndex - 1, previous + currentLine());
+            selected.buffer.removeLine(selected.lineIndex);
+            breakpoints.removeLine(selected.buffer.path().orElse(null), selected.lineIndex + 1);
+            selected.lineIndex--;
+            selected.charOffset = mergedOffset;
+        } else {
+            message = "Beginning of buffer";
+            ensureCursorVisible();
+            return;
+        }
+        selected.goalColumn = -1;
+        message = "";
+        ensureCursorVisible();
+    }
+
+    private void deleteForwardChar() {
+        if (!selected.buffer.isEditable()) {
+            message = READ_ONLY_MESSAGE;
+            return;
+        }
+        if (blockedByDebugSession()) {
+            return;
+        }
+        String line = currentLine();
+        if (selected.charOffset < line.length()) {
+            int end = line.offsetByCodePoints(selected.charOffset, 1);
+            selected.buffer.replaceLine(selected.lineIndex, line.substring(0, selected.charOffset) + line.substring(end));
+        } else if (selected.lineIndex + 1 < selected.buffer.lineCount()) {
+            String nextLine = selected.buffer.line(selected.lineIndex + 1);
+            selected.buffer.replaceLine(selected.lineIndex, line + nextLine);
+            selected.buffer.removeLine(selected.lineIndex + 1);
+            breakpoints.removeLine(selected.buffer.path().orElse(null), selected.lineIndex + 2);
+        } else {
+            message = "End of buffer";
+            ensureCursorVisible();
+            return;
+        }
+        selected.goalColumn = -1;
+        message = "";
+        ensureCursorVisible();
+    }
+
+    private void handlePrefixKey(KeyEvent key) {
+        if (key.isCtrl('f')) {
+            beginMinibuffer("Find file: ");
+        } else if (key.kind() == KeyEvent.Kind.CHARACTER && key.codePoint() == ' ') {
+            mode = InputMode.NORMAL;
+            toggleBreakpointAtCurrentLine();
+        } else if (key.isCtrl('s')
+                || (key.kind() == KeyEvent.Kind.CHARACTER && key.codePoint() == 's')) {
+            // Windows Terminal 会在终端层吞掉 Ctrl-S（XOFF）；C-x s 是不经过流控的等价别名。
+            mode = InputMode.NORMAL;
+            saveCurrentBuffer();
+        } else if (key.isCtrl('w')) {
+            mode = InputMode.NORMAL;
+            beginWriteFilePrompt();
+        } else if (key.isCtrl('c')) {
+            mode = InputMode.NORMAL;
+            if (selected.buffer.isModified()) {
+                beginMinibuffer("Modified buffer; really quit? (yes or no) ",
+                        MinibufferAction.CONFIRM_QUIT, "");
+            } else {
+                terminateActiveDebugSession(false);
+                quitRequested = true;
+                message = "Quit";
+            }
+        } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
+            mode = InputMode.NORMAL;
+            message = "Quit";
+        } else if (key.kind() == KeyEvent.Kind.CHARACTER) {
+            mode = InputMode.NORMAL;
+            switch (key.codePoint()) {
+                case '2' -> splitWindowBelow();
+                case '3' -> splitWindowRight();
+                case '0' -> deleteSelectedWindow();
+                case '1' -> deleteOtherWindows();
+                case 'o' -> otherWindow();
+                case '^' -> enlargeWindowHeight();
+                case '-' -> shrinkWindowHeight();
+                case '}' -> enlargeWindowWidth();
+                case '{' -> shrinkWindowWidth();
+                case '+' -> balanceWindows();
+                default -> message = "C-x " + key.describe() + " is undefined";
+            }
+        } else {
+            mode = InputMode.NORMAL;
+            message = "C-x " + key.describe() + " is undefined";
+        }
+    }
+
+    private void handlePrefixCtrlCKey(KeyEvent key) {
+        mode = InputMode.NORMAL;
+        debugCallStepPromptActive = false;
+        debugPreviewPreviousWindow = null;
+        debugPreviewPreviousLine = -1;
+        if (key.isCtrl('d')) {
+            enterDebugMode();
+        } else if (key.isCtrl('r')) {
+            if (debugMode) {
+                runDebugSimulationCommand();
+            } else {
+                runSimulationCommand();
+            }
+        } else if (key.isCtrl('s') || isPlainCharacter(key, 's')) {
+            debugStepNextCommand();
+        } else if (key.isCtrl('i') || isPlainCharacter(key, 'i') || isPlainCharacter(key, '\t')) {
+            debugStepIntoCommand();
+        } else if (key.isCtrl('n') || isPlainCharacter(key, 'n')) {
+            debugContinueCommand();
+        } else if (key.isCtrl('q')) {
+            exitDebugMode();
+        } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
+            message = "Quit";
+        } else {
+            message = "C-c " + key.describe() + " is undefined";
+        }
+    }
+
+    private static boolean isPlainCharacter(KeyEvent key, char expected) {
+        return key.kind() == KeyEvent.Kind.CHARACTER && key.codePoint() == expected;
+    }
+
+    private void enterDebugMode() {
+        if (debugMode) {
+            message = "Already in debug mode";
+            return;
+        }
+        debugMode = true;
+        message = "Entered debug mode";
+    }
+
+    private void exitDebugMode() {
+        if (!debugMode) {
+            message = "Not in debug mode";
+            return;
+        }
+        terminateActiveDebugSession(true);
+        debugMode = false;
+        message = "Returned to normal mode";
+    }
+
+    /**
+     * C-c C-r：以当前已保存的 .mcfunction 为主函数模拟运行，在右侧新窗口（首次）或已有结果窗口
+     * 显示只读的 *RedTrace Output*，并保持选中窗口不变。
+     */
+    private void runSimulationCommand() {
+        if (!selected.buffer.isMcFunction()) {
+            message = "Simulation is only supported in .mcfunction files";
+            return;
+        }
+        if (selected.buffer.isModified()) {
+            message = "Save buffer before simulation (C-x s)";
+            return;
+        }
+        Path mainFile = selected.buffer.path().orElseThrow();
+
+        OutputTarget outputTarget = prepareOutputTarget();
+        if (outputTarget == null) {
+            return;
+        }
+        SimulationRunner.Result result = SimulationRunner.run(mainFile);
+        EditorBuffer reportBuffer = EditorBuffer.output(SimulationRunner.OUTPUT_BUFFER_NAME, result.bufferText());
+        installOutputBuffer(outputTarget, reportBuffer);
+
+        if (result.fatalMessage() != null) {
+            message = "Simulation failed: " + result.fatalMessage()
+                    + " (see " + SimulationRunner.OUTPUT_BUFFER_NAME + ")";
+        } else if (result.failedCommands() > 0) {
+            message = "Simulation finished with " + result.failedCommands()
+                    + " failed command(s); see " + SimulationRunner.OUTPUT_BUFFER_NAME;
+        } else {
+            message = "Simulation finished: commands=" + result.executedCommands()
+                    + "; see " + SimulationRunner.OUTPUT_BUFFER_NAME;
+        }
+    }
+
+    private record OutputTarget(boolean reuseWindow, WindowLayout.Node tree, EditorWindow window) {
+    }
+
+    /** 计算本次输出应复用的右侧窗口，或预检一个尚未提交的新右侧拆分。 */
+    private OutputTarget prepareOutputTarget() {
+        boolean reuseOutputWindow = outputWindow != null && outputBuffer != null
+                && outputWindow != selected
+                && outputWindow.buffer == outputBuffer
+                && WindowLayout.contains(windowTree, outputWindow);
+        if (reuseOutputWindow) {
+            return new OutputTarget(true, null, outputWindow);
+        }
+        EditorWindow candidateWindow = selected.copyForSplit();
+        WindowLayout.Node candidateTree = WindowLayout.insertSplit(windowTree, selected, candidateWindow,
+                WindowLayout.Orientation.SIDE_BY_SIDE);
+        if (candidateTree == null
+                || WindowLayout.plan(candidateTree, Math.max(1, screenRows - 1), screenColumns) == null) {
+            message = "Window is too small to open simulation output on the right";
+            return null;
+        }
+        return new OutputTarget(false, candidateTree, candidateWindow);
+    }
+
+    /** 把只读输出缓冲区放入预检好的右侧窗口；复用窗口时保持原窗口对象和焦点不变。 */
+    private void installOutputBuffer(OutputTarget target, EditorBuffer reportBuffer) {
+        if (target.reuseWindow()) {
+            if (!showBufferInWindow(outputWindow, reportBuffer)) {
+                message = "Could not display simulation output: " + message;
+                return;
+            }
+        } else {
+            windowTree = target.tree();
+            EditorWindow newWindow = target.window();
+            newWindow.buffer = reportBuffer;
+            newWindow.lineIndex = 0;
+            newWindow.charOffset = 0;
+            newWindow.topLine = 0;
+            newWindow.leftColumn = 0;
+            newWindow.goalColumn = -1;
+            outputWindow = newWindow;
+            applyWindowGeometry();
+        }
+        outputBuffer = reportBuffer;
+    }
+
+    /** 调试模式下的 C-c C-r：异步启动 DebugSession，输出仍进入右侧只读结果窗口。 */
+    private void runDebugSimulationCommand() {
+        if (!selected.buffer.isMcFunction()) {
+            message = "Simulation is only supported in .mcfunction files";
+            return;
+        }
+        if (selected.buffer.isModified()) {
+            message = "Save buffer before simulation (C-x s)";
+            return;
+        }
+        if (debugSession != null) {
+            terminateActiveDebugSession(false);
+        }
+        Path mainFile = selected.buffer.path().orElseThrow();
+        OutputTarget target = prepareOutputTarget();
+        if (target == null) {
+            return;
+        }
+        debugMainFile = mainFile;
+        debugSourceWindow = selected;
+        debugOriginBuffer = selected.buffer;
+        debugOriginLine = selected.lineIndex;
+        debugOriginCharOffset = selected.charOffset;
+        debugOriginTopLine = selected.topLine;
+        debugOriginLeftColumn = selected.leftColumn;
+        debugOriginGoalColumn = selected.goalColumn;
+        debugOutputLines.clear();
+        pendingDebugOutputs.clear();
+        debugLineSummaries.clear();
+        debugLineStorageMutations.clear();
+        debugLineExecuteTraces.clear();
+        debugTreeMutations.clear();
+        debugTraceFiles.clear();
+        debugStorageTree = DebugStorageTree.empty();
+        debugTreeExpanded.clear();
+        debugTreeSelectedPath = DebugStorageTree.ROOT_PATH;
+        debugTreeScrollStart = 0;
+        debugBreakpointIds.clear();
+        debugPhase = "running";
+        debugExecutedCommands = 0;
+        debugFailedCommands = 0;
+        debugFatalMessage = null;
+        debugReportDirty = false;
+        clearDebugHighlight();
+        EditorBuffer initialReport = EditorBuffer.output(
+                SimulationRunner.OUTPUT_BUFFER_NAME, buildDebugReportText());
+        installOutputBuffer(target, initialReport);
+        if (outputBuffer != initialReport) {
+            return;
+        }
+        try {
+            DebugSession session = DebugSession.builder(mainFile)
+                    .stopOnEntry(false)
+                    .stopOnCommandError(false)
+                    .traceCommands(true)
+                    .pauseAfterCommand(true)
+                    .listener(debugEvents::add)
+                    .build();
+            debugSession = session;
+            debugPackRoot = session.getPackRoot();
+            for (Map.Entry<Path, ? extends java.util.Set<Integer>> entry
+                    : breakpoints.snapshot().entrySet()) {
+                for (int lineNumber : entry.getValue()) {
+                    Breakpoint breakpoint = session.addBreakpoint(entry.getKey().toString(), lineNumber);
+                    debugBreakpointIds.put(new DebugBreakpointKey(entry.getKey(), lineNumber), breakpoint.id());
+                }
+            }
+            session.start();
+            message = "Debug simulation started; see *RedTrace Output*";
+        } catch (RuntimeException exception) {
+            if (debugSession != null) {
+                debugSession.close();
+                debugSession = null;
+            }
+            debugEvents.clear();
+            debugBreakpointIds.clear();
+            clearDebugHighlight();
+            restoreDebugSourceWindow();
+            debugSourceWindow = null;
+            debugOriginBuffer = null;
+            debugPackRoot = null;
+            debugFatalMessage = detailOf(exception);
+            debugPhase = "failed: " + debugFatalMessage;
+            debugOutputLines.add("[错误] 调试启动失败：" + debugFatalMessage);
+            refreshDebugReport();
+            message = "Debug simulation failed to start: " + debugFatalMessage;
+        }
+    }
+
+    private String buildDebugReportText() {
+        StringBuilder text = new StringBuilder();
+        text.append("RedTrace debug simulation\n");
+        text.append("File: ").append(debugMainFile == null ? "" : debugMainFile.toAbsolutePath().normalize())
+                .append('\n');
+        text.append("Status: ").append(debugPhase).append('\n');
+        if (!"running".equals(debugPhase) && !"paused".equals(debugPhase)) {
+            text.append("Commands: ").append(debugExecutedCommands)
+                    .append("  Failed: ").append(debugFailedCommands).append('\n');
+        }
+        text.append('\n');
+        if (debugOutputLines.isEmpty()) {
+            text.append(("running".equals(debugPhase) || "paused".equals(debugPhase))
+                    ? "(no output yet)\n" : "(no chat or data output)\n");
+        } else {
+            for (String line : debugOutputLines) {
+                text.append(line).append('\n');
+            }
+        }
+        return text.toString();
+    }
+
+    /** 用当前事件记录刷新右侧结果窗口；不会选中它，也不会改变源窗口的选中状态。 */
+    private void refreshDebugReport() {
+        if (outputWindow == null || outputBuffer == null
+                || !WindowLayout.contains(windowTree, outputWindow)) {
+            return;
+        }
+        EditorBuffer report = EditorBuffer.output(SimulationRunner.OUTPUT_BUFFER_NAME, buildDebugReportText());
+        outputWindow.buffer = report;
+        outputBuffer = report;
+        int lastLine = Math.max(0, report.lineCount() - 1);
+        outputWindow.lineIndex = Math.min(outputWindow.lineIndex, lastLine);
+        outputWindow.charOffset = Math.min(outputWindow.charOffset, report.line(outputWindow.lineIndex).length());
+        int maxTop = Math.max(0, report.lineCount() - outputWindow.viewportRows);
+        outputWindow.topLine = Math.max(0, Math.min(outputWindow.topLine, maxTop));
+        ensureCursorVisible(outputWindow);
+        debugReportDirty = false;
+    }
+
+    /** 由终端循环和调试测试在主线程调用：把工作线程排队的 DebugEvent 应用到界面。 */
+    public void processDebugEvents() {
+        DebugEvent event;
+        while ((event = debugEvents.poll()) != null) {
+            if (event.session() != debugSession) {
+                continue;
+            }
+            switch (event) {
+                case DebugEvent.Started started -> {
+                }
+                case DebugEvent.Resumed resumed -> {
+                }
+                case DebugEvent.Stopped stopped -> handleDebugStopped(stopped.info());
+                case DebugEvent.Chat chat -> {
+                    String line = "[聊天] " + chat.message();
+                    debugOutputLines.add(line);
+                    pendingDebugOutputs.add(line);
+                    debugReportDirty = true;
+                }
+                case DebugEvent.Data data -> {
+                    String line = "[数据] " + data.path() + " = " + data.value().toSnbt();
+                    debugOutputLines.add(line);
+                    pendingDebugOutputs.add(line);
+                    debugReportDirty = true;
+                }
+                case DebugEvent.Error error -> {
+                    debugOutputLines.add("[错误] " + error.message());
+                    debugReportDirty = true;
+                }
+                case DebugEvent.Command command -> {
+            recordDebugCommandTrace(command.call(), command.result(), command.storageChanges(),
+                    command.storageMutations(), command.traces());
+                }
+                case DebugEvent.BreakpointUpdated updated -> {
+                }
+                case DebugEvent.Terminated terminated -> handleDebugTerminated(terminated.info());
+            }
+        }
+        if (debugReportDirty) {
+            refreshDebugReport();
+        }
+    }
+
+    /** 把一条已执行命令归结成显示在该源代码行下方的内联摘要。 */
+    private void recordDebugCommandTrace(CommandCall call, CommandResult result, List<String> storageChanges,
+                                         List<StorageMutation> storageMutations, List<ExecuteTrace> traces) {
+        List<String> summary = new ArrayList<>();
+        if (!pendingDebugOutputs.isEmpty()) {
+            summary.addAll(pendingDebugOutputs);
+            pendingDebugOutputs.clear();
+        }
+        if (result.error() != null) {
+            summary.add("[错误] " + result.error());
+        }
+        String command = call.command().stripLeading();
+        boolean returnCommand = command.equals("return") || command.startsWith("return ")
+                || command.startsWith("return\t");
+        boolean functionCall = command.startsWith("function ") || command.startsWith("function\t");
+        if (returnCommand) {
+            if (result.error() == null) {
+                if (!result.hasResult()) {
+                    summary.add("返回完成（无返回值）");
+                } else if (result.success()) {
+                    summary.add("返回 " + result.result());
+                } else {
+                    summary.add("返回失败（结果 0）");
+                }
+            }
+        } else if (functionCall) {
+            if (result.error() == null) {
+                String[] tokens = command.split("\\s+");
+                String functionId = tokens.length > 1 ? tokens[1] : "?";
+                if (!result.hasResult()) {
+                    summary.add("调用函数 " + functionId + "（无返回值）");
+                } else if (result.success()) {
+                    summary.add("调用函数 " + functionId + "（返回 " + result.result() + "）");
+                } else {
+                    summary.add("调用函数 " + functionId + "（失败，结果 " + result.result() + "）");
+                }
+            }
+        } else if (command.startsWith("data modify") || command.startsWith("data remove")) {
+            if (!storageChanges.isEmpty()) {
+                summary.addAll(storageChanges);
+            } else if (result.error() == null) {
+                summary.add(result.success() ? "数据无变化" : "条件不成立，未执行");
+            }
+        } else if (command.startsWith("execute")) {
+            if (!storageChanges.isEmpty()) {
+                summary.addAll(storageChanges);
+            }
+            if (result.error() == null && !result.success() && summary.isEmpty()) {
+                summary.add(result.conditionFalseResult() ? "条件不成立，未执行" : "执行失败（结果 0）");
+            } else if (result.error() == null && result.success() && summary.isEmpty()) {
+                summary.add(result.hasResult()
+                        ? "执行成功（结果 " + result.result() + "）" : "执行完成（无返回值）");
+            }
+        } else {
+            if (!storageChanges.isEmpty()) {
+                summary.addAll(storageChanges);
+            }
+            if (result.error() == null && summary.isEmpty()) {
+                if (result.conditionFalseResult()) {
+                    summary.add("条件不成立，未执行");
+                } else if (!result.success()) {
+                    summary.add("执行失败（结果 0）");
+                } else {
+                    summary.add(result.hasResult() ? "执行成功（结果 " + result.result() + "）"
+                            : "执行完成（无返回值）");
+                }
+            }
+        }
+        if (summary.isEmpty()) {
+            summary.add(result.error() != null ? "[错误] " + result.error() : "执行完成");
+        }
+        Path source = resolveDebugSource(call.location().source());
+        if (source != null && call.location().line() > 0) {
+            SourceLineKey key = new SourceLineKey(source, call.location().line() - 1);
+            debugLineSummaries.put(key, List.copyOf(summary));
+            if (traces.isEmpty()) {
+                debugLineExecuteTraces.remove(key);
+            } else {
+                debugLineExecuteTraces.put(key, List.copyOf(traces));
+            }
+            if (storageMutations.isEmpty()) {
+                debugLineStorageMutations.remove(key);
+            } else {
+                debugLineStorageMutations.put(key, List.copyOf(storageMutations));
+            }
+            debugTraceFiles.add(source);
+        }
+    }
+
+    private void handleDebugStopped(StopInfo info) {
+        debugPhase = "paused";
+        debugReportDirty = true;
+        clearDebugHighlight();
+        retainOnlyDebugSummary(info.location());
+        Path sourceFile = resolveDebugSource(info.location().source());
+        if (sourceFile != null) {
+            EditorWindow window = ensureDebugSourceWindow(sourceFile);
+            if (window != null) {
+                int targetLine = Math.max(0, Math.min(window.buffer.lineCount() - 1, info.location().line() - 1));
+                window.lineIndex = targetLine;
+                window.charOffset = 0;
+                window.goalColumn = -1;
+                window.leftColumn = 0;
+                debugHighlightWindow = window;
+                debugHighlightLine = targetLine;
+                rebuildDebugStorageTree();
+                ensureCursorVisible(window);
+            }
+        }
+        message = (info.atBreakpoint() ? "Paused at breakpoint: " : "Paused: ")
+                + info.location() + " | " + info.command();
+    }
+
+    /** 不累计历史摘要：每次暂停只保留当前暂停行刚执行产生的摘要。 */
+    private void retainOnlyDebugSummary(SourceLocation location) {
+        Path source = resolveDebugSource(location.source());
+        List<String> current = null;
+        List<StorageMutation> currentMutations = null;
+        List<ExecuteTrace> currentTraces = null;
+        SourceLineKey currentKey = null;
+        if (source != null && location.line() > 0) {
+            currentKey = new SourceLineKey(source, location.line() - 1);
+            current = debugLineSummaries.get(currentKey);
+            currentMutations = debugLineStorageMutations.get(currentKey);
+            currentTraces = debugLineExecuteTraces.get(currentKey);
+        }
+        debugLineSummaries.clear();
+        debugLineStorageMutations.clear();
+        debugLineExecuteTraces.clear();
+        debugTraceFiles.clear();
+        debugTreeMutations.clear();
+        pendingDebugOutputs.clear();
+        if (current != null && currentKey != null) {
+            debugLineSummaries.put(currentKey, current);
+            debugTraceFiles.add(source);
+            if (currentMutations != null) {
+                debugLineStorageMutations.put(currentKey, currentMutations);
+            }
+            if (currentTraces != null) {
+                debugLineExecuteTraces.put(currentKey, currentTraces);
+            }
+        }
+    }
+
+    /** 暂停时抓取当前 storage 的只读快照；展开状态和选中路径在同一调试会话中保留。 */
+    private void rebuildDebugStorageTree() {
+        try {
+            debugStorageTree = DebugStorageTree.from(debugSession.getStorageSnapshot(),
+                    debugSession.getScoreboardSnapshot());
+        } catch (RuntimeException exception) {
+            debugStorageTree = DebugStorageTree.empty();
+        }
+        debugTreeMutations.clear();
+        if (debugHighlightWindow != null && debugHighlightWindow.buffer.path().isPresent()) {
+            SourceLineKey key = new SourceLineKey(debugHighlightWindow.buffer.path().orElseThrow(),
+                    debugHighlightLine);
+            for (StorageMutation mutation : debugLineStorageMutations.getOrDefault(key, List.of())) {
+                List<String> path = debugStorageTree.pathFromRoot(mutation.path());
+                if (!path.isEmpty()) {
+                    debugTreeMutations.put(mutation.path(), mutation);
+                    // 默认展开变化节点及其全部祖先（目标若是容器，也展开它以展示子标签）。
+                    debugTreeExpanded.addAll(path);
+                }
+            }
+            List<ExecuteTrace> traces = debugLineExecuteTraces.getOrDefault(key, List.of());
+            debugTreeExpanded.addAll(DebugExecuteTraceTree.allPaths(traces));
+        }
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        if (rows.stream().noneMatch(row -> row.path().equals(debugTreeSelectedPath))) {
+            debugTreeSelectedPath = DebugStorageTree.ROOT_PATH;
+        }
+        debugTreeScrollStart = 0;
+        ensureDebugTreeSelectionVisible();
+    }
+
+    private void clearDebugStorageTree() {
+        debugStorageTree = DebugStorageTree.empty();
+        debugTreeMutations.clear();
+        debugTreeExpanded.clear();
+        debugTreeSelectedPath = DebugStorageTree.ROOT_PATH;
+        debugTreeScrollStart = 0;
+    }
+
+    private List<DebugStorageTree.Row> debugStorageTreeAllRows() {
+        List<DebugStorageTree.Row> rows = new ArrayList<>();
+        if (debugHighlightWindow != null && debugHighlightWindow.buffer.path().isPresent()) {
+            SourceLineKey key = new SourceLineKey(debugHighlightWindow.buffer.path().orElseThrow(),
+                    debugHighlightLine);
+            rows.addAll(DebugExecuteTraceTree.visibleRows(
+                    debugLineExecuteTraces.getOrDefault(key, List.of()), debugTreeExpanded));
+        }
+        rows.addAll(debugStorageTree.visibleRows(debugTreeExpanded));
+        return List.copyOf(rows);
+    }
+
+    private int selectedDebugTreeRowIndex() {
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).path().equals(debugTreeSelectedPath)) {
+                return i;
+            }
+        }
+        return rows.isEmpty() ? -1 : 0;
+    }
+
+    /** 当前源窗口在保留暂停行摘要后还能容纳的树行数。 */
+    private int debugStorageTreeCapacity(EditorWindow window) {
+        if (window == null) {
+            return 1;
+        }
+        int summaryRows = debugInlineSummaryLines(window, debugHighlightLine).size();
+        int overhead = 2 + (summaryRows == 0 ? 0 : summaryRows + 2);
+        return Math.max(1, window.viewportRows - overhead);
+    }
+
+    private void ensureDebugTreeSelectionVisible() {
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        if (rows.isEmpty()) {
+            debugTreeScrollStart = 0;
+            return;
+        }
+        int selected = selectedDebugTreeRowIndex();
+        int capacity = debugStorageTreeCapacity(debugHighlightWindow);
+        if (selected < debugTreeScrollStart) {
+            debugTreeScrollStart = selected;
+        } else if (selected >= debugTreeScrollStart + capacity) {
+            debugTreeScrollStart = selected - capacity + 1;
+        }
+        int maxStart = Math.max(0, rows.size() - capacity);
+        debugTreeScrollStart = Math.max(0, Math.min(debugTreeScrollStart, maxStart));
+    }
+
+    /** 暂停源窗口里实际要渲染的树行窗口；节点过多时随选中行滚动。 */
+    List<DebugStorageTree.Row> debugStorageTreeRows(EditorWindow window, int zeroBasedLineIndex) {
+        if (!isDebugTracePaused() || !isDebugCurrentLine(window, zeroBasedLineIndex)) {
+            return List.of();
+        }
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        int capacity = debugStorageTreeCapacity(window);
+        int start = Math.max(0, Math.min(debugTreeScrollStart, Math.max(0, rows.size() - capacity)));
+        int end = Math.min(rows.size(), start + capacity);
+        return rows.subList(start, end);
+    }
+
+    String debugSelectedStorageTreePath() {
+        return debugTreeSelectedPath;
+    }
+
+    StorageMutation debugStorageTreeMutation(String path) {
+        return debugTreeMutations.get(path);
+    }
+
+    private void moveDebugStorageTreeSelection(int delta) {
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        if (rows.isEmpty()) {
+            return;
+        }
+        int current = selectedDebugTreeRowIndex();
+        int next = Math.max(0, Math.min(rows.size() - 1, current + delta));
+        debugTreeSelectedPath = rows.get(next).path();
+        ensureDebugTreeSelectionVisible();
+        message = "";
+    }
+
+    private void toggleSelectedDebugStorageTreeNode() {
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        int selected = selectedDebugTreeRowIndex();
+        if (selected < 0 || selected >= rows.size()) {
+            return;
+        }
+        DebugStorageTree.Row row = rows.get(selected);
+        if (!row.hasChildren()) {
+            return;
+        }
+        if (!debugTreeExpanded.remove(row.path())) {
+            debugTreeExpanded.add(row.path());
+        }
+        ensureDebugTreeSelectionVisible();
+        ensureCursorVisible(debugHighlightWindow);
+        message = "";
+    }
+
+    /** 左右键只在可见的、有子节点的树节点之间移动选中；越过叶子与普通节点。 */
+    private void moveDebugStorageTreeSelectionToExpandable(int direction) {
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        int current = selectedDebugTreeRowIndex();
+        if (current < 0 || direction == 0) {
+            return;
+        }
+        for (int i = current + direction; i >= 0 && i < rows.size(); i += direction) {
+            DebugStorageTree.Row row = rows.get(i);
+            if (row.hasChildren()) {
+                debugTreeSelectedPath = row.path();
+                ensureDebugTreeSelectionVisible();
+                message = "";
+                return;
+            }
+        }
+    }
+
+    private EditorWindow ensureDebugSourceWindow(Path file) {
+        EditorWindow window = debugSourceWindow;
+        if (window == null || !WindowLayout.contains(windowTree, window) || window == outputWindow) {
+            window = windows().stream().filter(candidate -> candidate != outputWindow).findFirst().orElse(null);
+            if (window == null) {
+                return null;
+            }
+            debugSourceWindow = window;
+        }
+        Path normalized = file.toAbsolutePath().normalize();
+        if (window.buffer.path().filter(normalized::equals).isPresent()) {
+            return window;
+        }
+        EditorBuffer sourceBuffer = null;
+        if (debugOriginBuffer != null && debugOriginBuffer.path().filter(normalized::equals).isPresent()) {
+            sourceBuffer = debugOriginBuffer;
+        } else {
+            try {
+                sourceBuffer = EditorBuffer.open(normalized);
+            } catch (IOException exception) {
+                message = "Debug source open failed: " + detailOf(exception);
+                return null;
+            }
+        }
+        window.buffer = sourceBuffer;
+        window.lineIndex = 0;
+        window.charOffset = 0;
+        window.topLine = 0;
+        window.leftColumn = 0;
+        window.goalColumn = -1;
+        applyWindowGeometry();
+        return window;
+    }
+
+    private Path resolveDebugSource(String source) {
+        if (debugPackRoot == null) {
+            return null;
+        }
+        try {
+            Path direct = Path.of(source);
+            if (direct.isAbsolute() && Files.isRegularFile(direct)) {
+                return direct.normalize();
+            }
+        } catch (InvalidPathException ignored) {
+            // 不是文件路径，继续尝试函数 id。
+        }
+        int colon = source.indexOf(':');
+        if (colon <= 0 || colon == source.length() - 1) {
+            return null;
+        }
+        String namespace = source.substring(0, colon);
+        String relative = source.substring(colon + 1) + ".mcfunction";
+        for (String dataPart : List.of("data", "")) {
+            for (String kind : List.of("function", "functions")) {
+                Path base = dataPart.isEmpty() ? debugPackRoot : debugPackRoot.resolve(dataPart);
+                Path candidate = base.resolve(namespace).resolve(kind).resolve(relative).normalize();
+                if (candidate.startsWith(debugPackRoot) && Files.isRegularFile(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void clearDebugHighlight() {
+        debugHighlightWindow = null;
+        debugHighlightLine = -1;
+        debugCallStepPromptActive = false;
+    }
+
+    /** 只有真正停在暂停点时，才显示当前暂停行及其内联摘要。 */
+    boolean isDebugTracePaused() {
+        return debugSession != null && "paused".equals(debugPhase);
+    }
+
+    /** 只返回当前暂停行的内联执行摘要；历史执行行、运行/结束后均不显示。 */
+    List<String> debugInlineSummaryLines(EditorWindow window, int zeroBasedLineIndex) {
+        if (!isDebugTracePaused() || !isDebugCurrentLine(window, zeroBasedLineIndex)
+                || window.buffer.path().isEmpty()) {
+            return List.of();
+        }
+        return debugLineSummaries.getOrDefault(
+                new SourceLineKey(window.buffer.path().orElseThrow(), zeroBasedLineIndex), List.of());
+    }
+
+    /**
+     * 该行代码下面要额外渲染的行数：摘要块（上方空行 + 摘要 + 下方空行），
+     * 再加摘要之后的一个空行和可见的存储树行。
+     */
+    int debugInlineExtraRows(EditorWindow window, int zeroBasedLineIndex) {
+        List<String> summary = debugInlineSummaryLines(window, zeroBasedLineIndex);
+        List<DebugStorageTree.Row> tree = debugStorageTreeRows(window, zeroBasedLineIndex);
+        int rows = 0;
+        if (!summary.isEmpty()) {
+            rows += summary.size() + 2;
+        }
+        if (!tree.isEmpty() || isDebugCurrentLine(window, zeroBasedLineIndex)) {
+            rows += 1 + tree.size();
+        }
+        return rows;
+    }
+
+    private boolean hasDebugInlineTrace(EditorWindow window) {
+        return isDebugTracePaused() && window == debugHighlightWindow;
+    }
+
+    /** 从窗口 topLine 到当前光标代码行之间的显示行数（包含已执行行的摘要块）。 */
+    int debugDisplayRowOffset(EditorWindow window) {
+        if (!isDebugTracePaused() || window.lineIndex <= window.topLine) {
+            return Math.max(0, window.lineIndex - window.topLine);
+        }
+        int offset = 0;
+        int limit = Math.min(window.lineIndex, window.buffer.lineCount());
+        for (int line = window.topLine; line < limit; line++) {
+            offset += 1 + debugInlineExtraRows(window, line);
+        }
+        return offset;
+    }
+
+    /** 供渲染器查询：当前暂停行或带执行摘要的已执行行都使用淡蓝色整行背景。 */
+    boolean isDebugLineHighlighted(EditorWindow window, int zeroBasedLineIndex) {
+        if (!isDebugTracePaused()) {
+            return false;
+        }
+        return isDebugCurrentLine(window, zeroBasedLineIndex)
+                || !debugInlineSummaryLines(window, zeroBasedLineIndex).isEmpty();
+    }
+
+    /** 供渲染器查询：某窗口某行是否正是当前暂停行（用于左侧栏黄色箭头）。 */
+    boolean isDebugCurrentLine(EditorWindow window, int zeroBasedLineIndex) {
+        return isDebugTracePaused()
+                && window == debugHighlightWindow && zeroBasedLineIndex == debugHighlightLine;
+    }
+
+    private void restoreDebugSourceWindow() {
+        if (debugSourceWindow == null || debugOriginBuffer == null
+                || !WindowLayout.contains(windowTree, debugSourceWindow)
+                || debugSourceWindow == outputWindow) {
+            return;
+        }
+        debugSourceWindow.buffer = debugOriginBuffer;
+        debugSourceWindow.lineIndex = debugOriginLine;
+        debugSourceWindow.charOffset = debugOriginCharOffset;
+        debugSourceWindow.topLine = debugOriginTopLine;
+        debugSourceWindow.leftColumn = debugOriginLeftColumn;
+        debugSourceWindow.goalColumn = debugOriginGoalColumn;
+        applyWindowGeometry();
+    }
+
+    private void handleDebugTerminated(TerminationInfo info) {
+        debugExecutedCommands = info.executedCommands();
+        debugFailedCommands = info.failedCommands();
+        if (info.cancelled()) {
+            debugPhase = "cancelled";
+            debugOutputLines.add("[中止] 调试会话已取消");
+        } else if (info.error() != null) {
+            debugFatalMessage = detailOf(info.error());
+            debugPhase = "failed: " + debugFatalMessage;
+            debugOutputLines.add("[错误] 调试模拟失败：" + debugFatalMessage);
+        } else {
+            debugPhase = debugFailedCommands > 0 ? "finished with errors" : "finished";
+        }
+        clearDebugHighlight();
+        clearDebugSummaries();
+        clearDebugStorageTree();
+        restoreDebugSourceWindow();
+        debugSourceWindow = null;
+        debugOriginBuffer = null;
+        debugPackRoot = null;
+        debugBreakpointIds.clear();
+        debugSession = null;
+        debugReportDirty = true;
+        if ("cancelled".equals(debugPhase)) {
+            message = "Debug simulation cancelled";
+        } else if (debugFatalMessage != null) {
+            message = "Debug simulation failed: " + debugFatalMessage + " (see *RedTrace Output*)";
+        } else if (debugFailedCommands > 0) {
+            message = "Debug simulation finished with " + debugFailedCommands
+                    + " failed command(s); see *RedTrace Output*";
+        } else {
+            message = "Debug simulation finished: commands=" + debugExecutedCommands
+                    + "; see *RedTrace Output*";
+        }
+    }
+
+    /** 终止当前调试会话（退出调试模式或重新运行）；forExit=true 时在结果缓冲区标记取消。 */
+    private void terminateActiveDebugSession(boolean forExit) {
+        if (debugSession == null) {
+            return;
+        }
+        DebugSession session = debugSession;
+        debugSession = null;
+        session.close();
+        debugEvents.clear();
+        debugBreakpointIds.clear();
+        clearDebugHighlight();
+        clearDebugSummaries();
+        clearDebugStorageTree();
+        restoreDebugSourceWindow();
+        debugSourceWindow = null;
+        debugOriginBuffer = null;
+        debugPackRoot = null;
+        if (forExit && outputWindow != null && outputBuffer != null) {
+            debugPhase = "cancelled";
+            debugOutputLines.add("[中止] 调试会话已取消");
+            refreshDebugReport();
+        }
+    }
+
+    /** C-c C-s：从当前暂停行继续，执行下一行并在完成后停在该行（step over）。 */
+    private void debugStepNextCommand() {
+        processDebugEvents();
+        if (debugSession == null) {
+            message = "No active debug session";
+            return;
+        }
+        if (debugSession.getState() != DebugState.PAUSED) {
+            message = debugSession.getState() == DebugState.RUNNING
+                    ? "Program is running" : "No active debug session";
+            return;
+        }
+        boolean nextInvokesFunction = nextExecutedLineInvokesFunction();
+        int nextLine = nextExecutableLineIndexInCurrentBuffer();
+        if (nextLine >= 0 && debugHighlightWindow != null && debugHighlightWindow.buffer.isMcFunction()) {
+            var preview = CommandInvocationPredictor.preview(
+                    debugHighlightWindow.buffer.line(nextLine),
+                    debugSession.getStorageSnapshot(), debugSession.getScoreboardSnapshot());
+            if (preview.invokesFunction() && !preview.containsFunctionCondition()
+                    && !preview.traces().isEmpty()) {
+                showDebugPreview(nextLine, preview.traces());
+            }
+        }
+        if (nextInvokesFunction) {
+            debugCallStepPromptActive = true;
+            message = DEBUG_CALL_STEP_PROMPT_MESSAGE;
+            return;
+        }
+        performDebugStep(false);
+    }
+
+    private void performDebugStep(boolean into) {
+        try {
+            if (into) {
+                debugSession.stepInto();
+            } else {
+                debugSession.stepOver();
+            }
+            debugPhase = "running";
+            clearDebugHighlight();
+            clearDebugSummaries();
+            message = into ? "Stepping into next line..." : "Stepping to next line...";
+            refreshDebugReport();
+        } catch (RuntimeException exception) {
+            message = "Debug error: " + detailOf(exception);
+        }
+    }
+
+    private void handleDebugCallStepPrompt(KeyEvent key) {
+        if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
+            debugCallStepPromptActive = false;
+            restoreDebugPreview();
+            message = "Cancelled";
+            return;
+        }
+        if (key.isCtrl('c')) {
+            debugCallStepPromptActive = false;
+            restoreDebugPreview();
+            mode = InputMode.PREFIX_C_C;
+            message = "";
+            return;
+        }
+        if (isPlainCharacter(key, 'i') || key.isCtrl('i') || isPlainCharacter(key, '\t')) {
+            debugCallStepPromptActive = false;
+            debugStepIntoCommand();
+            return;
+        }
+        if (isPlainCharacter(key, 's') || key.isCtrl('s')) {
+            debugCallStepPromptActive = false;
+            performDebugStep(false);
+            return;
+        }
+        if (isDebugStepPromptNavigationKey(key)) {
+            handleNormalKey(key);
+            if (debugCallStepPromptActive && mode == InputMode.NORMAL) {
+                message = DEBUG_CALL_STEP_PROMPT_MESSAGE;
+            }
+            return;
+        }
+        message = DEBUG_CALL_STEP_PROMPT_MESSAGE;
+    }
+
+    private static boolean isDebugStepPromptNavigationKey(KeyEvent key) {
+        return switch (key.kind()) {
+            case UP, DOWN, LEFT, RIGHT, HOME, END, PAGE_UP, PAGE_DOWN, ENTER -> true;
+            case CTRL -> "npfbaev".indexOf(key.codePoint()) >= 0;
+            default -> false;
+        };
+    }
+
+    private int nextExecutableLineIndexInCurrentBuffer() {
+        if (debugHighlightWindow == null || !debugHighlightWindow.buffer.isMcFunction()) return -1;
+        int start = debugHighlightWindow.lineIndex;
+        if (!debugSession.isPausedBeforeCommand()) start++;
+        for (int line = Math.max(0, start); line < debugHighlightWindow.buffer.lineCount(); line++) {
+            String text = debugHighlightWindow.buffer.line(line).strip();
+            if (text.isEmpty() || text.startsWith("#")) continue;
+            return line;
+        }
+        return -1;
+    }
+
+    /** 在下一行执行前，用只读预演把 execute 条件步骤树暂时显示在该行下面。 */
+    private void showDebugPreview(int lineIndex, List<ExecuteTrace> traces) {
+        EditorWindow window = debugHighlightWindow;
+        if (window == null || window.buffer.path().isEmpty()) return;
+        debugPreviewPreviousWindow = window;
+        debugPreviewPreviousLine = debugHighlightLine;
+        window.lineIndex = lineIndex;
+        window.charOffset = 0;
+        window.goalColumn = -1;
+        window.leftColumn = 0;
+        debugHighlightLine = lineIndex;
+        SourceLineKey key = new SourceLineKey(window.buffer.path().orElseThrow(), lineIndex);
+        debugLineSummaries.put(key, List.of("execute 条件预演（只读，尚未执行）"));
+        debugLineExecuteTraces.put(key, traces);
+        rebuildDebugStorageTree();
+        ensureCursorVisible(window);
+    }
+
+    private void restoreDebugPreview() {
+        EditorWindow window = debugPreviewPreviousWindow;
+        if (window == null) return;
+        int previewLine = debugHighlightLine;
+        if (window.buffer.path().isPresent()) {
+            SourceLineKey previewKey = new SourceLineKey(window.buffer.path().orElseThrow(), previewLine);
+            debugLineSummaries.remove(previewKey);
+            debugLineExecuteTraces.remove(previewKey);
+        }
+        debugHighlightWindow = window;
+        debugHighlightLine = debugPreviewPreviousLine;
+        window.lineIndex = debugPreviewPreviousLine;
+        debugPreviewPreviousWindow = null;
+        debugPreviewPreviousLine = -1;
+        rebuildDebugStorageTree();
+        ensureCursorVisible(window);
+    }
+
+    /** 预判下一次 C-c s 会执行到的下一可执行行是否包含函数调用。 */
+    private boolean nextExecutedLineInvokesFunction() {
+        if (!debugSession.getStopInfo().isPresent() || debugHighlightWindow == null
+                || !debugHighlightWindow.buffer.isMcFunction()) {
+            return false;
+        }
+        StopInfo stop = debugSession.getStopInfo().orElseThrow();
+        int start = debugHighlightWindow.lineIndex;
+        boolean beforeCommand = debugSession.isPausedBeforeCommand();
+        if (!beforeCommand) {
+            start++;
+        }
+        Boolean sameFrame = nextExecutableLineCallsFunction(debugHighlightWindow.buffer, start);
+        if (sameFrame != null) {
+            return sameFrame;
+        }
+        if (!beforeCommand) {
+            // 已经停在被调函数最后一行：下一条可能执行的是调用者函数里调用行之后的代码。
+            int parentDepth = stop.depth() - 1;
+            for (int i = 1; i < stop.stackTrace().size(); i++) {
+                var frame = stop.stackTrace().get(i);
+                if (frame.depth() != parentDepth) continue;
+                Path parentFile = resolveDebugSource(frame.source());
+                if (parentFile == null) continue;
+                try {
+                    Boolean parent = nextExecutableLineCallsFunction(EditorBuffer.open(parentFile), frame.line());
+                    if (parent != null) return parent;
+                } catch (RuntimeException | java.io.IOException ignored) {
+                    // 调用者文件无法读取时不做预判
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 返回 null 表示后面没有可执行行（可能已到函数末尾，需要查看调用者）。 */
+    private Boolean nextExecutableLineCallsFunction(EditorBuffer buffer, int start) {
+        for (int line = Math.max(0, start); line < buffer.lineCount(); line++) {
+            String text = buffer.line(line).strip();
+            if (text.isEmpty() || text.startsWith("#")) continue;
+            return CommandInvocationPredictor.willInvokeFunction(text,
+                    debugSession.getStorageSnapshot(), debugSession.getScoreboardSnapshot());
+        }
+        return null;
+    }
+
+    /** C-c C-n：调试暂停时继续执行直到下一个断点或结束；无暂停行时高亮立即消失。 */
+    private void debugStepIntoCommand() {
+        processDebugEvents();
+        if (debugSession == null) {
+            message = "No active debug session";
+            return;
+        }
+        if (debugSession.getState() != DebugState.PAUSED) {
+            message = debugSession.getState() == DebugState.RUNNING
+                    ? "Program is running" : "No active debug session";
+            return;
+        }
+        performDebugStep(true);
+    }
+
+    /** C-c C-n：调试暂停时继续执行直到下一个断点或结束；无暂停行时高亮立即消失。 */
+    private void debugContinueCommand() {
+        processDebugEvents();
+        if (debugSession == null) {
+            message = "No active debug session";
+            return;
+        }
+        if (debugSession.getState() != DebugState.PAUSED) {
+            message = debugSession.getState() == DebugState.RUNNING
+                    ? "Program is running" : "No active debug session";
+            return;
+        }
+        try {
+            debugSession.resume();
+            debugPhase = "running";
+            clearDebugHighlight();
+            clearDebugSummaries();
+            message = "Continuing execution...";
+            refreshDebugReport();
+        } catch (RuntimeException exception) {
+            message = "Debug error: " + detailOf(exception);
+        }
+    }
+
+    private boolean debugSessionActive() {
+        return debugSession != null && debugSession.getState() != DebugState.TERMINATED;
+    }
+
+    private void clearDebugSummaries() {
+        debugLineSummaries.clear();
+        debugLineStorageMutations.clear();
+        debugLineExecuteTraces.clear();
+        debugTreeMutations.clear();
+        debugTraceFiles.clear();
+        pendingDebugOutputs.clear();
+    }
+
+    private boolean blockedByDebugSession() {
+        if (debugSessionActive()) {
+            message = "Cannot edit while debugging; continue to completion or press C-c C-q";
+            return true;
+        }
+        return false;
+    }
+
+    /** 当前是否处于 C-c C-d 打开的简单调试模式。 */
+    public boolean isDebugMode() {
+        return debugMode;
+    }
+
+    /** 供调试 UI 测试观察异步会话状态；正常关闭或完成后为 null。 */
+    DebugSession debugSession() {
+        return debugSession;
+    }
+
+    /** mode line 左端的 Vim 风格模式徽标：普通为 NORMAL、调试为 DEBUG、目录列表为 DIRED。 */
+    String modeBadge() {
+        return modeBadge(selected);
+    }
+
+    String modeBadge(EditorWindow window) {
+        if (window.buffer.isDirectoryListing()) {
+            return "-- DIRED --";
+        }
+        return debugMode ? "-- DEBUG --" : "-- NORMAL --";
+    }
+    /**
+     * C-x space：仅在访问 .mcfunction 文件时，在当前行设置或清除断点。
+     * 其他缓冲区的调试操作一律拒绝。
+     */
+    private void toggleBreakpointAtCurrentLine() {
+        if (!selected.buffer.isMcFunction()) {
+            message = "Breakpoints are only supported in .mcfunction files";
+            return;
+        }
+        Path file = selected.buffer.path().orElseThrow();
+        int lineNumber = selected.lineIndex + 1;
+        boolean added = breakpoints.toggle(file, lineNumber);
+        syncBreakpointWithDebugSession(file, lineNumber, added);
+        message = (added ? "Breakpoint set at " : "Breakpoint cleared at ")
+                + selected.buffer.displayName() + ":" + lineNumber;
+    }
+
+    private void syncBreakpointWithDebugSession(Path file, int lineNumber, boolean added) {
+        if (debugSession == null || debugSession.getState() == DebugState.TERMINATED) {
+            return;
+        }
+        DebugBreakpointKey key = new DebugBreakpointKey(file, lineNumber);
+        try {
+            if (added) {
+                Breakpoint breakpoint = debugSession.addBreakpoint(file.toString(), lineNumber);
+                debugBreakpointIds.put(key, breakpoint.id());
+            } else {
+                Long id = debugBreakpointIds.remove(key);
+                if (id != null) {
+                    debugSession.removeBreakpoint(id);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 会话可能刚好结束；下一次运行会再次从 BreakpointRegistry 同步。
+        }
+    }
+
+    /** 当前缓冲区是否支持断点（即是否为普通 .mcfunction 文件）。 */
+    public boolean supportsBreakpoints() {
+        return selected.buffer.isMcFunction();
+    }
+
+    /** 查询当前 .mcfunction 缓冲区的某个逻辑行（0 起始）是否有断点。 */
+    public boolean hasBreakpointAt(int zeroBasedLineIndex) {
+        return hasBreakpointAt(selected, zeroBasedLineIndex);
+    }
+
+    /** 查询任意窗口中窗口缓冲区某个逻辑行的断点，供渲染器按窗口读取。 */
+    boolean hasBreakpointAt(EditorWindow window, int zeroBasedLineIndex) {
+        if (!window.buffer.isMcFunction() || window.buffer.path().isEmpty()) {
+            return false;
+        }
+        return breakpoints.contains(window.buffer.path().orElseThrow(), zeroBasedLineIndex + 1);
+    }
+
+    private void handleMinibufferKey(KeyEvent key) {
+        if (key.kind() == KeyEvent.Kind.CHARACTER && key.codePoint() == '\t') {
+            if (minibufferAction == MinibufferAction.FIND_FILE
+                    || minibufferAction == MinibufferAction.WRITE_FILE) {
+                completeMinibufferFileName();
+            }
+            return;
+        }
+        resetCompletionState();
+        // 取消 echo area 中上一次 TAB 留下的补全提示，恢复显示 minibuffer prompt 和输入。
+        message = "";
+        switch (key.kind()) {
+            case CTRL -> {
+                switch (key.codePoint()) {
+                    case 'g' -> cancelMinibuffer();
+                    case 'a' -> minibufferCursor = 0;
+                    case 'e' -> minibufferCursor = minibuffer.length();
+                    case 'b' -> moveMinibufferBackward();
+                    case 'f' -> moveMinibufferForward();
+                    default -> {
+                    }
+                }
+            }
+            case ESCAPE -> cancelMinibuffer();
+            case ENTER -> submitMinibuffer();
+            case BACKSPACE -> backspaceMinibuffer();
+            case DELETE -> deleteMinibufferAtCursor();
+            case LEFT -> moveMinibufferBackward();
+            case RIGHT -> moveMinibufferForward();
+            case HOME -> minibufferCursor = 0;
+            case END -> minibufferCursor = minibuffer.length();
+            case CHARACTER -> {
+                if (key.codePoint() >= 32) {
+                    String text = new String(Character.toChars(key.codePoint()));
+                    minibuffer.insert(minibufferCursor, text);
+                    minibufferCursor += text.length();
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    private void beginMinibuffer(String newPrompt) {
+        beginMinibuffer(newPrompt, MinibufferAction.FIND_FILE, "");
+    }
+
+    private void beginMinibuffer(String newPrompt, MinibufferAction action, String initialText) {
+        mode = InputMode.MINIBUFFER;
+        prompt = newPrompt;
+        minibufferAction = action;
+        minibuffer.setLength(0);
+        minibuffer.append(initialText == null ? "" : initialText);
+        minibufferCursor = minibuffer.length();
+        message = "";
+        resetCompletionState();
+    }
+
+    private void cancelMinibuffer() {
+        mode = InputMode.NORMAL;
+        prompt = "";
+        minibuffer.setLength(0);
+        minibufferCursor = 0;
+        minibufferAction = MinibufferAction.FIND_FILE;
+        pendingOverwritePath = null;
+        message = "Quit";
+        resetCompletionState();
+    }
+
+    private void submitMinibuffer() {
+        String input = minibuffer.toString();
+        MinibufferAction action = minibufferAction;
+        mode = InputMode.NORMAL;
+        prompt = "";
+        minibuffer.setLength(0);
+        minibufferCursor = 0;
+        minibufferAction = MinibufferAction.FIND_FILE;
+        resetCompletionState();
+        switch (action) {
+            case FIND_FILE -> {
+                if (input.isBlank()) {
+                    message = "Quit";
+                } else {
+                    openFile(input);
+                }
+            }
+            case WRITE_FILE -> {
+                if (input.isBlank()) {
+                    message = "Quit";
+                } else {
+                    saveAsFromInput(input);
+                }
+            }
+            case CONFIRM_OVERWRITE -> confirmOverwrite(input);
+            case CONFIRM_QUIT -> confirmQuit(input);
+        }
+    }
+
+    private void moveMinibufferBackward() {
+        if (minibufferCursor > 0) {
+            minibufferCursor = minibuffer.offsetByCodePoints(minibufferCursor, -1);
+        }
+    }
+
+    private void moveMinibufferForward() {
+        if (minibufferCursor < minibuffer.length()) {
+            minibufferCursor = minibuffer.offsetByCodePoints(minibufferCursor, 1);
+        }
+    }
+
+    private void backspaceMinibuffer() {
+        if (minibufferCursor > 0) {
+            int start = minibuffer.offsetByCodePoints(minibufferCursor, -1);
+            minibuffer.delete(start, minibufferCursor);
+            minibufferCursor = start;
+        }
+    }
+
+    private void deleteMinibufferAtCursor() {
+        if (minibufferCursor < minibuffer.length()) {
+            int end = minibuffer.offsetByCodePoints(minibufferCursor, 1);
+            minibuffer.delete(minibufferCursor, end);
+        }
+    }
+
+    /**
+     * Emacs find-file 风格的 TAB 补全：
+     * 唯一候选直接补完；多候选先补公共前缀；无法继续扩展时再次 TAB 在 echo area 分页列出。
+     */
+    private void completeMinibufferFileName() {
+        String beforeCursor = minibuffer.substring(0, minibufferCursor);
+        String suffix = minibuffer.substring(minibufferCursor);
+        FileNameCompleter.Completion completion = fileNameCompleter.complete(beforeCursor);
+        List<String> candidates = completion.candidates();
+        if (candidates.isEmpty()) {
+            resetCompletionState();
+            message = "No match";
+            return;
+        }
+        if (candidates.size() == 1) {
+            replaceCompletedPrefix(completion, candidates.getFirst(), suffix);
+            resetCompletionState();
+            message = "";
+            return;
+        }
+
+        String commonPrefix = longestCommonPrefix(candidates);
+        if (commonPrefix.length() > completion.typedPrefix().length()) {
+            replaceCompletedPrefix(completion, commonPrefix, suffix);
+            resetCompletionState();
+            message = "";
+            return;
+        }
+
+        List<String> pages = completionPages(candidates, selected.viewportColumns);
+        completionPageCount = pages.size();
+        boolean sameRequest = beforeCursor.equals(completionInput)
+                && minibufferCursor == completionCursor
+                && candidates.equals(completionCandidates);
+        if (!sameRequest) {
+            completionInput = beforeCursor;
+            completionCursor = minibufferCursor;
+            completionCandidates = List.copyOf(candidates);
+            completionPage = 0;
+            completionListShown = false;
+            message = "Complete, but not unique";
+            return;
+        }
+        if (!completionListShown) {
+            completionListShown = true;
+            completionPage = 0;
+        } else {
+            completionPage = (completionPage + 1) % completionPageCount;
+        }
+        String header = pages.size() == 1
+                ? "Completions: "
+                : "Completions (" + (completionPage + 1) + "/" + pages.size() + "): ";
+        message = header + pages.get(completionPage);
+    }
+
+    private void replaceCompletedPrefix(FileNameCompleter.Completion completion,
+                                        String replacement, String suffixAfterCursor) {
+        String replaced = completion.typedDirectory() + replacement + suffixAfterCursor;
+        minibuffer.setLength(0);
+        minibuffer.append(replaced);
+        minibufferCursor = completion.typedDirectory().length() + replacement.length();
+    }
+
+    private static String longestCommonPrefix(List<String> candidates) {
+        String first = candidates.getFirst();
+        int end = first.length();
+        for (String candidate : candidates) {
+            int common = 0;
+            int limit = Math.min(end, candidate.length());
+            while (common < limit && first.charAt(common) == candidate.charAt(common)) {
+                common++;
+            }
+            end = common;
+            if (end == 0) {
+                break;
+            }
+        }
+        return first.substring(0, end);
+    }
+
+    private static List<String> completionPages(List<String> candidates, int columns) {
+        // 给 "Completions (n/m): " 留出空间，确保候选页加上标题后尽量不超过 echo area 宽度。
+        int available = Math.max(1, columns - 28);
+        List<String> pages = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int currentWidth = 0;
+        for (String candidate : candidates) {
+            int candidateWidth = DisplayWidth.widthOf(candidate);
+            if (candidateWidth >= available) {
+                if (!current.isEmpty()) {
+                    pages.add(current.toString());
+                    current.setLength(0);
+                    currentWidth = 0;
+                }
+                pages.add(candidate);
+                continue;
+            }
+            if (!current.isEmpty() && currentWidth + 2 + candidateWidth > available) {
+                pages.add(current.toString());
+                current.setLength(0);
+                currentWidth = 0;
+            }
+            if (!current.isEmpty()) {
+                current.append("  ");
+                currentWidth += 2;
+            }
+            current.append(candidate);
+            currentWidth += candidateWidth;
+        }
+        if (!current.isEmpty()) {
+            pages.add(current.toString());
+        }
+        if (pages.isEmpty()) {
+            pages.add("");
+        }
+        return pages;
+    }
+
+    private void resetCompletionState() {
+        completionInput = null;
+        completionCursor = -1;
+        completionCandidates = List.of();
+        completionPage = 0;
+        completionPageCount = 1;
+        completionListShown = false;
+    }
+
+    /** 打开文件并替换当前缓冲区；失败时保留当前缓冲区并把错误放在 echo area。 */
+    public boolean openFile(String input) {
+        return openFileInternal(input);
+    }
+
+    private boolean openFileInternal(String input) {
+        resetCompletionState();
+        if (input == null || input.isBlank()) {
+            message = "Quit";
+            return false;
+        }
+        if (debugSessionActive()) {
+            message = "Debug session active; press C-c C-q to leave debug mode before opening files";
+            return false;
+        }
+        if (selected.buffer.isModified()) {
+            // 只替换选中窗口的缓冲区视图；先防止丢掉这个窗口里未保存的修改。
+            message = "Unsaved changes; save with C-x C-s or C-x C-w first";
+            return false;
+        }
+        try {
+            Path path = resolveInputPath(input);
+            EditorBuffer opened = Files.isDirectory(path)
+                    ? EditorBuffer.openDirectory(path)
+                    : EditorBuffer.open(path);
+            selected.buffer = opened;
+            selected.lineIndex = opened.initialCursorLine();
+            selected.charOffset = 0;
+            selected.topLine = 0;
+            selected.leftColumn = 0;
+            selected.goalColumn = -1;
+            mode = InputMode.NORMAL;
+            resetCompletionState();
+            applyWindowGeometry();
+            message = openedMessage(opened, path);
+            return true;
+        } catch (IOException | InvalidPathException exception) {
+            String detail = exception.getMessage();
+            message = "find-file: " + (detail == null || detail.isBlank()
+                    ? exception.getClass().getSimpleName() : detail);
+            return false;
+        }
+    }
+
+    private static String openedMessage(EditorBuffer editorBuffer, Path path) {
+        return editorBuffer.isDirectoryListing() ? "Opened directory " + path : "Opened " + path;
+    }
+
+    private void openCurrentDirectoryEntry() {
+        if (!selected.buffer.isDirectoryListing()) {
+            message = READ_ONLY_MESSAGE;
+            return;
+        }
+        java.util.Optional<EditorBuffer.Entry> entry = selected.buffer.entryAtLine(selected.lineIndex);
+        if (entry.isEmpty()) {
+            message = "No file on this line";
+            return;
+        }
+        openFile(entry.get().path().toString());
+    }
+
+    /** Dired 风格的 ^：返回上级目录。 */
+    private void openParentDirectory() {
+        Path directory = selected.buffer.path().orElse(null);
+        Path parent = directory == null ? null : directory.getParent();
+        if (parent == null) {
+            message = "No parent directory";
+            return;
+        }
+        openFile(parent.toString());
+    }
+
+    /** C-x C-s：保存当前文件；scratch 缓冲区先询问写到哪里。 */
+    private void saveCurrentBuffer() {
+        if (!selected.buffer.isEditable()) {
+            message = READ_ONLY_MESSAGE;
+            return;
+        }
+        if (selected.buffer.path().isEmpty()) {
+            beginWriteFilePrompt();
+            return;
+        }
+        if (!selected.buffer.isModified()) {
+            message = "(No changes need to be saved)";
+            return;
+        }
+        try {
+            selected.buffer.save();
+            message = "Wrote " + selected.buffer.path().orElseThrow();
+            ensureCursorVisible();
+        } catch (IOException exception) {
+            message = "Save failed: " + detailOf(exception);
+        }
+    }
+
+    /** C-x C-w：写入另一个文件；已有文件的路径预填在 minibuffer 里。 */
+    private void beginWriteFilePrompt() {
+        if (!selected.buffer.isEditable()) {
+            message = READ_ONLY_MESSAGE;
+            return;
+        }
+        if (debugSessionActive()) {
+            message = "Cannot save as while debugging; finish or press C-c C-q";
+            return;
+        }
+        String initial = selected.buffer.path().map(Path::toString).orElse("");
+        beginMinibuffer("Write file: ", MinibufferAction.WRITE_FILE, initial);
+    }
+
+    private void saveAsFromInput(String input) {
+        Path target;
+        try {
+            target = resolveInputPath(input);
+        } catch (InvalidPathException exception) {
+            message = "Save failed: " + detailOf(exception);
+            return;
+        }
+        Path oldPath = selected.buffer.path().orElse(null);
+        if (target.equals(oldPath)) {
+            saveCurrentBuffer();
+            return;
+        }
+        if (Files.exists(target)) {
+            if (Files.isDirectory(target)) {
+                message = "Save failed: 这是一个目录，不是文件：" + target;
+                return;
+            }
+            pendingOverwritePath = target;
+            beginMinibuffer("File exists; overwrite? (yes or no) ",
+                    MinibufferAction.CONFIRM_OVERWRITE, "");
+            return;
+        }
+        performSaveAs(target);
+    }
+
+    private void confirmOverwrite(String input) {
+        Path target = pendingOverwritePath;
+        pendingOverwritePath = null;
+        if (target == null) {
+            message = "Cancelled";
+            return;
+        }
+        String answer = input.strip().toLowerCase(java.util.Locale.ROOT);
+        if (answer.equals("yes") || answer.equals("y")) {
+            performSaveAs(target);
+        } else {
+            message = "Cancelled";
+        }
+    }
+
+    private void confirmQuit(String input) {
+        String answer = input.strip().toLowerCase(java.util.Locale.ROOT);
+        if (answer.equals("yes") || answer.equals("y")) {
+            terminateActiveDebugSession(false);
+            quitRequested = true;
+            message = "Quit";
+        } else {
+            message = "Cancelled";
+        }
+    }
+
+    private void performSaveAs(Path target) {
+        Path oldPath = selected.buffer.path().orElse(null);
+        try {
+            selected.buffer.saveAs(target);
+            if (oldPath != null) {
+                breakpoints.renameFile(oldPath, target);
+            }
+            applyWindowGeometry();
+            message = "Wrote " + selected.buffer.path().orElseThrow();
+        } catch (IOException exception) {
+            message = "Save failed: " + detailOf(exception);
+        }
+    }
+
+    private static String detailOf(Throwable exception) {
+        String detail = exception.getMessage();
+        return detail == null || detail.isBlank() ? exception.getClass().getSimpleName() : detail;
+    }
+
+    private static Path resolveInputPath(String input) {
+        String home = System.getProperty("user.home", "");
+        Path path;
+        if (input.equals("~")) {
+            path = Path.of(home);
+        } else if ((input.startsWith("~/") || input.startsWith("~\\")) && !home.isEmpty()) {
+            path = Path.of(home).resolve(input.substring(2));
+        } else {
+            path = Path.of(input);
+        }
+        if (!path.isAbsolute()) {
+            path = Path.of(System.getProperty("user.dir", ".")).resolve(path);
+        }
+        return path.normalize();
+    }
+
+    private String currentLine() {
+        return selected.buffer.line(selected.lineIndex);
+    }
+
+    private void clearMessageAndEnsureVisible() {
+        message = "";
+        ensureCursorVisible();
+    }
+
+    public void moveForwardChar() {
+        selected.goalColumn = -1;
+        String line = currentLine();
+        if (selected.charOffset < line.length()) {
+            selected.charOffset = line.offsetByCodePoints(selected.charOffset, 1);
+        } else if (selected.lineIndex + 1 < selected.buffer.lineCount()) {
+            selected.lineIndex++;
+            selected.charOffset = 0;
+        } else {
+            message = "End of buffer";
+            ensureCursorVisible();
+            return;
+        }
+        clearMessageAndEnsureVisible();
+    }
+
+    public void moveBackwardChar() {
+        selected.goalColumn = -1;
+        if (selected.charOffset > 0) {
+            selected.charOffset = currentLine().offsetByCodePoints(selected.charOffset, -1);
+        } else if (selected.lineIndex > 0) {
+            selected.lineIndex--;
+            selected.charOffset = currentLine().length();
+        } else {
+            message = "Beginning of buffer";
+            ensureCursorVisible();
+            return;
+        }
+        clearMessageAndEnsureVisible();
+    }
+
+    public void moveBeginningOfLine() {
+        selected.goalColumn = -1;
+        selected.charOffset = 0;
+        clearMessageAndEnsureVisible();
+    }
+
+    public void moveEndOfLine() {
+        selected.goalColumn = -1;
+        selected.charOffset = currentLine().length();
+        clearMessageAndEnsureVisible();
+    }
+
+    /** 上下移动时维持目标显示列（goal column），与 Emacs 的垂直移动行为类似。 */
+    public void moveVertical(int deltaLines) {
+        if (deltaLines == 0) {
+            return;
+        }
+        if (selected.goalColumn < 0) {
+            selected.goalColumn = visualColumn();
+        }
+        int target = selected.lineIndex + deltaLines;
+        int clamped = Math.max(0, Math.min(selected.buffer.lineCount() - 1, target));
+        if (clamped == selected.lineIndex) {
+            message = deltaLines < 0 ? "Beginning of buffer" : "End of buffer";
+            ensureCursorVisible();
+            return;
+        }
+        selected.lineIndex = clamped;
+        selected.charOffset = DisplayWidth.offsetAtVisualColumn(currentLine(), selected.goalColumn);
+        clearMessageAndEnsureVisible();
+    }
+
+    public void moveWordForward() {
+        CursorPosition start = new CursorPosition(selected.lineIndex, selected.charOffset);
+        CursorPosition position = start;
+        while (!position.equals(nextPosition(position)) && !isWord(charAt(position))) {
+            position = nextPosition(position);
+        }
+        while (!position.equals(nextPosition(position)) && isWord(charAt(position))) {
+            position = nextPosition(position);
+        }
+        if (position.equals(start)) {
+            message = "End of buffer";
+            ensureCursorVisible();
+            return;
+        }
+        applyPosition(position);
+    }
+
+    public void moveWordBackward() {
+        CursorPosition start = new CursorPosition(selected.lineIndex, selected.charOffset);
+        CursorPosition position = start;
+        while (!position.equals(previousPosition(position)) && !isWord(charBefore(position))) {
+            position = previousPosition(position);
+        }
+        while (!position.equals(previousPosition(position)) && isWord(charBefore(position))) {
+            position = previousPosition(position);
+        }
+        if (position.equals(start)) {
+            message = "Beginning of buffer";
+            ensureCursorVisible();
+            return;
+        }
+        applyPosition(position);
+    }
+
+    public void moveBufferStart() {
+        selected.lineIndex = 0;
+        selected.charOffset = 0;
+        selected.goalColumn = -1;
+        clearMessageAndEnsureVisible();
+    }
+
+    public void moveBufferEnd() {
+        selected.lineIndex = selected.buffer.lineCount() - 1;
+        selected.charOffset = currentLine().length();
+        selected.goalColumn = -1;
+        clearMessageAndEnsureVisible();
+    }
+
+    public void recenter() {
+        selected.topLine = Math.max(0, Math.min(selected.lineIndex - selected.viewportRows / 2,
+                Math.max(0, selected.buffer.lineCount() - selected.viewportRows)));
+        clearMessageAndEnsureVisible();
+    }
+
+    private void applyPosition(CursorPosition position) {
+        selected.lineIndex = position.line();
+        selected.charOffset = position.offset();
+        selected.goalColumn = -1;
+        clearMessageAndEnsureVisible();
+    }
+
+    private boolean isWord(int codePoint) {
+        return codePoint == '_' || Character.isLetterOrDigit(codePoint);
+    }
+
+    private int charAt(CursorPosition position) {
+        String line = selected.buffer.line(position.line());
+        if (position.offset() < line.length()) {
+            return line.codePointAt(position.offset());
+        }
+        return '\n';
+    }
+
+    private int charBefore(CursorPosition position) {
+        String line = selected.buffer.line(position.line());
+        if (position.offset() > 0) {
+            return line.codePointBefore(position.offset());
+        }
+        return position.line() > 0 ? '\n' : -1;
+    }
+
+    private CursorPosition nextPosition(CursorPosition position) {
+        String line = selected.buffer.line(position.line());
+        if (position.offset() < line.length()) {
+            return new CursorPosition(position.line(), line.offsetByCodePoints(position.offset(), 1));
+        }
+        if (position.line() + 1 < selected.buffer.lineCount()) {
+            return new CursorPosition(position.line() + 1, 0);
+        }
+        return position;
+    }
+
+    private CursorPosition previousPosition(CursorPosition position) {
+        String line = selected.buffer.line(position.line());
+        if (position.offset() > 0) {
+            return new CursorPosition(position.line(), line.offsetByCodePoints(position.offset(), -1));
+        }
+        if (position.line() > 0) {
+            String previousLine = selected.buffer.line(position.line() - 1);
+            return new CursorPosition(position.line() - 1, previousLine.length());
+        }
+        return position;
+    }
+
+    /** 保持在当前窗口内；对长行采用水平滚动而不是折行。 */
+    public void ensureCursorVisible() {
+        ensureCursorVisible(selected);
+    }
+
+    private void ensureCursorVisible(EditorWindow window) {
+        EditorBuffer windowBuffer = window.buffer;
+        int rows = Math.max(1, window.viewportRows);
+        int columns = Math.max(1, window.viewportColumns);
+        // topLine 是逻辑行；滚动必须按实际渲染行计算：软换行后的多行 + 调试摘要/树行。
+        window.topLine = Math.min(window.topLine, window.lineIndex);
+        window.topLine = Math.max(0, window.topLine);
+        int rowsBeforeCursor = 0;
+        for (int line = window.topLine; line < window.lineIndex; line++) {
+            rowsBeforeCursor += renderedLineRows(window, line);
+        }
+        while (window.topLine < window.lineIndex
+                && rowsBeforeCursor + renderedLineRows(window, window.lineIndex) > rows) {
+            rowsBeforeCursor -= renderedLineRows(window, window.topLine);
+            window.topLine++;
+        }
+        window.topLine = Math.min(window.topLine, Math.max(0, windowBuffer.lineCount() - 1));
+
+        String line = windowBuffer.line(window.lineIndex);
+        int cursorColumn = DisplayWidth.columnAt(line, window.charOffset);
+        int cursorWidth = DisplayWidth.cursorWidthAt(line, window.charOffset);
+        if (cursorColumn < window.leftColumn) {
+            window.leftColumn = cursorColumn;
+        }
+        if (cursorColumn + cursorWidth > window.leftColumn + columns) {
+            window.leftColumn = cursorColumn + cursorWidth - columns;
+        }
+        if (window.leftColumn > cursorColumn) {
+            window.leftColumn = cursorColumn;
+        }
+        window.leftColumn = Math.max(0, window.leftColumn);
+    }
+
+    private int renderedLineRows(EditorWindow window, int zeroBasedLineIndex) {
+        return EmacsRenderer.wrappedRowCount(window, zeroBasedLineIndex)
+                + debugInlineExtraRows(window, zeroBasedLineIndex);
+    }
+
+    private record CursorPosition(int line, int offset) {
+    }
+
+    private record DebugBreakpointKey(Path file, int line) {
+        private DebugBreakpointKey {
+            file = file.toAbsolutePath().normalize();
+        }
+    }
+
+    private record SourceLineKey(Path file, int zeroBasedLine) {
+        private SourceLineKey {
+            file = file.toAbsolutePath().normalize();
+        }
+    }
+
+}

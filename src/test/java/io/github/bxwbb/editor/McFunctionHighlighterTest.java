@@ -1,0 +1,176 @@
+package io.github.bxwbb.editor;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class McFunctionHighlighterTest {
+
+    private static void assertStyle(int[] styles, String line, String token, int fromIndex, int expected) {
+        int start = line.indexOf(token, fromIndex);
+        assertTrue(start >= 0, "测试文本中找不到 token: " + token);
+        for (int i = start; i < start + token.length(); i++) {
+            assertEquals(expected, styles[i], "样式错误于 token=" + token + " offset=" + i);
+        }
+    }
+
+    @Test
+    void highlightsCommandsKeywordsStringsNumbersAndComments() {
+        String line = "execute if data storage demo:data list[1] run say \"hello\"";
+        int[] styles = McFunctionHighlighter.highlight(line);
+
+        assertEquals(line.length(), styles.length);
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "if", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "data", 8, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "\"hello\"", 0, McFunctionHighlighter.STRING);
+        assertStyle(styles, line, "1", 0, McFunctionHighlighter.NUMBER);
+        assertEquals(McFunctionHighlighter.PLAIN, styles[line.indexOf("demo:data")]);
+        assertEquals(McFunctionHighlighter.PLAIN, styles[line.indexOf("list[")]);
+
+        String literal = "data modify storage t:d n set value {s:\"a#b\", c:1.5f, flag:true} # tail";
+        int[] literalStyles = McFunctionHighlighter.highlight(literal);
+        assertStyle(literalStyles, literal, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(literalStyles, literal, "modify", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(literalStyles, literal, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(literalStyles, literal, "set", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(literalStyles, literal, "value", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(literalStyles, literal, "\"a#b\"", 0, McFunctionHighlighter.STRING);
+        assertStyle(literalStyles, literal, "1.5f", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(literalStyles, literal, "true", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(literalStyles, literal, "# tail", 0, McFunctionHighlighter.COMMENT);
+        assertEquals(McFunctionHighlighter.PLAIN, literalStyles[literal.indexOf("t:d")]);
+
+        String commentLine = "   # execute is only a comment \"string\" 123";
+        int[] commentStyles = McFunctionHighlighter.highlight(commentLine);
+        for (int i = commentLine.indexOf('#'); i < commentLine.length(); i++) {
+            assertEquals(McFunctionHighlighter.COMMENT, commentStyles[i]);
+        }
+        for (int i = 0; i < commentLine.indexOf('#'); i++) {
+            assertEquals(McFunctionHighlighter.PLAIN, commentStyles[i]);
+        }
+    }
+
+    @Test
+    void sayRemainderIsMessageAndDoesNotTreatHashAsComment() {
+        String line = "say hello # this is still message \"quoted\"";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+        for (int i = 3; i < line.length(); i++) {
+            assertEquals(McFunctionHighlighter.STRING, styles[i], "say 消息 offset=" + i);
+        }
+        String emptySay = "say";
+        assertEquals(emptySay.length(), McFunctionHighlighter.highlight(emptySay).length);
+        assertStyle(McFunctionHighlighter.highlight(emptySay), emptySay, "say", 0, McFunctionHighlighter.COMMAND);
+    }
+
+    @Test
+    void highlightsMacroPlaceholdersAndNumbersWithSuffixes() {
+        String line = "data modify storage t:d n compute add value $(amount) 1b -2.5f .5d 1e3";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "$(amount)", 0, McFunctionHighlighter.MACRO);
+        assertStyle(styles, line, "compute", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "add", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "value", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "1b", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "-2.5f", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, ".5d", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "1e3", 0, McFunctionHighlighter.NUMBER);
+
+        String malformed = "say $(unfinished rest";
+        int[] malformedStyles = McFunctionHighlighter.highlight(malformed);
+        // say 后整行是消息，没有宏高亮；只要不越界并且没有把 $ 当命令即可。
+        assertEquals(McFunctionHighlighter.STRING, malformedStyles[malformed.indexOf('$')]);
+    }
+
+    @Test
+    void stringsHonorEscapesAndUnterminatedStringsExtendToEnd() {
+        String line = "data modify storage t:d n set value \"a\\\"b#c\" 'x\\'y'";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        for (int i = line.indexOf("\"a"); i < line.indexOf(" 'x"); i++) {
+            assertEquals(McFunctionHighlighter.STRING, styles[i], "双引号字符串 offset=" + i);
+        }
+        for (int i = line.indexOf("'x"); i < line.length(); i++) {
+            assertEquals(McFunctionHighlighter.STRING, styles[i], "单引号字符串 offset=" + i);
+        }
+
+        String unfinished = "data modify storage t:d n set value \"unterminated # not a comment";
+        int[] unfinishedStyles = McFunctionHighlighter.highlight(unfinished);
+        for (int i = unfinished.indexOf('"'); i < unfinished.length(); i++) {
+            assertEquals(McFunctionHighlighter.STRING, unfinishedStyles[i]);
+        }
+        assertTrue(unfinishedStyles.length == unfinished.length());
+    }
+
+    @Test
+    void highlightsFunctionNameAfterDirectFunctionAndInsideExecuteRun() {
+        String direct = "function __redscript_tool__:new_class with storage demo:data args";
+        int[] directStyles = McFunctionHighlighter.highlight(direct);
+        assertStyle(directStyles, direct, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(directStyles, direct, "__redscript_tool__:new_class", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(directStyles, direct, "with", 0, McFunctionHighlighter.KEYWORD);
+
+        String nested = "execute store result storage minecraft:__memory__ new_tmp int 1 run function "
+                + "__redscript_tool__:new_class";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "__redscript_tool__:new_class", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+
+        String returned = "return run function __redscript_tool__:new_class_1 with storage demo:data args";
+        int[] returnedStyles = McFunctionHighlighter.highlight(returned);
+        assertStyle(returnedStyles, returned, "return", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(returnedStyles, returned, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(returnedStyles, returned, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(returnedStyles, returned, "__redscript_tool__:new_class_1", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+
+        String conditioned = "execute if function demo:lib/check run say ok";
+        int[] conditionedStyles = McFunctionHighlighter.highlight(conditioned);
+        assertStyle(conditionedStyles, conditioned, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(conditionedStyles, conditioned, "if", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(conditionedStyles, conditioned, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(conditionedStyles, conditioned, "demo:lib/check", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(conditionedStyles, conditioned, "run", 0, McFunctionHighlighter.KEYWORD);
+
+        String tagCall = "function #demo:test # tail";
+        int[] tagStyles = McFunctionHighlighter.highlight(tagCall);
+        assertStyle(tagStyles, tagCall, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(tagStyles, tagCall, "#demo:test", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(tagStyles, tagCall, "# tail", 0, McFunctionHighlighter.COMMENT);
+
+        String randomRoll = "random roll 5..10 demo:test";
+        int[] randomRollStyles = McFunctionHighlighter.highlight(randomRoll);
+        assertStyle(randomRollStyles, randomRoll, "random", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(randomRollStyles, randomRoll, "roll", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(randomRollStyles, randomRoll, "5..10", 0, McFunctionHighlighter.NUMBER);
+
+        String randomReset = "random reset demo:test 42 false true";
+        int[] randomResetStyles = McFunctionHighlighter.highlight(randomReset);
+        assertStyle(randomResetStyles, randomReset, "random", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(randomResetStyles, randomReset, "reset", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(randomResetStyles, randomReset, "42", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(randomResetStyles, randomReset, "false", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(randomResetStyles, randomReset, "true", 0, McFunctionHighlighter.KEYWORD);
+
+        String fake = "say function not_a_call and __redscript_tool__:new_class";
+        int[] fakeStyles = McFunctionHighlighter.highlight(fake);
+        assertStyle(fakeStyles, fake, "function", 0, McFunctionHighlighter.STRING);
+        assertStyle(fakeStyles, fake, "not_a_call", 0, McFunctionHighlighter.STRING);
+        for (int i = 0; i < fakeStyles.length; i++) {
+            assertTrue(fakeStyles[i] != McFunctionHighlighter.FUNCTION_NAME);
+        }
+
+        String commented = "function __redscript_tool__:new_class # tail";
+        int[] commentedStyles = McFunctionHighlighter.highlight(commented);
+        assertStyle(commentedStyles, commented, "__redscript_tool__:new_class", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(commentedStyles, commented, "# tail", 0, McFunctionHighlighter.COMMENT);
+    }
+}

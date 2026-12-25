@@ -1,0 +1,55 @@
+package io.github.bxwbb.debug;
+
+import io.github.bxwbb.simulate.CommandCall;
+import io.github.bxwbb.simulate.CommandResult;
+import io.github.bxwbb.simulate.ExecuteTrace;
+import io.github.bxwbb.simulate.SourceLocation;
+import io.github.bxwbb.storage.NbtTag;
+
+/** 调试会话产生的所有事件。监听器收到事件后可以调用 session 上的控制与检查方法。 */
+public sealed interface DebugEvent permits DebugEvent.Started, DebugEvent.Resumed, DebugEvent.Stopped,
+        DebugEvent.Chat, DebugEvent.Data, DebugEvent.Error, DebugEvent.Command, DebugEvent.BreakpointUpdated,
+        DebugEvent.Terminated {
+
+    DebugSession session();
+
+    record Started(DebugSession session) implements DebugEvent {
+    }
+
+    record Resumed(DebugSession session, ResumeMode mode, SourceLocation from) implements DebugEvent {
+    }
+
+    record Stopped(DebugSession session, StopInfo info) implements DebugEvent {
+    }
+
+    record Chat(DebugSession session, String message, SourceLocation location) implements DebugEvent {
+    }
+
+    /** data get 的输出；value 是事件创建时的深拷贝。 */
+    record Data(DebugSession session, String path, NbtTag value, SourceLocation location) implements DebugEvent {
+    }
+
+    record Error(DebugSession session, String message, SourceLocation location) implements DebugEvent {
+    }
+
+    /**
+     * 仅当 DebugSession.Builder.traceCommands(true) 时产生。
+     * storageChanges 是该命令执行前后 storage 的可读变化摘要（同一条命令可能有多项变化）。
+     */
+    record Command(DebugSession session, CommandCall call, CommandResult result,
+                   java.util.List<String> storageChanges,
+                   java.util.List<StorageMutation> storageMutations,
+                   java.util.List<ExecuteTrace> traces) implements DebugEvent {
+        public Command {
+            storageChanges = java.util.List.copyOf(storageChanges);
+            storageMutations = java.util.List.copyOf(storageMutations);
+            traces = java.util.List.copyOf(traces);
+        }
+    }
+
+    record BreakpointUpdated(DebugSession session, Breakpoint breakpoint) implements DebugEvent {
+    }
+
+    record Terminated(DebugSession session, TerminationInfo info) implements DebugEvent {
+    }
+}

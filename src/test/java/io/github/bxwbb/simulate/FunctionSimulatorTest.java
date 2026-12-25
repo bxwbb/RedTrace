@@ -1,0 +1,1308 @@
+package io.github.bxwbb.simulate;
+
+import io.github.bxwbb.parser.FunctionParseException;
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtTag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class FunctionSimulatorTest {
+
+    @TempDir
+    Path tempDir;
+
+    private static final class Recorder implements SimulationListener {
+        final List<String> says = new ArrayList<>();
+        final List<String> data = new ArrayList<>();
+        final List<CommandCall> calls = new ArrayList<>();
+        final List<CommandCall> resultCalls = new ArrayList<>();
+        final List<CommandResult> results = new ArrayList<>();
+        final List<List<ExecuteTrace>> executeTraces = new ArrayList<>();
+        final List<String> errors = new ArrayList<>();
+
+        @Override
+        public void beforeCommand(CommandCall call) {
+            calls.add(call);
+        }
+
+        @Override
+        public void afterCommand(CommandCall call, CommandResult result) {
+            resultCalls.add(call);
+            results.add(result);
+            if (result.error() != null) {
+                errors.add(result.error());
+            }
+        }
+
+        @Override
+        public void afterCommand(CommandCall call, CommandResult result, List<ExecuteTrace> traces) {
+            afterCommand(call, result);
+            executeTraces.add(traces);
+        }
+
+        @Override
+        public void onSay(String message, SourceLocation location) {
+            says.add(message);
+        }
+
+        @Override
+        public void onData(String path, NbtTag value, SourceLocation location) {
+            data.add(path + "=" + value.toSnbt());
+        }
+    }
+
+    private record Run(MinecraftContext context, FunctionSimulator simulator, Recorder recorder,
+                       CommandResult result) {
+    }
+
+    private Run run(String source) throws IOException {
+        return run(source, SimulationOptions.defaults());
+    }
+
+    private Run run(String source, SimulationOptions options) throws IOException {
+        Path directory = Files.createTempDirectory(tempDir, "run-");
+        Path file = directory.resolve("main.mcfunction");
+        Files.writeString(file, source, StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder, options);
+        CommandResult result = simulator.run();
+        return new Run(context, simulator, recorder, result);
+    }
+
+    private static NbtCompound root(Run run, String id) {
+        NbtCompound root = run.context().storage().findRoot(id);
+        return assertInstanceOf(NbtCompound.class, root);
+    }
+
+    private static NbtCompound compound(String snbt) {
+        return assertInstanceOf(NbtCompound.class, SnbtParser.parse(snbt));
+    }
+
+    private static CommandResult topLevelResult(Run run, String commandPrefix) {
+        for (int i = 0; i < run.recorder().resultCalls.size(); i++) {
+            CommandCall call = run.recorder().resultCalls.get(i);
+            if (call.depth() == 0 && call.command().startsWith(commandPrefix)) {
+                return run.recorder().results.get(i);
+            }
+        }
+        throw new AssertionError("没有找到顶层命令结果：" + commandPrefix);
+    }
+
+    private static Path writeFunction(Path packRoot, String id, String content) throws IOException {
+        String namespace = id.substring(0, id.indexOf(':'));
+        String path = id.substring(id.indexOf(':') + 1);
+        Path file = packRoot.resolve("data").resolve(namespace).resolve("function")
+                .resolve(path + ".mcfunction");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content, StandardCharsets.UTF_8);
+        return file;
+    }
+
+    private static void writeTag(Path packRoot, String id, String json) throws IOException {
+        String namespace = id.substring(0, id.indexOf(':'));
+        String path = id.substring(id.indexOf(':') + 1);
+        Path file = packRoot.resolve("data").resolve(namespace).resolve("tags").resolve("function")
+                .resolve(path + ".json");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, json, StandardCharsets.UTF_8);
+    }
+
+    private Run runPack(Path packRoot, String id, SimulationOptions options) throws IOException {
+        Path main = packRoot.resolve("data").resolve(id.substring(0, id.indexOf(':')))
+                .resolve("function").resolve(id.substring(id.indexOf(':') + 1) + ".mcfunction");
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, null, recorder, options);
+        CommandResult result = simulator.run();
+        return new Run(context, simulator, recorder, result);
+    }
+
+    @Test
+    void sayHandlesSpacingCrlfEmptyMessagesBomAndMissingFinalNewline() throws IOException {
+        Path directory = Files.createTempDirectory(tempDir, "say-");
+        Path file = directory.resolve("say.mcfunction");
+        Files.writeString(file, "\uFEFF# 注释\r\nsay  Hello  \r\nsay\r\nsay 你好，世界", StandardCharsets.UTF_8);
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                new MinecraftContext(), file, null, recorder, SimulationOptions.defaults());
+
+        CommandResult result = simulator.run();
+
+        assertEquals(List.of("Hello  ", "", "你好，世界"), recorder.says);
+        assertTrue(result.success());
+        assertFalse(result.hasResult(), "函数正常到达末尾而没有 return 时返回 Void");
+        assertEquals(3, simulator.getExecutedCommandCount());
+        assertEquals(0, simulator.getFailedCommandCount());
+        assertEquals(List.of(2, 3, 4), recorder.calls.stream().map(call -> call.location().line()).toList());
+    }
+
+    @Test
+    void dataModifyLifecycleWorksAndTypedArraysKeepTheirType() throws IOException {
+        Run run = run("""
+                data modify storage test:data root set value {n:1,list:[1,2],nested:{a:1},arr:[I;10,20]}
+                data modify storage test:data root.n compute add value 4
+                data modify storage test:data root.list append value [3,4]
+                data modify storage test:data root.list prepend value 0
+                data modify storage test:data root.list insert 2 value [8,9]
+                data modify storage test:data root.extra merge value {b:2}
+                data modify storage test:data root.arr append value 30
+                data remove storage test:data root.list[1]
+                data get storage test:data root
+                """);
+
+        assertEquals("{n:5,list:[0,[8,9],2,[3,4]],nested:{a:1},arr:[I;10,20,30],extra:{b:2}}",
+                root(run, "test:data").require("root").toSnbt());
+        assertEquals(List.of("root=" + root(run, "test:data").require("root").toSnbt()), run.recorder().data);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertEquals(9, run.simulator().getExecutedCommandCount());
+    }
+
+    @Test
+    void dataModifyAppendEmptyListToNegativeLastListElement() throws IOException {
+        Run run = run("""
+                data modify storage test:data stack set value [[1],[]]
+                data modify storage test:data stack[-1] append value []
+                data get storage test:data stack
+                """);
+
+        assertEquals("[[1],[[]]]", root(run, "test:data").require("stack").toSnbt());
+        assertEquals(List.of("stack=[[1],[[]]]"), run.recorder().data);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertEquals(3, run.simulator().getExecutedCommandCount());
+    }
+
+    @Test
+    void fromStorageCopiesDeeplyAcrossStorages() throws IOException {
+        Run run = run("""
+                data modify storage a:one whole set value {items:[1,2],nested:{v:1}}
+                data modify storage b:two copy set from storage a:one whole
+                data modify storage b:two copy.items append value 3
+                data modify storage b:two copy.nested.v compute add value 4
+                data get storage a:one whole
+                data get storage b:two copy
+                """);
+
+        assertEquals("{items:[1,2],nested:{v:1}}", root(run, "a:one").require("whole").toSnbt());
+        assertEquals("{items:[1,2,3],nested:{v:5}}", root(run, "b:two").require("copy").toSnbt());
+        assertEquals(List.of(
+                "whole={items:[1,2],nested:{v:1}}",
+                "copy={items:[1,2,3],nested:{v:5}}"), run.recorder().data);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+    }
+
+    @Test
+    void failedCommandsAreReportedButLaterLinesStillRun() throws IOException {
+        Run run = run("""
+                data get storage missing:x p
+                data remove storage missing:x p
+                data modify storage t:d n set value 1
+                data modify storage t:d n compute mul value 0
+                data modify storage t:d n compute div value 0
+                data modify storage t:d n compute add value 5
+                say still-runs
+                """);
+
+        assertEquals(3, run.simulator().getFailedCommandCount());
+        assertEquals(7, run.simulator().getExecutedCommandCount());
+        assertEquals(3, run.recorder().errors.size());
+        assertTrue(run.recorder().errors.get(0).contains("不存在"));
+        assertTrue(run.recorder().errors.get(2).contains("compute"));
+        assertEquals(List.of("still-runs"), run.recorder().says);
+        assertEquals(new io.github.bxwbb.storage.NbtInt(5),
+                io.github.bxwbb.storage.NbtPath.parse("n").getOne(root(run, "t:d")));
+        assertTrue(run.result().success());
+    }
+
+    @Test
+    void computeSupportsAllDocumentedNumericTargetTypesAndOperators() throws IOException {
+        Run run = run("""
+                data modify storage t:d data set value {b:1b,s:2s,i:3,l:4L,f:1.5f,d:2.5d}
+                data modify storage t:d data.b compute add value 2b
+                data modify storage t:d data.s compute mul value 3s
+                data modify storage t:d data.i compute sub value 10
+                data modify storage t:d data.l compute div value 2L
+                data modify storage t:d data.f compute mul value 2.0f
+                data modify storage t:d data.d compute mod value 2.0d
+                """);
+
+        assertEquals("{b:3b,s:6s,i:-7,l:2L,f:3.0f,d:0.5d}",
+                root(run, "t:d").require("data").toSnbt());
+        assertEquals(0, run.simulator().getFailedCommandCount());
+    }
+
+    @Test
+    void executeIfUnlessAndRootMatcherControlWhetherRunExecutes() throws IOException {
+        Run run = run("""
+                data modify storage t:d state set value {user:{level:3,tags:["a","b"]}}
+                execute if data storage t:d state.user run say path-exists
+                execute if data storage t:d state.missing run say never1
+                execute if data storage t:d state.missing run say never2
+                execute unless data storage t:d state.missing run say unless-missing
+                execute if data storage t:d {state:{user:{level:3}}} run say root-match
+                execute if data storage t:d {state:{user:{level:3b}}} run say wrong-type
+                execute unless data storage t:missing anything run say absent-storage
+                """);
+
+        assertEquals(List.of("path-exists", "unless-missing", "root-match", "absent-storage"),
+                run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().errors.isEmpty());
+        assertEquals(3, run.recorder().results.stream().filter(result -> !result.success()).count());
+        assertFalse(run.result().hasResult());
+    }
+
+    @Test
+    void executeStoreAppliesOutputsAndInterruptedConditionLeavesTargetsUntouched() throws IOException {
+        Run run = run("""
+                data modify storage t:d init set value {n:7,list:[1,2]}
+                execute store result storage t:d out.result int 2 run data get storage t:d init.n
+                execute store success storage t:d out.success byte 1 run data get storage t:d init.n
+                execute store result storage t:d out.missing int 5 if data storage t:d nope run say never
+                execute store result storage t:d out.notRun int 1 run data get storage t:d nope
+                execute store result storage t:d out.scaled double 0.5 run data get storage t:d init.n
+                execute store success storage t:d out.failedSuccess byte 1 run data get storage t:d nope
+                execute store result storage t:d init.list[1] int 1 run data get storage t:d init.n
+                """);
+
+        assertEquals("""
+                {result:14,success:1b,notRun:0,scaled:3.5d,failedSuccess:0b}""",
+                root(run, "t:d").require("out").toSnbt());
+        assertFalse(root(run, "t:d").require("out").toSnbt().contains("missing"),
+                "中途条件不成立时分支执行中断，已记录的 store 也不执行，不能创建 missing 并写入 0");
+        assertEquals("{n:7,list:[1,7]}", root(run, "t:d").require("init").toSnbt());
+        assertEquals(2, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().says.isEmpty());
+        assertEquals(2, run.recorder().errors.size());
+    }
+
+    @Test
+    void nestedExecuteAndChainedSubcommandsWork() throws IOException {
+        Run run = run("""
+                data modify storage t:d v set value {n:4}
+                execute if data storage t:d v unless data storage t:d nope store result storage t:d out int 1 run data get storage t:d v.n
+                execute if data storage t:d v run execute store result storage t:d out2 int 3 run data get storage t:d v.n
+                execute if data storage t:d nope run execute store result storage t:d out3 int 1 run data get storage t:d v.n
+                """);
+
+        NbtCompound root = root(run, "t:d");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(4),
+                io.github.bxwbb.storage.NbtPath.parse("out").getOne(root));
+        assertEquals(new io.github.bxwbb.storage.NbtInt(12),
+                io.github.bxwbb.storage.NbtPath.parse("out2").getOne(root));
+        assertFalse(io.github.bxwbb.storage.NbtPath.parse("out3").exists(root));
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().errors.isEmpty());
+    }
+
+    @Test
+    void functionsResolveFromDatapackRootAndMacrosUseSnbtValues() throws IOException {
+        Path pack = tempDir.resolve("pack");
+        writeFunction(pack, "demo:lib/announce", "say helper\n");
+        writeFunction(pack, "demo:lib/add_counter", "$data modify storage t:d counter compute add value $(amount)\n");
+        writeFunction(pack, "demo:lib/message", "$say 宏-$(label)-$(amount)\n");
+        Path main = writeFunction(pack, "demo:main", """
+                data modify storage t:d counter set value 10
+                data modify storage t:d args set value {amount:5,label:"hi"}
+                function demo:lib/announce
+                function demo:lib/add_counter with storage t:d args
+                function demo:lib/message with storage t:d args
+                """);
+
+        Recorder recorder = new Recorder();
+        MinecraftContext context = new MinecraftContext();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, null, recorder, SimulationOptions.defaults());
+        CommandResult result = simulator.run();
+
+        assertEquals(pack.toAbsolutePath().normalize(), simulator.getPackRoot());
+        assertEquals(List.of("helper", "宏-hi-5"), recorder.says,
+                "宏字符串参数插入不带引号的原始值，数字不保留 SNBT 类型后缀");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(15),
+                io.github.bxwbb.storage.NbtPath.parse("counter").getOne(
+                        assertInstanceOf(NbtCompound.class, context.storage().findRoot("t:d"))));
+        assertTrue(result.success());
+        assertFalse(result.hasResult());
+        assertEquals(8, simulator.getExecutedCommandCount());
+        assertEquals(0, simulator.getFailedCommandCount());
+        assertTrue(recorder.calls.stream().anyMatch(call ->
+                call.depth() == 1 && call.location().source().equals("demo:lib/announce")
+                        && call.location().line() == 1));
+        assertEquals(Arrays.asList(0, 0, 0, 1, 0, 1, 0, 1),
+                recorder.calls.stream().map(CommandCall::depth).toList());
+    }
+
+    @Test
+    void badMacrosAndBrokenCalleesFailOnlyTheirOwnCallLine() throws IOException {
+        Path pack = tempDir.resolve("bad-pack");
+        writeFunction(pack, "demo:lib/add_counter", "$data modify storage t:d counter compute add value $(amount)\n");
+        writeFunction(pack, "demo:lib/broken", "this is not a command\n");
+        writeFunction(pack, "demo:main", """
+                data modify storage t:d args set value {other:1}
+                function demo:lib/add_counter with storage t:d args
+                say after-missing
+                function demo:lib/broken
+                say after-broken
+                """);
+
+        Run run = runPack(pack, "demo:main", SimulationOptions.defaults());
+
+        assertEquals(List.of("after-missing", "after-broken"), run.recorder().says);
+        assertEquals(2, run.simulator().getFailedCommandCount());
+        assertEquals(2, run.recorder().errors.size());
+        assertTrue(run.recorder().errors.get(0).contains("$(amount)"));
+        assertTrue(run.recorder().errors.get(1).contains("无法解析"));
+    }
+
+    @Test
+    void recursionDepthLimitAbortsRun() throws IOException {
+        Path pack = tempDir.resolve("recursive-pack");
+        writeFunction(pack, "demo:lib/recurse", """
+                data modify storage t:d count compute add value 1
+                function demo:lib/recurse
+                """);
+        writeFunction(pack, "demo:main", """
+                data modify storage t:d count set value 0
+                function demo:lib/recurse
+                say never
+                """);
+
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = new Recorder();
+        Path main = pack.resolve("data/demo/function/main.mcfunction");
+        FunctionSimulator simulator = new FunctionSimulator(context, main, null, recorder,
+                new SimulationOptions(5, 1000));
+
+        SimulationLimitException exception = assertThrows(SimulationLimitException.class, simulator::run);
+        assertTrue(exception.getMessage().contains("递归深度"));
+        assertEquals(new io.github.bxwbb.storage.NbtInt(5),
+                io.github.bxwbb.storage.NbtPath.parse("count").getOne(
+                        assertInstanceOf(NbtCompound.class, context.storage().findRoot("t:d"))));
+        assertTrue(recorder.says.isEmpty());
+    }
+
+    @Test
+    void commandCountLimitAbortsBeforeRunningTheOverflowingLine() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = new Recorder();
+        Path directory = Files.createTempDirectory(tempDir, "limit-");
+        Path file = directory.resolve("main.mcfunction");
+        Files.writeString(file, "say 1\nsay 2\nsay 3\n", StandardCharsets.UTF_8);
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder,
+                new SimulationOptions(64, 2));
+
+        SimulationLimitException exception = assertThrows(SimulationLimitException.class, simulator::run);
+        assertTrue(exception.getMessage().contains("命令执行数超过上限 2"));
+        assertEquals(List.of("1", "2"), recorder.says);
+        assertEquals(2, simulator.getExecutedCommandCount());
+    }
+
+    @Test
+    void inlinePredicatesSupportBooleanCombinatorsAndStorageLeaf() throws IOException {
+        Run run = run("""
+                data modify storage t:d state set value {ok:true,n:2,list:[1,2,3]}
+                execute if predicate true run say p-true
+                execute if predicate false run say never1
+                execute if predicate {type:"all_of",terms:[true,{type:"storage",storage:"t:d",path:"state.ok"}]} run say p-all
+                execute if predicate {type:"any_of",terms:[false,{type:"storage",storage:"t:d",path:"state.missing"}]} run say never2
+                execute if predicate {type:"inverted",term:false} run say p-inv
+                execute if predicate {type:"storage",storage:"t:d",path:"state.list[]",match:2} run say p-match
+                execute if predicate {type:"storage",storage:"t:d",path:"state.list[]",match:2b} run say never3
+                execute if predicate {type:"minecraft:all_of",terms:[{type:"storage",storage:"t:d",path:"state.n",match:2}]} run say p-ns
+                execute if predicate {type:"unknown"} run say never4
+                say end
+                """);
+
+        assertEquals(List.of("p-true", "p-all", "p-inv", "p-match", "p-ns", "end"), run.recorder().says);
+        assertEquals(1, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().errors.getFirst().contains("不支持的谓词类型"));
+    }
+
+    @Test
+    void keywordsCanBeUsedAsNbtPathKeysAndQuotedKeysWork() throws IOException {
+        Run run = run("""
+                data modify storage t:d data set value {value:{set:1}, "a.b":{x:2}}
+                data get storage t:d data.value.set
+                data get storage t:d data."a.b".x
+                """);
+
+        assertEquals(List.of("data.value.set=1", "data.\"a.b\".x=2"), run.recorder().data);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertFalse(run.result().hasResult());
+    }
+
+    @Test
+    void returnRunsNestedDataAndFunctionAndStopsRemainingLines() throws IOException {
+        Run simple = run("""
+                return run say returned
+                say should not run
+                """);
+        assertTrue(simple.result().success());
+        assertEquals(1, simple.result().result());
+        assertEquals(List.of("returned"), simple.recorder().says);
+        assertEquals(1, simple.recorder().calls.size());
+
+        Run value = run("""
+                return 7
+                say should not run
+                """);
+        assertTrue(value.result().success());
+        assertEquals(7, value.result().result());
+        assertEquals(1, value.recorder().calls.size());
+
+        Run failure = run("""
+                return fail
+                say should not run
+                """);
+        assertFalse(failure.result().success());
+        assertTrue(failure.result().hasResult());
+        assertEquals(0, failure.result().result());
+        assertNull(failure.result().error(), "return fail 是失败语义，不是语法/执行错误");
+        assertEquals(1, failure.recorder().calls.size());
+    }
+
+    @Test
+    void macroLinesReturnAndRandomSupportNewClassStyleFunctionChain() throws IOException {
+        Path pack = tempDir.resolve("return-pack");
+        Path main = writeFunction(pack, "demo:main", """
+                data modify storage t:d new_class.class set value "io.github.bxwbb.text.Test"
+                data modify storage t:d new_class.fields set value {}
+                execute store result storage t:d new_tmp int 1 run function demo:tool/new_class
+                say done
+                """);
+        writeFunction(pack, "demo:tool/new_class", """
+                execute store result storage t:d new_class.path int 1 run random value 0..2147483646 redscript:class
+                return run function demo:tool/new_class_1 with storage t:d new_class
+                """);
+        writeFunction(pack, "demo:tool/new_class_1", """
+                $execute if data storage t:d heap.$(path) run return run function demo:tool/new_class
+                $data modify storage t:d heap.$(path) set value {class:$(class), hash:$(path)}
+                $data modify storage t:d heap.$(path) merge from storage t:d new_class.fields
+                return run data get storage t:d new_class.path
+                """);
+
+        Run run = runPack(pack, "demo:main", SimulationOptions.defaults());
+        assertTrue(run.result().success(), () -> "error=" + run.result().error());
+        assertEquals(0, run.simulator().getFailedCommandCount(),
+                () -> "errors=" + run.recorder().errors
+                        + " calls=" + run.recorder().calls.stream().map(CommandCall::command).toList()
+                        + " results=" + run.recorder().results);
+        assertEquals(List.of("done"), run.recorder().says);
+        NbtCompound root = root(run, "t:d");
+        NbtCompound newClass = assertInstanceOf(NbtCompound.class, root.require("new_class"));
+        String path = newClass.require("path").toSnbt();
+        assertTrue(Integer.parseInt(path) >= 0 && Integer.parseInt(path) <= 2147483646,
+                "new_class 的随机路径应落在 0..2147483646 内，实际为 " + path);
+        assertEquals(path, root.require("new_tmp").toSnbt(),
+                "execute store result 应收到 new_class 的 return 值");
+        NbtCompound heap = assertInstanceOf(NbtCompound.class, root.require("heap"));
+        NbtCompound entry = assertInstanceOf(NbtCompound.class, heap.require(path));
+        assertEquals("\"io.github.bxwbb.text.Test\"", entry.require("class").toSnbt());
+        assertEquals(path, entry.require("hash").toSnbt());
+
+        List<CommandCall> calls = run.recorder().calls;
+        assertTrue(calls.stream().anyMatch(call -> call.command().startsWith("return run function demo:tool/new_class_1")
+                && call.invokesFunction()), "return run function 应标记为包含函数调用");
+        assertTrue(calls.stream().anyMatch(call -> call.location().source().contains("new_class_1")
+                && call.command().startsWith("execute if data storage t:d heap.")
+                && call.invokesFunction()), () -> calls.stream().map(CommandCall::command).toList().toString());
+        assertTrue(calls.stream().anyMatch(call -> call.command().startsWith("return run data get")
+                && !call.invokesFunction()));
+        assertTrue(run.recorder().results.stream().anyMatch(result -> result.success()
+                && result.result() == Integer.parseInt(path)), "random value 的返回值应等于最终保存的 path");
+        assertEquals(main.toAbsolutePath().normalize().toString(),
+                calls.getFirst().location().source());
+    }
+
+    @Test
+    void returnValueMustBeAnInt32Literal() throws IOException {
+        assertThrows(FunctionParseException.class, () -> run("return 2147483648\n"));
+        assertThrows(FunctionParseException.class, () -> run("return -2147483649\n"));
+        assertThrows(FunctionParseException.class, () -> run("return 1.0\n"));
+        assertThrows(FunctionParseException.class, () -> run("return 1b\n"));
+        assertThrows(FunctionParseException.class, () -> run("return\n"));
+
+        Run max = run("return 2147483647\nsay never\n");
+        assertTrue(max.result().success());
+        assertTrue(max.result().hasResult());
+        assertEquals(Integer.MAX_VALUE, max.result().result());
+        assertEquals(1, max.recorder().calls.size());
+
+        Run min = run("return -2147483648\nsay never\n");
+        assertTrue(min.result().success());
+        assertTrue(min.result().hasResult());
+        assertEquals(Integer.MIN_VALUE, min.result().result());
+        assertEquals(1, min.recorder().calls.size());
+    }
+
+    @Test
+    void executeStoreAroundReturnCapturesReturnOutputAndReturnStillEndsFunction() throws IOException {
+        Run resultStore = run("""
+                data modify storage t:d x set value 5
+                execute store result storage t:d out int 1 run return run data get storage t:d x
+                say never
+                """);
+        assertTrue(resultStore.result().success());
+        assertTrue(resultStore.result().hasResult());
+        assertEquals(5, resultStore.result().result());
+        NbtCompound resultRoot = root(resultStore, "t:d");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(5), resultRoot.require("out"));
+        assertTrue(resultStore.recorder().says.isEmpty());
+        assertEquals(2, resultStore.simulator().getExecutedCommandCount());
+        assertEquals(0, resultStore.simulator().getFailedCommandCount());
+
+        Run failStore = run("""
+                data modify storage t:d out set value 9
+                execute store result storage t:d out int 1 run return fail
+                say never
+                """);
+        assertFalse(failStore.result().success());
+        assertTrue(failStore.result().hasResult());
+        assertEquals(0, failStore.result().result());
+        assertEquals(new io.github.bxwbb.storage.NbtInt(0), root(failStore, "t:d").require("out"));
+        assertTrue(failStore.recorder().says.isEmpty());
+        assertTrue(failStore.recorder().errors.isEmpty(), "return fail 不应产生 [错误]");
+        assertEquals(0, failStore.simulator().getFailedCommandCount());
+
+        Run successStore = run("""
+                execute store success storage t:d ok byte 1 run return 5
+                say never
+                """);
+        assertTrue(successStore.result().success());
+        assertTrue(successStore.result().hasResult());
+        assertEquals(5, successStore.result().result());
+        assertEquals(new io.github.bxwbb.storage.NbtByte((byte) 1),
+                root(successStore, "t:d").require("ok"));
+        assertTrue(successStore.recorder().says.isEmpty());
+
+        Run innerExecuteStore = run("""
+                data modify storage t:d x set value 7
+                return run execute store result storage t:d out int 1 run data get storage t:d x
+                say never
+                """);
+        assertTrue(innerExecuteStore.result().success());
+        assertTrue(innerExecuteStore.result().hasResult());
+        assertEquals(7, innerExecuteStore.result().result());
+        assertEquals(new io.github.bxwbb.storage.NbtInt(7), root(innerExecuteStore, "t:d").require("out"));
+        assertTrue(innerExecuteStore.recorder().says.isEmpty());
+    }
+
+    @Test
+    void returnRunPropagatesNestedFunctionResultsAndFailsForVoidOrFailedCommand() throws IOException {
+        Path pack = tempDir.resolve("return-semantics-pack");
+        writeFunction(pack, "demo:lib/void", "say inside-void\n");
+        writeFunction(pack, "demo:lib/zero", "return 0\n");
+        writeFunction(pack, "demo:lib/seven", "return 7\n");
+        writeFunction(pack, "demo:plain_void", "say plain\n");
+        writeFunction(pack, "demo:return_void", "return run function demo:lib/void\nsay never\n");
+        writeFunction(pack, "demo:return_zero", "return run function demo:lib/zero\nsay never\n");
+        writeFunction(pack, "demo:return_value", "return run function demo:lib/seven\nsay never\n");
+        writeFunction(pack, "demo:return_failed_data", "return run data get storage t:d missing\nsay never\n");
+
+        Run plainVoid = runPack(pack, "demo:plain_void", SimulationOptions.defaults());
+        assertTrue(plainVoid.result().success());
+        assertFalse(plainVoid.result().hasResult(), "未执行 return 的函数是 Void");
+        assertEquals(List.of("plain"), plainVoid.recorder().says);
+
+        Run returnVoid = runPack(pack, "demo:return_void", SimulationOptions.defaults());
+        assertFalse(returnVoid.result().success(), "return run 一个 Void 函数应失败");
+        assertTrue(returnVoid.result().hasResult());
+        assertEquals(0, returnVoid.result().result());
+        assertNull(returnVoid.result().error());
+        assertEquals(List.of("inside-void"), returnVoid.recorder().says);
+
+        Run returnZero = runPack(pack, "demo:return_zero", SimulationOptions.defaults());
+        assertTrue(returnZero.result().success(), "return run 的结果成功与否来自内层命令");
+        assertTrue(returnZero.result().hasResult());
+        assertEquals(0, returnZero.result().result(), "返回值为 0 但成败标志仍可成功");
+        assertEquals(List.of(), returnZero.recorder().says);
+
+        Run returnValue = runPack(pack, "demo:return_value", SimulationOptions.defaults());
+        assertTrue(returnValue.result().success());
+        assertEquals(7, returnValue.result().result());
+        assertTrue(returnValue.result().hasResult());
+
+        Run returnFailed = runPack(pack, "demo:return_failed_data", SimulationOptions.defaults());
+        assertFalse(returnFailed.result().success());
+        assertTrue(returnFailed.result().hasResult());
+        assertEquals(0, returnFailed.result().result());
+        assertTrue(returnFailed.result().error().contains("不存在"));
+        assertEquals(1, returnFailed.simulator().getFailedCommandCount());
+        assertEquals(List.of(), returnFailed.recorder().says);
+
+        Run returnExecuteFalse = run("""
+                return run execute if data storage t:d missing run say never
+                say after-never
+                """);
+        assertFalse(returnExecuteFalse.result().success(),
+                "return run execute ... 条件不成立时 return 仍执行并令函数失败返回 0");
+        assertTrue(returnExecuteFalse.result().hasResult());
+        assertEquals(0, returnExecuteFalse.result().result());
+        assertTrue(returnExecuteFalse.recorder().says.isEmpty());
+        assertEquals(1, returnExecuteFalse.recorder().calls.size());
+
+        Run executeReturnFalse = run("""
+                execute if data storage t:d missing run return run say never
+                say after
+                """);
+        assertTrue(executeReturnFalse.result().success());
+        assertFalse(executeReturnFalse.result().hasResult());
+        assertEquals(List.of("after"), executeReturnFalse.recorder().says,
+                "execute ... run return ... 外层条件不成立时 return 不执行，函数继续下一行");
+        assertEquals(2, executeReturnFalse.recorder().calls.size());
+    }
+
+    @Test
+    void executeFunctionConditionChecksExistingNonZeroReturnAndVoidSkipsStores() throws IOException {
+        Path pack = tempDir.resolve("return-condition-pack");
+        writeFunction(pack, "demo:lib/void", "say in-void\n");
+        writeFunction(pack, "demo:lib/zero", "return 0\n");
+        writeFunction(pack, "demo:lib/seven", "return 7\n");
+        writeFunction(pack, "demo:lib/minus", "return -1\n");
+        writeFunction(pack, "demo:main", """
+                data modify storage t:d keep set value 99
+                execute store result storage t:d keep int 1 run function demo:lib/void
+                execute if function demo:lib/zero run say zero-true
+                execute if function demo:lib/void run say void-true
+                execute if function demo:lib/seven run say seven-true
+                execute if function demo:lib/minus run say minus-true
+                execute unless function demo:lib/zero run say zero-false
+                execute store success storage t:d ok byte 1 run function demo:lib/void
+                execute store result storage t:d got int 1 run function demo:lib/seven
+                say end
+                """);
+
+        Run run = runPack(pack, "demo:main", SimulationOptions.defaults());
+        assertTrue(run.result().success());
+        assertFalse(run.result().hasResult(), "主函数自己没有 return，结果仍为 Void");
+        assertEquals(List.of("in-void", "in-void", "seven-true", "minus-true",
+                "zero-false", "in-void", "end"), run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().errors.isEmpty());
+        assertEquals(18, run.simulator().getExecutedCommandCount(),
+                "if/unless function 会真正执行被调函数；Void 函数也在条件求值时执行");
+        NbtCompound root = root(run, "t:d");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(99), root.require("keep"),
+                "execute store ... run function void 没有 success/result 输出，不能覆盖旧值");
+        assertFalse(root.contains("ok"), "Void 函数没有成败输出，execute store success 也不应写入");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(7), root.require("got"),
+                "有 return 结果的函数可以被 execute store result 接收 return 值");
+
+        List<CommandCall> calls = run.recorder().calls;
+        assertTrue(calls.stream().anyMatch(call -> call.command().equals("execute if function demo:lib/seven run say seven-true")
+                && call.invokesFunction()), "if function 也是条件中实际发生的函数调用");
+    }
+
+    @Test
+    void randomValueAndRollSupportIntRangeFormsAndEnforceCountLimits() throws IOException {
+        for (String range : List.of("5..10", "-3..3", "0..1", "2..", "..-3", "0..2147483645",
+                "0..2147483646", "0..", "..", "-2147483648..2147483647")) {
+            Run run = run("random value " + range + "\n");
+            CommandResult randomResult = run.recorder().results.getFirst();
+            assertTrue(randomResult.success(), "random value " + range);
+            assertTrue(randomResult.hasResult());
+            int value = randomResult.result();
+            int separator = range.indexOf("..");
+            int min = range.startsWith("..") ? Integer.MIN_VALUE : Integer.parseInt(range.substring(0, separator));
+            int max = range.endsWith("..") ? Integer.MAX_VALUE
+                    : Integer.parseInt(range.substring(separator + 2));
+            assertTrue(value >= min && value <= max, range + " -> " + value);
+            assertEquals(0, run.simulator().getFailedCommandCount());
+        }
+
+        Run roll = run("random roll 5..10\n".repeat(40));
+        assertTrue(roll.result().success());
+        assertTrue(roll.recorder().says.isEmpty(), "random 不模拟玩家提示接收者，不产生聊天行");
+        for (CommandResult result : roll.recorder().results) {
+            assertTrue(result.success());
+            assertTrue(result.hasResult());
+            assertTrue(result.result() >= 5 && result.result() <= 10, "roll result=" + result.result());
+        }
+
+        Run invalidCounts = run("""
+                data modify storage t:d out set value 9
+                execute store result storage t:d out int 1 run random value 0..0
+                execute store success storage t:d ok byte 1 run random value 5
+                random value 5
+                random value 5..4
+                random value 2147483647
+                """);
+        NbtCompound root = root(invalidCounts, "t:d");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(0), root.require("out"),
+                "range 可能值个数不足时 random 失败输出 0，execute store result 写入 0");
+        assertEquals(new io.github.bxwbb.storage.NbtByte((byte) 0), root.require("ok"),
+                "单值范围只有一个可能值，random 失败，execute store success 写入 0");
+        assertTrue(invalidCounts.recorder().errors.isEmpty(),
+                "范围个数不合法是执行失败，不是错误：" + invalidCounts.recorder().errors);
+        assertEquals(0, invalidCounts.simulator().getFailedCommandCount());
+        for (int i = 1; i <= 5; i++) {
+            CommandResult result = invalidCounts.recorder().results.get(i);
+            assertFalse(result.success(), "第 " + (i + 1) + " 行 range 个数不合法");
+            assertTrue(result.hasResult());
+            assertEquals(0, result.result());
+            assertNull(result.error());
+        }
+        Run malformed = run("""
+                random value 1.5
+                random value 2147483648..2147483649
+                random reset demo:bad 1.0
+                """);
+        assertEquals(3, malformed.simulator().getFailedCommandCount());
+        assertTrue(malformed.recorder().errors.get(0).contains("32 位整数"));
+        assertTrue(malformed.recorder().errors.get(1).contains("32 位整数"));
+        assertTrue(malformed.recorder().errors.get(2).contains("32 位整数"));
+    }
+
+    @Test
+    void randomSequencesAreDeterministicAfterResetAndHonorSeedIdFlags() throws IOException {
+        Run repeated = run("""
+                random reset demo:test 42 false true
+                random value 1..1000000000 demo:test
+                random value 1..1000000000 demo:test
+                random reset demo:test 42 false true
+                random value 1..1000000000 demo:test
+                random value 1..1000000000 demo:test
+                """);
+        List<CommandResult> results = repeated.recorder().results;
+        assertEquals(1, results.get(0).result(), "重置单个序列的结果是 1");
+        assertEquals(results.get(1).result(), results.get(4).result(),
+                "相同 seed/flags/id 重置后随机序列应从相同位置重新开始");
+        assertEquals(results.get(2).result(), results.get(5).result());
+        assertFalse(results.get(1).result() == results.get(2).result()
+                && results.get(1).result() == results.get(4).result(), "连续抽取应推进序列状态（极小概率碰撞不在这里）");
+
+        Run flags = run("""
+                random reset demo:same_a 7 false false
+                random value 1..1000000000 demo:same_a
+                random reset demo:same_b 7 false false
+                random value 1..1000000000 demo:same_b
+                random reset demo:diff_a 7 false true
+                random value 1..1000000000 demo:diff_a
+                random reset demo:diff_b 7 false true
+                random value 1..1000000000 demo:diff_b
+                random reset demo:world 7 false true
+                random value 1..1000000000 demo:world
+                random reset demo:world 7 true true
+                random value 1..1000000000 demo:world
+                """);
+        List<CommandResult> flagResults = flags.recorder().results;
+        assertEquals(flagResults.get(1).result(), flagResults.get(3).result(),
+                "includeSequenceId=false 时相同 seed 的不同 sequence 使用相同随机流");
+        assertTrue(flagResults.get(5).result() != flagResults.get(7).result(),
+                "includeSequenceId=true 时不同 sequence id 应影响初始状态");
+        assertTrue(flagResults.get(9).result() != flagResults.get(11).result(),
+                "includeWorldSeed=true/false 应产生不同的模拟序列状态");
+    }
+
+    @Test
+    void randomResetWildcardReturnsResetCountAndUpdatesDefaultCreationParameters() throws IOException {
+        Run counts = run("""
+                random reset *
+                random reset demo:one
+                random reset demo:one
+                random reset *
+                random reset *
+                """);
+        List<CommandResult> countResults = counts.recorder().results;
+        assertTrue(countResults.get(0).success());
+        assertEquals(0, countResults.get(0).result(), "没有序列时 reset * 重置 0 个");
+        assertEquals(1, countResults.get(1).result(), "reset <sequence> 重新创建 1 个序列");
+        assertEquals(1, countResults.get(2).result());
+        assertEquals(1, countResults.get(3).result(), "reset * 返回真正移除的序列数量");
+        assertEquals(0, countResults.get(4).result());
+
+        Run defaults = run("""
+                random reset * 123 false false
+                random value 1..1000000000 demo:auto
+                random reset demo:manual 123 false false
+                random value 1..1000000000 demo:manual
+                random reset * 77 true true
+                random value 1..1000000000 demo:after
+                random reset demo:after 77 true true
+                random value 1..1000000000 demo:after
+                """);
+        List<CommandResult> defaultResults = defaults.recorder().results;
+        assertEquals(0, defaultResults.get(0).result());
+        assertEquals(1, defaultResults.get(2).result());
+        assertEquals(defaultResults.get(1).result(), defaultResults.get(3).result(),
+                "reset * 更新默认 seed/flags 后现场创建的序列应与用相同参数显式重置的序列一致");
+        assertEquals(2, defaultResults.get(4).result(),
+                "带参数的 reset * 返回此前存在的序列数量（auto 和 manual）");
+        assertEquals(1, defaultResults.get(6).result());
+        assertEquals(defaultResults.get(5).result(), defaultResults.get(7).result(),
+                "第二次 reset * 的新默认参数应作用于之后现场创建的序列");
+    }
+
+    @Test
+    void executeCanEndWithConditionsAndReturnsMatchCountsOrOneForUnless() throws IOException {
+        Run run = run("""
+                data modify storage t:d v set value {n:1,list:[1,2,3]}
+                execute if data storage t:d v.n
+                execute if data storage t:d v.list[]
+                execute if data storage t:d v.list[0,2]
+                execute if data storage t:d {v:{n:1}}
+                execute unless data storage t:d v.missing
+                execute unless data storage t:d v.n
+                execute if predicate true
+                execute unless predicate false
+                execute if predicate false
+                execute unless predicate true
+                """);
+        List<CommandResult> results = run.recorder().results;
+        assertTrue(results.get(1).success());
+        assertEquals(1, results.get(1).result());
+        assertTrue(results.get(2).success());
+        assertEquals(3, results.get(2).result(), "if data ... <path> 的 result 是路径选中的标签数量");
+        assertTrue(results.get(3).success());
+        assertEquals(2, results.get(3).result(), "多下标列表路径选中两个标签");
+        assertTrue(results.get(4).success());
+        assertEquals(1, results.get(4).result());
+        assertTrue(results.get(5).success(), "unless 在条件原本不成立时通过");
+        assertEquals(1, results.get(5).result(), "unless 成功时 result=1，而不是匹配数量");
+        assertFalse(results.get(6).success(), "unless 在条件原本成立时失败");
+        assertEquals(0, results.get(6).result());
+        assertTrue(results.get(7).success());
+        assertEquals(1, results.get(7).result());
+        assertTrue(results.get(8).success());
+        assertEquals(1, results.get(8).result());
+        assertFalse(results.get(9).success());
+        assertEquals(0, results.get(9).result());
+        assertFalse(results.get(10).success());
+        assertEquals(0, results.get(10).result());
+        for (int i = 1; i <= 10; i++) {
+            assertTrue(results.get(i).hasResult());
+            assertNull(results.get(i).error());
+        }
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().errors.isEmpty());
+        assertFalse(run.result().hasResult(), "主函数没有 return 仍是 Void");
+
+        Run chained = run("""
+                data modify storage t:d v set value {n:1,list:[1,2,3]}
+                execute if data storage t:d v.n if data storage t:d v.list[] unless data storage t:d v.missing if data storage t:d v.list[]
+                """);
+        CommandResult chainedResult = chained.recorder().results.get(1);
+        assertTrue(chainedResult.success());
+        assertEquals(3, chainedResult.result(), "多个条件后接结尾条件时输出最后一个 if 条件的匹配数量");
+    }
+
+    @Test
+    void executeStoreWithTerminalConditionStoresConditionOutputAndInterruptionSkipsStores() throws IOException {
+        Run terminal = run("""
+                data modify storage t:d v set value {n:1,list:[1,2,3]}
+                execute store result storage t:d out.ifCount int 1 if data storage t:d v.list[]
+                execute store success storage t:d out.ifSuccess byte 1 if data storage t:d v.n
+                execute store result storage t:d out.unlessCount int 1 unless data storage t:d v.missing
+                execute store success storage t:d out.unlessPass byte 1 unless data storage t:d v.missing
+                execute store result storage t:d out.ifFail int 1 if data storage t:d v.missing
+                """);
+        NbtCompound out = assertInstanceOf(NbtCompound.class, root(terminal, "t:d").require("out"));
+        assertEquals(new io.github.bxwbb.storage.NbtInt(3), out.require("ifCount"));
+        assertEquals(new io.github.bxwbb.storage.NbtByte((byte) 1), out.require("ifSuccess"));
+        assertEquals(new io.github.bxwbb.storage.NbtInt(1), out.require("unlessCount"));
+        assertEquals(new io.github.bxwbb.storage.NbtByte((byte) 1), out.require("unlessPass"));
+        assertEquals(new io.github.bxwbb.storage.NbtInt(0), out.require("ifFail"),
+                "结尾条件测试失败本身是一个已执行完的失败结果，store 写入 0");
+
+        Run interrupted = run("""
+                data modify storage t:d keep set value 9
+                execute store result storage t:d keep int 1 if data storage t:d missing store success storage t:d untouched byte 1 run say never
+                execute store result storage t:d keep int 1 if data storage t:d missing run say never
+                execute store result storage t:d absent int 1 if data storage t:d missing run say never
+                """);
+        NbtCompound interruptedRoot = root(interrupted, "t:d");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(9), interruptedRoot.require("keep"),
+                "中途条件不成立时分支执行中断，store 不写入，原值保留");
+        assertFalse(interruptedRoot.contains("untouched"));
+        assertFalse(interruptedRoot.contains("absent"));
+        assertTrue(interrupted.recorder().says.isEmpty());
+        assertTrue(interrupted.recorder().errors.isEmpty());
+        assertEquals(0, interrupted.simulator().getFailedCommandCount());
+
+        Run withoutModifiers = run("execute run say bare\n");
+        assertTrue(withoutModifiers.result().success());
+        assertEquals(List.of("bare"), withoutModifiers.recorder().says);
+        assertEquals(1, withoutModifiers.simulator().getExecutedCommandCount());
+
+        assertThrows(FunctionParseException.class, () -> run("execute if function demo:missing\n"),
+                "Java 版 execute if/unless function 不能位于子命令链末尾，应在解析时拒绝");
+    }
+
+    @Test
+    void macroArgumentsUseWikiConversionsAndOnlyDollarLinesAreExpanded() throws IOException {
+        Path pack = tempDir.resolve("macro-wiki-pack");
+        writeFunction(pack, "demo:macro", """
+                $say s=$(s)|b=$(b)|sh=$(sh)|i=$(i)|l=$(l)|f=$(f)|d=$(d)|p=$(precise)|list=$(list)|comp=$(comp)|ba=$(ba)|ia=$(ia)|la=$(la)|extra=$(extra)
+                """);
+        writeFunction(pack, "demo:macro_missing", """
+                $say $(present) $(missing)
+                """);
+        writeFunction(pack, "demo:macro_no_placeholder", """
+                $say no-placeholder
+                """);
+        writeFunction(pack, "demo:plain", "say plain\n");
+        writeFunction(pack, "demo:root_macro", "$say root=$(msg)\n");
+        writeFunction(pack, "demo:main", """
+                data modify storage t:d root_args set value {msg:"from-root"}
+                function demo:macro {s:"hello world",b:5b,sh:7s,i:8,l:9L,f:1.2f,d:1.2E1d,precise:1.2345678901234567d,list:[1,2],comp:{a:1},ba:[B;1b,2b],ia:[I;3,4],la:[L;5L,6L],extra:"ignored"}
+                function demo:plain {unused:"ignored"}
+                function demo:plain with storage t:d root_args
+                function demo:root_macro with storage t:d root_args
+                say done
+                """);
+
+        Run run = runPack(pack, "demo:main", SimulationOptions.defaults());
+        assertEquals(List.of(
+                "s=hello world|b=5|sh=7|i=8|l=9|f=1.2|d=12|p=1.234567890123457"
+                        + "|list=[1,2]|comp={a:1}|ba=[B;1b,2b]|ia=[I;3,4]|la=[L;5L,6L]|extra=ignored",
+                "plain", "plain", "root=from-root", "done"), run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().errors.isEmpty(), run.recorder().errors.toString());
+
+        writeFunction(pack, "demo:bad_macros", """
+                function demo:macro_missing {present:1}
+                say after-missing
+                function demo:macro_no_placeholder {x:1}
+                say after-no-placeholder
+                function demo:macro
+                say after-noargs
+                function demo:plain {unused:1}
+                say after-plain
+                """);
+        Run bad = runPack(pack, "demo:bad_macros", SimulationOptions.defaults());
+        assertEquals(List.of("after-missing", "after-no-placeholder", "after-noargs", "plain", "after-plain"),
+                bad.recorder().says);
+        assertEquals(3, bad.simulator().getFailedCommandCount());
+        assertTrue(bad.recorder().errors.get(0).contains("$(missing)"), bad.recorder().errors.get(0));
+        assertTrue(bad.recorder().errors.get(1).contains("缺少有效"), bad.recorder().errors.get(1));
+        assertTrue(bad.recorder().errors.get(2).contains("必须提供参数复合标签"), bad.recorder().errors.get(2));
+    }
+
+    @Test
+    void functionTagsRunDeduplicatedFunctionsSequenceResultsAndOptionalEntries() throws IOException {
+        Path pack = tempDir.resolve("function-tag-pack");
+        writeFunction(pack, "demo:tag_a", "say a\nreturn 5\nsay a-never\n");
+        writeFunction(pack, "demo:tag_b", "say b\nreturn 7\nsay b-never\n");
+        writeFunction(pack, "demo:tag_c", "say c\n");
+        writeTag(pack, "demo:test", """
+                {"values":["demo:tag_a","demo:tag_c","demo:tag_b","demo:tag_a"]}
+                """);
+        writeTag(pack, "demo:void_tag", """
+                {"values":["demo:tag_c","demo:tag_c"]}
+                """);
+        writeTag(pack, "demo:macro_tag", """
+                {"values":["demo:macro_tag_fn1","demo:macro_tag_fn2"]}
+                """);
+        writeFunction(pack, "demo:macro_tag_fn1", "$say one-$(who)\nreturn 3\n");
+        writeFunction(pack, "demo:macro_tag_fn2", "$say two-$(who)\nreturn 4\n");
+
+        writeFunction(pack, "demo:direct_tag", "function #demo:test\nsay direct-done\n");
+        Run direct = runPack(pack, "demo:direct_tag", SimulationOptions.defaults());
+        assertEquals(List.of("a", "c", "b", "direct-done"), direct.recorder().says);
+        CommandResult directResult = topLevelResult(direct, "function #demo:test");
+        assertTrue(directResult.success());
+        assertTrue(directResult.hasResult());
+        assertEquals(12, directResult.result(), () -> "直接 function #tag 应累加非 Void 返回值；calls="
+                + direct.recorder().calls.stream().map(c -> c.depth() + ":" + c.command()).toList()
+                + " results=" + direct.recorder().results);
+
+        writeFunction(pack, "demo:void_tag_main", "function #demo:void_tag\nsay void-done\n");
+        Run voidTag = runPack(pack, "demo:void_tag_main", SimulationOptions.defaults());
+        assertEquals(List.of("c", "void-done"), voidTag.recorder().says);
+        assertFalse(topLevelResult(voidTag, "function #demo:void_tag").hasResult(),
+                "标签内全是 Void 函数时 function 也是 Void");
+        assertTrue(topLevelResult(voidTag, "function #demo:void_tag").success());
+
+        writeFunction(pack, "demo:return_tag_main", "return run function #demo:test\nsay never\n");
+        Run returnTag = runPack(pack, "demo:return_tag_main", SimulationOptions.defaults());
+        assertEquals(List.of("a"), returnTag.recorder().says,
+                "return run function #tag 在首个非 Void 返回值处停止整个标签");
+        assertEquals(5, returnTag.result().result());
+        assertTrue(returnTag.result().hasResult());
+        assertTrue(returnTag.result().success());
+
+        writeFunction(pack, "demo:return_tag_store", """
+                return run execute store result storage t:d tagout int 1 run function #demo:test
+                say never
+                """);
+        Run returnTagStore = runPack(pack, "demo:return_tag_store", SimulationOptions.defaults());
+        assertEquals(List.of("a"), returnTagStore.recorder().says);
+        assertEquals(5, returnTagStore.result().result());
+        assertEquals(new io.github.bxwbb.storage.NbtInt(5),
+                root(returnTagStore, "t:d").require("tagout"));
+
+        writeFunction(pack, "demo:if_tag", """
+                execute if function #demo:test run say yes
+                say if-done
+                """);
+        Run ifTag = runPack(pack, "demo:if_tag", SimulationOptions.defaults());
+        assertEquals(List.of("a", "yes", "if-done"), ifTag.recorder().says,
+                "if function #tag 只执行到首个非 Void 结果，不再运行后续标签函数");
+        assertTrue(topLevelResult(ifTag, "execute if function #demo:test").success());
+
+        writeFunction(pack, "demo:if_void_tag", """
+                execute if function #demo:void_tag run say no
+                say if-void-done
+                """);
+        Run ifVoidTag = runPack(pack, "demo:if_void_tag", SimulationOptions.defaults());
+        assertEquals(List.of("c", "if-void-done"), ifVoidTag.recorder().says);
+        assertFalse(topLevelResult(ifVoidTag, "execute if function #demo:void_tag").success());
+
+        writeFunction(pack, "demo:call_macro_tag", """
+                function #demo:macro_tag {who:"Bob"}
+                say macro-tag-done
+                """);
+        Run macroTag = runPack(pack, "demo:call_macro_tag", SimulationOptions.defaults());
+        assertEquals(List.of("one-Bob", "two-Bob", "macro-tag-done"), macroTag.recorder().says);
+        assertEquals(7, topLevelResult(macroTag, "function #demo:macro_tag").result());
+
+        writeTag(pack, "demo:optional_missing", """
+                {"values":[{"id":"demo:not_found","required":false},"demo:tag_c"]}
+                """);
+        writeTag(pack, "demo:missing_required", """
+                {"values":["demo:not_found"]}
+                """);
+        writeTag(pack, "demo:cycle_a", """
+                {"values":["#demo:cycle_b"]}
+                """);
+        writeTag(pack, "demo:cycle_b", """
+                {"values":["#demo:cycle_a"]}
+                """);
+        writeFunction(pack, "demo:call_optional", "function #demo:optional_missing\nsay after-optional\n");
+        writeFunction(pack, "demo:call_missing", "function #demo:missing_required\nsay after-missing\n");
+        writeFunction(pack, "demo:call_cycle", "function #demo:cycle_a\nsay after-cycle\n");
+
+        Run optional = runPack(pack, "demo:call_optional", SimulationOptions.defaults());
+        assertEquals(List.of("c", "after-optional"), optional.recorder().says);
+        assertTrue(optional.recorder().errors.isEmpty());
+
+        Run missing = runPack(pack, "demo:call_missing", SimulationOptions.defaults());
+        assertEquals(List.of("after-missing"), missing.recorder().says);
+        assertEquals(1, missing.simulator().getFailedCommandCount());
+        assertTrue(missing.recorder().errors.getFirst().contains("引用的函数不存在"),
+                missing.recorder().errors.toString());
+
+        Run cycle = runPack(pack, "demo:call_cycle", SimulationOptions.defaults());
+        assertEquals(List.of("after-cycle"), cycle.recorder().says);
+        assertEquals(1, cycle.simulator().getFailedCommandCount());
+        assertTrue(cycle.recorder().errors.getFirst().contains("循环引用"), cycle.recorder().errors.toString());
+    }
+
+    @Test
+    void computeCommandAndDataComputeProvidersMatchJava263InlineSyntax() throws IOException {
+        Run run = run("""
+                data modify storage t:d n set value 4
+                data modify storage t:d n set compute default integer {"type":"add","inputs":[{"type":"storage","storage":"t:d","path":"n"},{"type":"constant","value":1}]}
+                compute default integer {"type":"add","inputs":[{"type":"storage","storage":"t:d","path":"n"},{"type":"constant","value":2}]}
+                compute default float {"type":"div","left":{"type":"constant","value":5},"right":{"type":"constant","value":2}}
+                execute if predicate {"type":"int_value_check","value":{"type":"storage","storage":"t:d","path":"n"},"test":{"max":{"type":"constant","value":5}}} run say le5
+                execute if predicate {"type":"all_of","terms":[{"type":"int_value_check","value":{"type":"storage","storage":"t:d","path":"n"},"test":{"max":{"type":"constant","value":5}}},{"type":"inverted","term":{"type":"int_value_check","value":{"type":"storage","storage":"t:d","path":"n"},"test":{"type":"constant","value":5}}}]} run say lt5
+                data merge storage t:d {flag:true, extra:{x:3}}
+                data modify storage t:d text set value "abcdef"
+                data modify storage t:d slice set string storage t:d text 1 4
+                data modify storage t:d neg set string storage t:d text -2
+                """);
+        assertEquals(new io.github.bxwbb.storage.NbtInt(5), root(run, "t:d").require("n"));
+        assertEquals("bcd", ((io.github.bxwbb.storage.NbtString) root(run, "t:d").require("slice")).value());
+        assertEquals("ef", ((io.github.bxwbb.storage.NbtString) root(run, "t:d").require("neg")).value());
+        assertEquals(new io.github.bxwbb.storage.NbtByte((byte) 1), root(run, "t:d").require("flag"));
+        assertEquals(new io.github.bxwbb.storage.NbtInt(3),
+                ((NbtCompound) root(run, "t:d").require("extra")).require("x"));
+        assertEquals(List.of("le5"), run.recorder().says);
+        List<CommandResult> top = run.recorder().results.stream()
+                .filter(r -> r.hasResult()).toList();
+        assertTrue(top.stream().anyMatch(r -> r.success() && r.result() == 7), "compute integer 应返回7");
+        assertTrue(top.stream().anyMatch(r -> r.success() && r.result() == 2), "compute float 5/2 向下取整应返回2");
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void scoreboardCoreObjectivesPlayersExecuteScoreAndStoreScoreWork() throws IOException {
+        Run run = run("""
+                scoreboard objectives add pts dummy
+                scoreboard players set Alice pts 10
+                scoreboard players add Alice pts -3
+                data modify storage t:d n set value 5
+                execute store result score Bob pts run data get storage t:d n
+                execute if score Alice pts > Bob pts run say greater
+                execute if score Alice pts = Bob pts run say equal
+                execute if score Alice pts matches 7 run say seven
+                execute unless score Alice pts matches ..6 run say at-least-seven
+                scoreboard players operation Alice pts += Bob pts
+                scoreboard players get Alice pts
+                execute store success score Zero pts run say hi
+                scoreboard players remove Bob pts 2
+                scoreboard players reset Bob pts
+                """);
+        Scoreboard board = run.context().scoreboard();
+        assertEquals(12, board.get("Alice", "pts"));
+        assertNull(board.get("Bob", "pts"));
+        assertEquals(1, board.get("Zero", "pts"));
+        assertEquals(List.of("greater", "seven", "at-least-seven", "hi"), run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().data.stream().anyMatch(line -> line.contains("scoreboard Alice pts=12")),
+                run.recorder().data.toString());
+    }
+
+    @Test
+    void predicateCombinationsFloatRandomAndScoreboardChecksWork() throws IOException {
+        Run run = run("""
+                data modify storage t:d f set value 1.5f
+                scoreboard objectives add pts dummy
+                scoreboard players set Alice pts 7
+                execute if predicate {"type":"all_of","terms":{"type":"float_value_check","value":{"type":"storage","storage":"t:d","path":"f"},"test":{"min":{"type":"constant","value":1.0},"max":{"type":"constant","value":2.0}}}} run say float-ok
+                execute if predicate {"type":"any_of","terms":[{"type":"int_value_check","value":0,"test":1},{"type":"float_value_check","value":2.5,"test":2.5}]} run say any-ok
+                execute if predicate {"type":"random_chance","chance":1.0} run say certain
+                execute unless predicate {"type":"random_chance","chance":0.0} run say never-fails
+                execute if predicate {"type":"entity_scores","entity":"Alice","scores":{"pts":{"min":{"type":"constant","value":5}}}} run say score-ok
+                execute if predicate {"type":"weather_check","raining":false,"thundering":false} run say clear
+                execute if predicate {"type":"weather_check","raining":true} run say never
+                """);
+        assertEquals(List.of("float-ok", "any-ok", "certain", "never-fails", "score-ok", "clear"),
+                run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void binomialAndWeightedListNumberProvidersWork() throws IOException {
+        Run run = run("""
+                compute default integer {"type":"binomial","n":10,"p":1.0f}
+                compute default integer {"type":"weighted_list","distribution":[{"weight":1,"data":{"type":"constant","value":4}}]}
+                compute default float {"type":"weighted_list","distribution":[{"weight":1,"data":{"type":"constant","value":2.5f}}]}
+                """);
+        assertEquals(10, run.recorder().results.get(0).result());
+        assertEquals(4, run.recorder().results.get(1).result());
+        assertEquals(2, run.recorder().results.get(2).result(), "compute float 对加权浮点结果向下取整");
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void executeProducesDetailedPredicateAndSubcommandTrace() throws IOException {
+        Run run = run("""
+                data modify storage t:d n set value 4
+                execute store result storage t:d out int 1 if predicate {"type":"all_of","terms":[{"type":"int_value_check","value":{"type":"storage","storage":"t:d","path":"n"},"test":{"max":{"type":"constant","value":5}}},{"type":"inverted","term":{"type":"int_value_check","value":{"type":"storage","storage":"t:d","path":"n"},"test":{"type":"constant","value":5}}}]} run say branch
+                """);
+        List<ExecuteTrace> traces = run.recorder().executeTraces.get(1);
+        assertFalse(traces.isEmpty(), "execute 命令应产生执行步骤树");
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(traces.getFirst(), labels);
+        for (String expected : List.of(
+                "execute 执行结果：成功，result=1",
+                "store 子命令：store result storage t:d out（类型 INT，倍率 1.0）",
+                "if 子命令：通过",
+                "all_of：全部通过：通过",
+                "int_value_check：整型检查：通过",
+                "inverted：取反：通过",
+                "检查值", "NBT 存储：t:d", "路径：n", "类型：NBT 存储",
+                "测试范围", "最大值", "常量", "值：5", "结果：4",
+                "run 子命令", "运行命令：say branch", "执行结果：成功，result=1")) {
+            assertTrue(labels.contains(expected), "缺少步骤节点：" + expected + "；实际=" + labels);
+        }
+    }
+
+    private static void collectTraceLabels(ExecuteTrace node, List<String> labels) {
+        labels.add(node.label());
+        for (ExecuteTrace child : node.children()) {
+            collectTraceLabels(child, labels);
+        }
+    }
+
+    @Test
+    void invocationPredictorSkipsStepPromptWhenExecuteConditionsAreFalse() {
+        MinecraftContext context = new MinecraftContext();
+        context.storage().root("t:d").put("n", new io.github.bxwbb.storage.NbtInt(4));
+        context.scoreboard().addObjective("pts", "dummy");
+        context.scoreboard().set("Alice", "pts", 4);
+        var s = context.storage();
+        var b = context.scoreboard();
+        String truePredicate = """
+                execute if predicate {"type":"int_value_check","value":{"type":"storage","storage":"t:d","path":"n"},"test":{"max":{"type":"constant","value":5}}} run function demo:foo""";
+        String falsePredicate = """
+                execute if predicate {"type":"int_value_check","value":{"type":"storage","storage":"t:d","path":"n"},"test":{"max":{"type":"constant","value":3}}} run function demo:foo""";
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(truePredicate, s, b));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(falsePredicate, s, b));
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(
+                "execute if data storage t:d n run function demo:foo", s, b));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(
+                "execute if data storage t:d missing run function demo:foo", s, b));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(
+                "execute unless data storage t:d n run function demo:foo", s, b));
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(
+                "execute if score Alice pts matches 4 run function demo:foo", s, b));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(
+                "execute if score Alice pts matches 5 run function demo:foo", s, b));
+        assertTrue(CommandInvocationPredictor.willInvokeFunction("function demo:foo", s, b));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction("say function demo:foo", s, b));
+        var preview = CommandInvocationPredictor.preview(truePredicate, s, b);
+        assertTrue(preview.invokesFunction());
+        assertFalse(preview.containsFunctionCondition());
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(preview.traces().getFirst(), labels);
+        assertTrue(labels.stream().anyMatch(v -> v.contains("execute 执行结果：条件预演")), labels.toString());
+        assertTrue(labels.stream().anyMatch(v -> v.contains("if 子命令：通过")), labels.toString());
+        assertTrue(labels.contains("最大值"), labels.toString());
+        var failedPreview = CommandInvocationPredictor.preview(falsePredicate, s, b);
+        assertFalse(failedPreview.invokesFunction());
+        List<String> failedLabels = new ArrayList<>();
+        collectTraceLabels(failedPreview.traces().getFirst(), failedLabels);
+        assertTrue(failedLabels.contains("分支执行中断：后续子命令不执行"), failedLabels.toString());
+    }
+
+    @Test
+    void numericProviderInsideExecuteRunHasRecursiveCalculationTree() throws IOException {
+        Run run = run("""
+                data modify storage t:d n set value 4
+                execute unless data storage t:d {break_0:1} run data modify storage t:d n set compute default integer {"type":"add","inputs":[{"type":"storage","storage":"t:d","path":"n"},{"type":"constant","value":1}]}
+                """);
+        assertEquals(new io.github.bxwbb.storage.NbtInt(5), root(run, "t:d").require("n"));
+        List<ExecuteTrace> traces = run.recorder().executeTraces.get(1);
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(traces.getFirst(), labels);
+        for (String expected : List.of(
+                "execute 执行结果：成功，result=1",
+                "unless 子命令：通过",
+                "NBT 存储：t:d", "匹配模式：{break_0:1}", "匹配结果：result=0",
+                "run 子命令",
+                "数值提供器计算树：整数 → 5",
+                "add：整数求和",
+                "输入 1", "输入 2", "NBT 存储：t:d", "路径：n", "常量", "类型：常量", "值：1", "结果：5")) {
+            assertTrue(labels.contains(expected), "缺少计算树节点：" + expected + "；实际=" + labels);
+        }
+        assertTrue(labels.stream().anyMatch(label -> label.startsWith(
+                "运行命令：data modify storage t:d n set compute default integer ")), labels.toString());
+    }
+
+    @Test
+    void numericStorageProviderResolvesUnnamespacedIdToMinecraft() throws IOException {
+        Run run = run("""
+                data modify storage minecraft:__memory__ n set value 4
+                execute unless data storage minecraft:__memory__ {break_0:1} run data modify storage minecraft:__memory__ n set compute default integer {"type":"add","inputs":[{"type":"storage","storage":"__memory__","path":"n"},{"type":"constant","value":1}]}
+                """);
+        assertEquals(new io.github.bxwbb.storage.NbtInt(5), root(run, "minecraft:__memory__").require("n"));
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(run.recorder().executeTraces.get(1).getFirst(), labels);
+        for (String expected : List.of(
+                "execute 执行结果：成功，result=1",
+                "unless 子命令：通过",
+                "NBT 存储：minecraft:__memory__", "匹配模式：{break_0:1}", "匹配结果：result=0",
+                "数值提供器计算树：整数 → 5",
+                "add：整数求和", "NBT 存储：__memory__", "路径：n", "结果：4", "值：1", "结果：5")) {
+            assertTrue(labels.contains(expected), "缺少节点：" + expected + "；实际=" + labels);
+        }
+    }
+}

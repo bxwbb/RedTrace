@@ -1,0 +1,606 @@
+# RedTrace
+
+RedTrace 是一个用 Java 编写的 **Minecraft Java 版 `.mcfunction` 函数文件模拟器**。它不需要启动游戏，直接读取函数文件，在内存中维护 `storage` 命令存储并解释执行受支持的指令，适合用来验证数据包里的数据变换、条件分支、函数调用和宏展开逻辑。
+
+它包含三种入口：主控制台 `ConsoleMain` 是一个**仿 Emacs 的多窗口文本编辑器**（带目录列表、语法高亮和断点）；嵌入 NeoForge 模组或其他 JVM 程序的**调试器 API**（断点、单步、暂停、调用栈、变量检查）；以及原来的**批处理命令行执行器** `BatchMain`。
+
+> RedTrace 实现的是一个**明确的命令子集**，不是 Minecraft 服务端，也不能加载真实世界存档。支持范围见下文；未列出的原版命令、NBT 来源和游戏机制都不在支持范围内。
+
+## 快速开始
+
+环境要求：JDK 21。仓库自带 Gradle Wrapper，不需要另外安装 Gradle。
+
+```powershell
+# 打开 Emacs 风格全屏编辑器（在真实交互式终端中运行）
+.\gradlew.bat run --args="examples/hello.mcfunction"
+
+# 构建可直接运行的 fat jar
+.\gradlew.bat shadowJar
+java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+
+# 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
+.\gradlew.bat runBatch --args="examples/hello.mcfunction"
+java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+
+# 运行测试
+.\gradlew.bat test
+```
+
+Linux / macOS 将 `.\gradlew.bat` 换为 `./gradlew`，路径分隔符换为 `/` 即可。
+
+[examples/pack](examples/pack) 是一个按真实数据包结构组织的示例，[examples/pack/data/demo/function/main.mcfunction](examples/pack/data/demo/function/main.mcfunction) 是不带宏的主函数。直接指定该文件时，RedTrace 会自动从路径中的 `data` 目录推断数据包根目录，所以 `function demo:lib/announce` 可以直接解析到对应文件。
+
+## Emacs 风格控制台编辑器
+
+主类 [ConsoleMain.java](src/main/java/io/github/bxwbb/cli/ConsoleMain.java) 打开的是单终端、多窗口的 Emacs 风格全屏编辑界面：
+
+```text
+say one
+say two
+──────────────────────────────────────────────────────────────
+-- NORMAL --  -:---  demo.mcfunction        All L1 C0  [RW]
+Opened E:\...\demo.mcfunction
+```
+
+上面第二条分隔线实际显示为反显的 **mode line**，最后一条是 **echo area / minibuffer**。借鉴 Vim，当前模式徽标放在上方白底 mode line 的最左端并单独着色：蓝色 `-- NORMAL --`、绿色 `-- DEBUG --`、淡紫 `-- DIRED --`；徽标右侧是选中窗口的反显白底内容（`-:**-` / `-:---`、文件名、位置 `Top/Bot/百分比 L行 C列` 和 `[RW]` / `[RO]`）。未选中窗口的 mode line 改为暗灰色，配色徽标仍保留以区分选中窗口。echo area 只显示消息、前缀按键提示或 minibuffer 输入，且全终端共享一行。普通文本文件和 `*scratch*` 可以编辑和保存；目录列表仍然只读。支持多窗口，但没有撤销或宏。
+
+```powershell
+# 在真实终端里直接打开文件；省略文件则进入 *scratch* 空缓冲区
+java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+
+# 帮助和按键列表
+java -jar build\libs\RedTrace-1.0.0-cli-all.jar --help
+```
+
+| 按键 | 功能 |
+| --- | --- |
+| `C-x C-f` | 打开文件或目录（Find file），在底部 minibuffer 输入路径；`Tab` 补全路径名 |
+| `C-x C-s` / `C-x s` | 保存当前文件（`save-buffer`；单独 `C-s` 不是保存）。第二键 `s` 不带 Ctrl，供 Windows Terminal 使用 |
+| `C-x C-w` | 另存为（`write-file`），在 minibuffer 输入目标路径 |
+| `C-x C-c` | 退出；有未保存修改时在 minibuffer 询问 `yes` / `no` |
+| `C-x space` | 在 `.mcfunction` 文件中设置或清除当前行断点（先按 `C-x`，再按空格） |
+| `C-x 2` | 在下方拆分选中窗口（`split-window-below`），新窗口显示同一缓冲区并被选中 |
+| `C-x 3` | 在右侧拆分选中窗口（`split-window-right`），新窗口显示同一缓冲区并被选中 |
+| `C-x o` | 切换到下一个窗口（`other-window`） |
+| `C-x 0` | 删除选中窗口（`delete-window`） |
+| `C-x 1` | 只保留选中窗口（`delete-other-windows`） |
+| `C-x ^` / `C-x -` | 把选中窗口增高 / 变矮 1 行 |
+| `C-x }` / `C-x {` | 把选中窗口加宽 / 变窄 1 列 |
+| `C-x +` | 均匀平衡所有窗口（`balance-windows`） |
+| `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式为一次性同步运行，调试模式下带断点异步暂停 |
+| `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
+| `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
+| `C-c C-n` / `C-c n` | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
+| `C-c C-d` | 进入调试模式，mode line 左端显示绿色 `-- DEBUG --` |
+| `C-c C-q` | 退出调试模式并取消活动调试会话，清除高亮并恢复蓝色 `-- NORMAL --` |
+| 可打印字符 | 在普通文本缓冲区当前光标处插入文本 |
+| `Enter` | 文本缓冲区中换行；目录列表中打开选中的文件、进入子目录，或通过 `..` 返回上级 |
+| `Backspace` / `Delete` / `C-d` | 删除光标前 / 后一个字符；行首退格或在行尾向后删除会合并相邻行 |
+| `C-f` / `C-b` | 向前 / 向后移动一个字符（可跨行） |
+| `C-n` / `C-p` | 下一行 / 上一行；尽量保持视觉列位置 |
+| `C-a` / `C-e` | 行首 / 行尾 |
+| `M-f` / `M-b` | 向前 / 向后移动一个单词（可跨行） |
+| `M-<` / `M->` | 缓冲区开头 / 结尾 |
+| `C-v` / `M-v` | 向下 / 向上翻一页 |
+| `C-l` | 将当前行滚动到窗口中间（recenter） |
+| `C-g` | 取消 `C-x` 前缀或退出 minibuffer 输入 |
+| 方向键、`Home` / `End`、`PageUp` / `PageDown` | 同等的光标 / 翻页移动 |
+| `^`（`Shift+6`） | 在目录列表中返回上级目录 |
+
+- `M-` 表示先按 `Esc`，再按对应键（例如 `M-f` 是 `Esc` 后按 `f`）；方向键等由终端转义序列解码。
+- 普通 `C-c` **不是退出键**，也不会再触发终端的 SIGINT 中断进程：查看器在进入 raw 模式时会关闭 `ISIG`（以及 `IXON` 流控），让 `C-c` 作为普通按键交给编辑器处理。现在 `C-c` 是命令前缀：`C-c C-r` 模拟运行、`C-c C-d` 进入调试模式、`C-c C-q` 退出调试模式；如果只按 `C-c` 会等待第二个键，可用 `C-g` 取消。退出程序请使用 `C-x C-c`。
+- 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  C-q Exit  C-g Cancel`。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
+- `C-x C-f` 的 minibuffer 支持字符输入、`Backspace`、`Delete`、左右移动、`Home/End`、`C-a/C-e/C-b/C-f`；`Enter` 确认，`C-g`/`Esc` 取消。相对路径相对于进程当前工作目录，支持 `~` 展开。
+- Find file 支持 Emacs 风格的 `Tab` 补全：唯一匹配时直接补全；目录会自动在末尾补路径分隔符；多个匹配时先补全公共前缀。到达公共前缀尽头后，第一次 `Tab` 显示 `Complete, but not unique`，再按一次 `Tab` 在 echo area 分页列出候选，继续按 `Tab` 翻页。按候选前缀继续输入可缩小范围；已完成补全时按 `Enter` 打开文件。
+- 文件补全列出当前目录的文件和子目录；以 `.` 开头的隐藏项只有输入以 `.` 开头的前缀后才会显示。Windows 上匹配文件名时忽略大小写，并保留磁盘上的实际大小写。为了不额外弹出 Emacs 的 `*Completions*` 窗口，候选直接显示在 echo area。
+
+### 多窗口（Emacs window）框架
+
+这里说的 **window** 是 Emacs 意义上的终端内窗口/窗格（viewport），不是操作系统窗口。主控制台仍只有一个终端窗口，但终端内部可以拆出多个 Emacs 窗口，为以后显示输出和调试面板提供基础。
+
+- [EditorWindow.java](src/main/java/io/github/bxwbb/editor/EditorWindow.java)：一个窗口持有自己当前显示的 `EditorBuffer`、光标行列、目标列、垂直滚动 `topLine` 和水平滚动 `leftColumn`。窗口之间共享缓冲区对象时，文本修改立刻对所有显示它的窗口可见，但光标和滚动位置互不影响。
+- [WindowLayout.java](src/main/java/io/github/bxwbb/editor/WindowLayout.java)：不可变的二叉分割树，叶子是窗口，内部节点是上下堆叠（`STACKED`）或左右并排（`SIDE_BY_SIDE`），每个分割带第一个子节点占可用空间的比例。`EmacsSession` 保存选中窗口和布局树，提供 `windows()`、`selectedWindow()`、`splitWindowBelow()`、`splitWindowRight()`、`otherWindow()`、`deleteSelectedWindow()`、`deleteOtherWindows()`、`showBufferInWindow(window, buffer)` 以及窗口大小调整 API。`WindowLayout.Plan` 同时计算每个窗口的矩形位置和分隔线段。
+- 渲染器按布局树把终端分给各个窗口：相邻窗口之间保留 1 行/列绘制制表符分隔线——上下窗口之间是 `─`，左右窗口之间是 `│`，交点根据真实连接方向使用 `┬`、`┴`、`├`、`┤`、`┼`，并用暗灰色绘制。每个窗口有独立的文本区域和自己的 mode line；整个终端最后一行仍是全局 echo area（minibuffer 也是全局的）。选中窗口的 mode line 其余部分反显白底，其他窗口为暗灰色，彩色模式徽标在所有窗口各自保留。
+
+窗口按键：
+
+- `C-x 2`：将选中窗口上下拆分，新窗口在下方并成为选中窗口。`C-x 3`：左右拆分，新窗口在右侧并成为选中窗口。拆分出的新窗口初始显示同一个缓冲区，沿用当前光标和滚动位置，之后可独立移动。
+- `C-x o`：按布局树的从左到右、从上到下顺序循环选择下一个窗口，echo area 显示 `Window 2/3` 之类的序号。`C-x 0`：删除选中窗口并自动选中下一个存活窗口；`C-x 1`：只保留选中窗口，恢复全屏大小。
+- 大小调整：`C-x ^` 把选中窗口增高 1 行，`C-x -` 把选中窗口变矮 1 行；`C-x }` 把选中窗口加宽 1 列，`C-x {` 把选中窗口变窄 1 列；`C-x +` 把所有窗口的分割恢复为均匀的 50/50。调整会作用于选中窗口最近的同方向父级分割，把增减的量从相邻窗口借入/归还；如果最近一层已经受最小尺寸限制，会继续尝试更高层的同方向祖先。如果没有任何可调整的拆分，显示 `No split window to resize in that direction`；已经到最小尺寸则显示 `Cannot resize further: window is at minimum size`。
+- 为在没有 prefix 参数时也能直接缩小，`C-x -` 在本实现里简化为“把选中窗口变矮 1 行”，不同于原版 Emacs 的 `C-x -`（`shrink-window-if-larger-than-buffer`）。大小比例保存在分割树里，因此调过大小后改变终端整体尺寸会按这些比例重新分配，而不是每次重绘都重置；`C-x +` 会递归清掉所有自定义比例恢复均匀。
+- 多窗口后 `C-x C-f` / Dired `Enter` 只替换**选中窗口**的缓冲区，其他窗口继续显示原来的文件。在不同窗口中打开不同文件后，各窗口独立保存自己的光标、滚动位置和显示缓冲区；同一缓冲区是否已修改属于缓冲区自身，因此显示它的所有窗口 mode line 会同时显示 `-:**-`，保存后同时清除。
+- `showBufferInWindow(window, buffer)` 可以在不读文件、不写磁盘的情况下，把已经存在的 `EditorBuffer` 交给指定窗口显示。`C-c C-r` 的 `*RedTrace Output*` 模拟结果窗口就是通过这个接口放进右侧窗口的；当前没有通用的 `display-buffer` 自动目标选择规则，也还没有 `*Messages*` 或专门的调试缓冲区。
+- 默认新拆分的窗口按可用空间近似平分（余数给后半部分），分隔线各占 1 行/列；重绘、翻页、行号/列号、断点栏和水平滚动都按各自窗口大小计算。上下拆出的每个窗口至少需要 1 行文本加 1 行 mode line（加上分隔线整体至少 5 行）；左右拆出的每个窗口至少 12 列（加上分隔线整体至少 25 列），否则显示 `Window is too small to split below/right` 并保持原布局。窗口调小同样遵守这些最小尺寸。终端缩小到无法容纳当前分割时会退化为只保留选中窗口，并提示 `Window layout collapsed: terminal too small`。
+- 删除窗口的数据保护：如果被删的窗口是某个**已修改缓冲区**的唯一显示窗口，`C-x 0` 会拒绝并提示先保存；如果其他窗口显示着选中窗口没有显示的已修改缓冲区，`C-x 1` 也会拒绝。若同一个已修改缓冲区仍由另一个窗口显示，则可正常删除窗口，不会丢失内容。替换窗口缓冲区（`C-x C-f` 或 `showBufferInWindow`）同样先检查该窗口的旧缓冲区是否已修改且没有其他窗口显示。
+- 目前是窗口与大小调整框架：暂不支持保存窗口布局、缓冲区列表/`C-x b` 切换、同屏多个 frame、滚动其他窗口、通用自动弹出窗口等高级功能；除了 `C-c C-r` 固定打开的右侧模拟结果窗口外没有其他自动弹窗。本框架还没有可恢复隐藏缓冲区的列表：未修改的旧缓冲区在替换/删除窗口后可被回收；已修改的旧缓冲区在没有其他窗口显示时会被拒绝替换/删除，因此不会静默丢失。
+
+### 基本编辑与保存
+
+- 普通文本文件（包括 `.mcfunction`、`.txt` 等）和 `*scratch*` 都是可编辑缓冲区。输入可打印字符会插入到光标处，`Enter` 在当前光标位置拆行，`Backspace` / `Delete` / `C-d` 删除相邻字符并支持跨行合并；光标可以按前述 Emacs 按键自由移动。目录列表（Dired）保持只读。
+- mode line 最左端显示 Vim 风格模式徽标：普通文本为蓝底 `-- NORMAL --`、调试模式为绿底 `-- DEBUG --`、只读目录列表为淡紫底 `-- DIRED --`；选中窗口徽标之后的 mode line 保持原来的反显白底，未选中窗口为暗灰色。`-:**-` 表示缓冲区自打开/上次保存后已修改，`-:---` 表示未修改；右侧 `[RW]` 表示可编辑，`[RO]` 仅用于只读目录列表。echo area 只显示消息或前缀提示。语法高亮会随编辑后的文本立即重新计算。
+- `C-x C-s` 保存当前缓冲区：有文件名时写回当前路径并清除已修改标记，echo area 显示 `Wrote <路径>`；未修改时显示 `(No changes need to be saved)`；`*scratch*` 没有文件名时会转入 `Write file: ` 提示。保存使用 UTF-8，尽量保留打开文件时的 BOM 以及换行风格（LF、CRLF 或 CR）并把内存中的行按原风格写回；保存失败（例如目标是目录或无写权限）时保留修改状态并显示 `Save failed: ...`。
+- `C-x C-w` 打开 `Write file: ` minibuffer，已有路径会预填为当前文件路径，和 `C-x C-f` 一样支持 `Tab` 补全。目标不存在时直接写入并把缓冲区绑定到新路径，原文件保持不变；目标已存在且不是当前路径时，会在 minibuffer 询问 `File exists; overwrite? (yes or no) `，只有输入 `yes`（或 `y`）才覆盖。另存为成功后，当前文件的断点会迁移到新路径。
+- 有未保存修改时，`C-x C-f` / `openFile` 打开其他文件会被拒绝并提示 `Unsaved changes; save with C-x C-s or C-x C-w first`，防止当前单缓冲区模型悄悄丢掉修改；`C-x C-c` 会询问 `Modified buffer; really quit? (yes or no) `，回答 `yes` / `y` 才退出。
+- 单独 `C-s` **不是保存**：按 Emacs 原版它是增量搜索的前缀，本实现暂未提供搜索，因此提示 `C-s is undefined; save with C-x C-s`。**Windows Terminal 的限制**：实测 Windows Terminal 1.25 会在终端层把 `Ctrl+S` 当作 XOFF 吞掉；即使 raw 模式里 `ISIG=false`、`IXON=false`，`Ctrl+S` 也不会作为字节进入 JLine，反而会暂停输出，`Ctrl+Q` 只恢复输出、不会补发这个按键。因此在 Windows Terminal 中保存必须使用不带 Ctrl 的 `C-x s`，或者使用不经过 `Ctrl+S` 的 `C-x C-w` 另存为。`C-c C-d`、`C-c C-q`、`C-x C-c`、`C-x C-w` 不经过 `Ctrl+S`。
+- 目前是最基本的纯文本编辑：没有撤销/重做、区域选择、剪切/复制/粘贴、增量搜索、自动换行或持久化断点；`Delete` 与 `C-d` 作用相同，都是向后删除。
+
+### 调试模式
+
+主控制台现在提供最基本的交互式断点调试：
+
+- `C-c C-d`：进入调试模式。mode line 左端徽标从蓝色 `-- NORMAL --` 变成绿色 `-- DEBUG --`，echo area 显示 `Entered debug mode`。已经在调试模式时再按显示 `Already in debug mode`。
+- `C-c C-r`（调试模式中）：以当前已保存的 `.mcfunction` 为主函数异步启动 `DebugSession`，输出仍进入右侧只读的 `*RedTrace Output*`，焦点留在源窗口。与普通模式 `C-c C-r` 的区别是：它会读取 `C-x space` 设置的断点，并在断点处暂停。停止在入口或把命令错误当作暂停点都已关闭：`stopOnEntry=false`、`stopOnCommandError=false`，普通命令错误仍记录但继续运行。主控制台的调试会话使用 `pauseAfterCommand=true`：普通断点行先执行完成，再停在这一行，所以暂停行下方显示的就是这条指令刚才产生的摘要。**含函数调用的行是例外**：如果断点正好命中 `function` 或 `execute ... run function` 调用行，会先停在该行**执行前**（此时还没有执行被调函数，函数名已高亮，之后可按 `C-c i` 步入或 `C-c s` 执行整个函数）。
+- `C-c s`（先按 `Ctrl+C`，再按不带 Ctrl 的小写 `s`）：调试暂停时的“下一步”（step over）。从当前暂停行继续，执行下一行完成后停在该行；如果下一行是 `function` 调用，会**完整执行被调函数**（函数内部所有命令都会执行，聊天输出和 storage 变化都会保留），只是不进入被调函数内部逐行调试，执行完整个函数后停在调用者这一行。如果当前正停在尚未执行的函数调用行（断点命中或步入遇到），`C-c s` 也会完整执行该函数，并在调用行完成后暂停（此时摘要和 storage 变化会显示在这条调用行上）。没有暂停的会话时显示 `No active debug session`；运行中显示 `Program is running`。原来的 `C-c C-s` 需要使用 `Ctrl+S`，已被 Windows Terminal 在终端层吞掉，因此不再是正式快捷键；代码仅在会传递 Ctrl-S 的其他终端保留兼容。
+- `C-c i`（先按 `Ctrl+C`，再按不带 Ctrl 的小写 `i`）：调试暂停时的“步入”（step into）。从当前暂停行继续：如果下一行是 `function` 调用，会进入被调函数并打开它的 `.mcfunction`，在该函数第一行执行完成后暂停；`execute ... run function ...` 以及 `return run function ...` 嵌套调用同样会进入。**进入函数后可以继续步入更深层调用**：如果函数第一行（或步入过程中遇到的下一条目标命令）又是 `function` / `execute ... run function`，会先停在该调用行执行前，再按 `C-c i` 就继续进入下一层；按 `C-c s` 则整体执行该层函数并在该调用行完成后暂停。进入后 `C-c s` 在函数内部逐行执行，`C-c C-n` 继续到下一断点或结束；函数逐行执行完最后一行后回到调用者继续调试，整个调试结束后源窗口仍恢复原主函数缓冲区、光标和滚动位置。下一行不是函数调用时，步入执行它并在完成后停在该行。没有暂停的会话或运行中分别提示 `No active debug session` / `Program is running`。
+- `C-c C-n`（或 `C-c n`）：调试暂停时继续执行到下一个断点行完成后暂停，或继续到程序结束。按下后当前行高亮、黄色箭头和摘要立即消失（此时没有暂停行）；若又命中下一个断点，只在新暂停行显示它的箭头、高亮和这条新暂停行的摘要。
+- `C-c C-q`：退出调试模式并取消仍活动的调试会话；高亮消失，源窗口恢复运行前的主函数缓冲区和光标，mode line 徽标恢复 `-- NORMAL --`。如果本来不在调试模式，显示 `Not in debug mode`。
+- `C-x space`：在 `.mcfunction` 行上设置/清除断点。开始在调试模式运行时会把当前会话所有断点快照同步给 `DebugSession`；暂停或运行期间也可以增删断点，会同步到活动会话。断点会按文件的规范化绝对路径和 1 起始行号持久化到用户配置目录（Windows 为 `%APPDATA%\RedTrace\breakpoints.properties`，其他系统为 `~/.redtrace/RedTrace/breakpoints.properties`）；增删、换行/删除行、另存为迁移和清空都会立即写回，重启编辑器后自动恢复。可用 JVM 属性 `-Dredtrace.breakpoints.file=...` 指定其他持久化文件。
+
+调试暂停与高亮：
+
+- 启动调试运行后，源窗口仍是选中窗口、光标原位置保留；输出窗口在右侧。如果命中断点，源窗口定位到暂停处的函数文件和行（被调用的函数会自动打开在源窗口中，原来的主函数缓冲区会保留到调试结束后恢复）。**只高亮当前暂停这一行**：它的代码行和下面的内联执行摘要组成一个淡蓝色块（背景色 RGB 173,216,255、深色文字，横跨当前窗口文本区含空白尾格）；之前执行过的行、尚未执行的行都保持普通的代码高亮，不保留蓝色背景、箭头或摘要。
+- 当前暂停行断点栏的最左侧显示一个**黄色小箭头 `▸`**（RGB 255,215,0）；若该行有断点，粉红色圆点保留在箭头右边形成 `▸●`，没有断点时箭头右侧为空；普通断点行仍只显示 `●`。箭头只属于当前暂停行，随 `C-c s` / `C-c i` 移动到新的暂停行；开始下一步/步入/继续、继续到结束或退出调试后立即消失。旧暂停行不再有箭头、高亮或摘要。
+- 当前暂停行的代码行下面会插入一块摘要：**上方一行整行淡蓝空行 → 摘要文本（每条占一行，缩进两个空格）→ 下方一行整行淡蓝空行**。暂停代码行和这些空行/摘要行使用同一个淡蓝色背景，所以看起来是一整块高度扩展的高亮区域。摘要只显示当前暂停行这一条的刚执行结果，不累计之前任何行的摘要。
+- 摘要只在真正暂停时显示，而且每次暂停只显示当前暂停行的摘要。按 `C-c s` 或 `C-c C-n` 开始执行后如果没有暂停行，当前行的蓝底、摘要和箭头立即隐藏；下一次暂停时旧暂停行的摘要已经清除，只在新暂停行显示它自己的摘要。同一行再次执行时显示最新一次结果即可。调试结束仍恢复运行前的主函数缓冲区和原光标位置。
+- 摘要总结每条命令做了什么：`say`/`tellraw` 显示 `[聊天] 文本`；`data get` 显示 `[数据] 路径 = 值`；`data modify` / `data remove` 显示 storage 前后快照的差异（如 `storage demo:data n: 1 → 3`、`storage demo:data n: 新增 7`、`…: 删除（原值 …）`，列表元素按 `[下标]` 展开）；命令错误显示 `[错误] 原因`；`function` 调用显示 `调用函数 <id>（执行 N 行）`；条件不成立的 `execute` 显示 `条件不成立，未执行`；其他成功指令回退为 `执行成功（结果 N）`。每条命令最多保留 6 行变化摘要，超出时折叠为 `… 还有 N 项数据变化`，单值过长会截断；摘要只跟踪 storage 变化，文本颜色仍保持深色以保证在淡蓝底上可读，右侧报告仍保留完整的聊天/数据/错误输出。摘要只在左侧源窗口内联显示，不会写进右侧报告。
+- 摘要文字下方保留原来的淡蓝空行后，**再空一行**，然后显示一个可交互的 storage 树。树也属于暂停块：未选中的节点行沿用淡蓝色背景；当前选中的节点整行使用白色背景（RGB 255,255,255）和深色文字，与原有编辑器光标无关。唯一的白色选中行可在所有树节点间移动。
+- 树的结构是 `存储 → 各 storage id → 子树`：根节点名称是 `存储`；第二层是当前暂停时 storage 中所有 id，按字典序排列（例如 `alpha:data`、`minecraft:__memory__`）；storage 根复合标签的每个键、键对应的复合标签子键、列表/数组元素继续递归展开。复合标签子节点名称是键名（按 NBT 插入顺序）；列表/数组元素名称是 `[0]`、`[1]` 等下标；标量、空复合标签、空列表/空数组都是叶子。**除了复合标签和普通列表（`[]`）之外，所有节点都在名称后显示自己的当前值**：字节 `1b`、短整 `2s`、整型 `3`、长整 `4L`、单精度浮点 `1.5f`、双精度浮点 `2.5d`、字符串 `"io.github.bxwbb.text.Test"`；字节/整型/长整型数组也显示整个数组值，例如 `[B;1b,2b]`、`[I;1,2]`、`[L;1L,2L]`。复合标签和普通列表由子节点展示结构，本行不重复整个容器值。完整格式例如 `"" class "io.github.bxwbb.text.Test"`、`I count 1`、`[] list`。
+- 树节点左侧的箭头表示展开状态：有子节点的折叠节点显示 `▸`，展开后变成 `▾`；叶子节点没有箭头，用两个空格占位使名称与同级节点的名称对齐。根节点 `存储` 初始折叠，显示为 `▸ {} 存储`；每个节点文字前缀按层级缩进两个空格。
+- 每个节点（包括虚拟根节点 `存储` 和 storage id 根节点，它们都按复合容器处理）都在名称之前显示带颜色的类型徽标；顺序是“缩进 → 展开箭头或占位空格 → 类型徽标 → 一个空格 → 节点名称”。徽标可带自己的背景色和前景色，即使所在节点整行被白色选中也保持徽标配色。具体对应如下（“白色”指纯白前景，与节点普通文字颜色无关）：
+
+| NBT 类型 | 徽标 | 背景色 / 前景色 |
+| --- | --- | --- |
+| 字节型 Byte | `B` | 橙色 `#E67E22` / 白色 |
+| 短整型 Short | `S` | 洋红 `#C21896` / 白色 |
+| 整型 Int | `I` | 深紫 `#5E35B1` / 白色 |
+| 长整型 Long | `L` | 蓝色 `#1565C0` / 白色 |
+| 单精度浮点 Float | `F` | 土黄 `#B88A2B` / 白色 |
+| 双精度浮点 Double | `D` | 黄绿 `#7CB342` / 白色 |
+| 字节数组 ByteArray | `[B]` | 字节的橙色 `#E67E22` / 白色 |
+| 整型数组 IntArray | `[I]` | 整型的深紫 `#5E35B1` / 白色 |
+| 长整型数组 LongArray | `[L]` | 长整型的蓝色 `#1565C0` / 白色 |
+| 列表 List（无固定项类型） | `[]` | 橙色 `#E67E22` / 白色 |
+| 字符串 String | `""` | 灰色 `#6E7781` / 白色 |
+| 复合标签 Compound（也用于 `存储` 根和 storage id 根） | `{}` | 灰色 `#6E7781` / 橙色 `#FF9E40` |
+
+- 树交互：`C-n` / `C-p` 或键盘下/上方向键在当前可见树节点之间移动白色选中行（叶子节点也可选中，到首个/最后一个可见节点后停住，不循环）；**键盘左/右方向键或 `C-b` / `C-f` 只在当前可见且有子节点（可展开）的节点之间移动选中**：向右跳过叶子到下一个可展开节点，向左跳过叶子到上一个可展开节点，已在最前/最后或该方向没有其他可展开节点时保持原选中不变。`Enter` 在选中的有子节点节点上切换展开/折叠，在叶子节点上不产生任何修改。树中移动不会改变暂停代码行或编辑器光标，也不会编辑缓冲区。每次暂停都从该时刻的 storage 快照重建树；同一调试会话中已展开节点的路径和选中路径会尽量保留，若数据变化使选中路径消失则回到 `存储`。树放不下时只显示包含选中节点的窗口，并随选中行上下自动滚动。焦点在右侧输出窗口时 `C-n`/`C-p`/`C-f`/`C-b` 和左右方向键正常移动输出窗口光标，不操作树；回到源窗口后树的选择仍在。开始下一步/继续、运行结束或退出调试后，整棵树随暂停块隐藏；下一次调试运行重新从折叠的根节点开始。
+- 当前暂停的命令如果改变了 storage，存储树会把**受影响的节点行标红**。未选中时整行红底白字（红色 `#B71C1C`）；白色选中的变化行仍保持白色背景，但普通文字和值变为红色 `#B71C1C`，类型徽标仍保留自己的配色。**所有变化节点都显示旧值→新值**：修改已有值显示 `旧值 → 新值`（例如 `I n 1 → 3`，正好一个空格分隔名称和值）；新增节点显示 `(不存在) → 新值`（例如字符串行红色显示 `"" class (不存在) → "io.github.bxwbb.text.Test"`，宽窗口下完整显示，窄窗口下截短并带 `…`）。**新增一个非空复合标签、列表或数组时，除了该容器自身显示 `(不存在) → 整个容器新值`，它内部的每一个后代标签也各自视为新增变化并标红并显示 `(不存在) → 自己的新值`**，例如新增 `new_class.class` 后，`new_class` 复合行显示 `(不存在) → {class:"io.github.bxwbb.text.Test"}`、里面的 `"" class` 字符串行显示 `(不存在) → "io.github.bxwbb.text.Test"`，两行都红色并自动展开。同一命令改变多个节点时，每个实际变化节点都各自标红。
+- 变化行默认展开到可见：会自动把从 `存储` 根到每个变化节点的全部祖先加入展开状态；如果变化节点本身是复合标签、列表或数组（有子节点），它自己也会默认展开。未被该命令改变的节点仍保持原来的展开/折叠状态，不显示旧值→新值。标红和值只属于**当前暂停行刚执行的这条命令**：下一次暂停会清空上一命令的标红和值并重新根据新命令设置；若新命令只聊天/读取/报错而没有改变 storage，则没有红色变化行（之前手动或自动展开的节点可以继续保留展开状态）。
+- 删除节点时，被删标签已不在执行后的树中，因此仍存在的父复合标签或父列表会标红并显示父容器的 `旧列表/旧复合标签 → 新列表/新复合标签`（例如删除列表最后一项后父列表行显示 `[1,2] → [1]`）；子元素列表里只剩实际存在的标签。整行宽度不足时，普通节点的当前值会截短并保留开头、带 `…`；变化节点优先完整保留 `(不存在)` / `(已删除)` 占位，修改的旧值和新值会分别截短并带 `…`，两侧都保留，不会被挤掉新值。
+- 暂停不会把焦点从你当前选中的窗口抢走；高亮属于 `debugSourceWindow` 所在的那个源窗口，即使你切到右侧输出窗口阅读，停止行背景仍保留在源窗口。焦点默认始终留在启动调试时的源窗口。
+- 调试会话活动期间（运行或暂停）会拒绝编辑源文本、用 `C-x C-f`/Dired 打开文件、`C-x C-w` 另存为、删除/替换窗口，避免磁盘文件、断点和行号失配；`C-c C-n` 运行到结束、`C-c C-r` 重新开始或 `C-c C-q` 退出后恢复这些普通操作。`C-x C-s` 在没有改动时只显示无需保存。
+- 调试模式的输出报告开头是 `RedTrace debug simulation`，状态为 `running` / `paused` / `finished` / `finished with errors` / `cancelled` / `failed: ...`；结束时给出 `Commands: N  Failed: M`。正文只收集实际的 `[聊天]`（`say`/`tellraw`）、`[数据]`（`data get`）和 `[错误]`，**不会输出 `[暂停]` 之类的暂停日志**；当前停止位置只由源窗口的淡蓝高亮、摘要块、黄色箭头和 echo area 提示表示。由于断点行和单步行都是执行完成后才暂停，报告里已经包含当前暂停行产生的输出/错误。结果窗口的复用、右侧拆分、只读属性和空间不足报错与普通 `C-c C-r` 相同。
+- 普通模式（`-- NORMAL --`）下 `C-c C-r` 仍是一次性同步模拟运行，不读取断点、不暂停、不高亮；`C-c s` / `C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西。当前已实现 `C-c i` 步入和 `C-c s` step over：`C-c s` 会执行整个被调函数，只是不进入其内部逐行调试；没有 step out、变量/栈检查、条件断点或 GUD 命令缓冲区；已删除的 `C-c C-c` 和 `C-c C-p` 仍然 undefined。
+
+### 普通模式模拟运行结果窗口（`C-c C-r`）
+
+- 普通模式下的 `C-c C-r`：要求当前选中窗口是已保存的普通 `.mcfunction`。有未保存修改时拒绝并提示 `Save buffer before simulation (C-x s)`；`.txt`、`*scratch*`、Dired、输出缓冲区会提示 `Simulation is only supported in .mcfunction files`。
+- 模拟用 [FunctionSimulator](src/main/java/io/github/bxwbb/simulate/FunctionSimulator.java) 和 `SimulationOptions.defaults()` 同步执行一次当前文件（默认最多 100000 条命令）。每次运行使用新的 `MinecraftContext` 和空 storage，不沿用上一次模拟的 storage；数据包根目录和批处理 CLI 一样默认从文件路径推断。它不设置断点、不暂停等待输入，也不写回 `.mcfunction` 文件。
+- 第一次运行会在源窗口右侧拆出结果窗口，但**选中窗口、光标和焦点仍留在源窗口**。结果窗口不是选中窗口，只是显示只读的 `*RedTrace Output*`；可用 `C-x o` 切过去滚动查看，再 `C-x o` 回来。
+- 重复运行会复用同一个结果窗口并刷新它的内容，不会继续多拆窗口；刷新会新建一个只读报告缓冲区并重置结果窗口的滚动位置。若结果窗口已被关闭（`C-x 0` / `C-x 1`）或已经被换成别的缓冲区，下一次运行会重新在源窗口右侧拆一个新结果窗口。右侧空间不足时提示 `Window is too small to open simulation output on the right`，不会运行也不会拆窗。
+- `*RedTrace Output*` 是不绑定文件的虚拟只读 `EditorBuffer`：没有路径、没有修改标记，mode line 显示 `[RO]`，不能编辑、保存或另存为（只提示 `Buffer is read-only`）；退出编辑器后不保留。可以像普通只读窗口一样用光标/翻页/滚动键阅读，也可以用 `C-x C-f` 替换该窗口的缓冲区。
+- 报告开头显示 `RedTrace simulation run`、`File:`、`Status:`（`OK` / `completed with errors` / `aborted: ...`）和 `Commands: <执行数>  Failed: <失败数>`。其后按模拟顺序列出：
+  - `[聊天] ...`：`say` 消息，以及 `tellraw` 文本组件提取出的纯文本
+  - `[数据] <path> = <SNBT>`：`data get` 产生的结果
+  - `[错误] <位置> | <原因>`：命令错误；普通命令出错后仍继续执行后续行，与模拟器一致
+  - `[中止] ...` 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
+  - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
+- 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令，也不会把 `say`/`tellraw` 发到任何真实客户端。
+- `tellraw` 目前支持的 JSON 文本组件子集：忽略目标选择器（`@a`、玩家名等不参与模拟）；接受 JSON 对象、数组或纯字符串，递归拼接 `text`、`extra`，没有 `text` 时取 `translate` 的键名（不做语言本地化），例如 `{"text":"Hello ","color":"gold","extra":[{"text":"world"}]}` 输出 `[聊天] Hello world`。`color`、`hoverEvent`、`clickEvent`、记分板分数、NBT 组件等交互展示效果不模拟；非法 JSON 组件作为该条命令错误报告。
+
+### 目录列表（简易 Dired）
+
+当 `C-x C-f` 最终选中的是一个目录时——无论是直接在 minibuffer 里输入目录路径后按 `Enter`，还是用 `Tab` 补全目录再按 `Enter`，或者在命令行把目录作为启动参数——查看器会在选中窗口中显示只读的目录列表，该窗口 mode line 左端徽标变成淡紫底 `-- DIRED --`：
+
+```text
+  E:\QianQueYunTing\RedTrace\examples
+
+  ../
+  pack/
+  hello.mcfunction
+```
+
+- 用平时相同的 `C-n` / `C-p`、方向键或 `C-v` / `M-v` 在当前目录列表里移动光标。
+- 在文件行按 `Enter`：打开该文件，回到普通文本查看。
+- 在目录行按 `Enter`：进入该目录并显示它的列表。
+- 在 `../` 行按 `Enter`，或在目录列表中按 `^`：返回上级目录。
+- 列表固定先显示 `../`，然后按“目录在前、文件在后”排序（同类内按名称忽略大小写排序）。列表会显示隐藏文件；标题路径行和空行不是可打开项，按 `Enter` 只显示 `No file on this line`。
+- 这是简化的 Dired：不包含标记、重命名、删除、复制、搜索等原版 Dired 操作，只实现浏览目录以及用光标和 `Enter` 选择。
+- 打开失败会保留当前缓冲区，并把错误显示在 echo area；启动参数里的文件不存在时以 `*scratch*` 启动并显示同样错误。
+- echo area 还显示 `Opened ...`、`Wrote ...`、`Save failed: ...`、`(No changes need to be saved)`、`End of buffer` 等消息。在目录列表中按普通字符、`Backspace`、`Delete` 等只读键会提示 `Buffer is read-only`；在文本缓冲区它们执行正常的编辑/删除操作。
+- 整个终端最底行始终是全局 echo area；每个 Emacs 窗口有自己的 mode line，其最左端显示彩色模式徽标。各窗口长行独立水平滚动，制表符按 8 列展开，wide 字符按两列处理，控制字符（包括 ESC）会显示成 `^X` 形式而不会发给终端。目录列表也可以与普通文件并排/上下显示在不同窗口中。
+- 打开 `.mcfunction` 文件时会启用简单的语法高亮，采用柔和的 Catppuccin Mocha 风格配色：命令名（`say`、`tellraw`、`data`、`function`、`execute`、`return`、`random`）为粗体柔和蓝 `#89B4FA`，常用子命令/操作符/类型/布尔关键字为淡紫 `#CBA6F7`，字符串（含 `say`/`tellraw` 的整段消息）为柔和绿 `#A6E3A1`，数字（带 `b/s/L/f/d` 等后缀）为桃色 `#FAB387`，`#` 注释为灰紫 `#7F849C`，`$(宏参数)` 为淡黄 `#F9E2AF`。**`function` 后面的完整函数 id（包括 `execute ... run function id`、`return run function id`、`execute if/unless function id` 里的 id）用粗体亮青 `#74C7EC` 单独高亮**；字符串消息里的 `function` 不会误判。暂停行的整行淡蓝背景会覆盖普通语法配色，但函数 id 改用同背景上的粗体深青 `#00698C`，因此暂停在函数调用行时仍能清楚看到被调函数名。颜色使用 24-bit ANSI SGR，由 JLine 按终端能力降级；其他类型的文件和目录列表不着色。高亮只改变颜色，不改变文本、显示宽度、光标位置、水平滚动、补全或 Dired 行为。
+- 断点：在访问 `.mcfunction` 文件时，把光标移到目标行并按 `C-x space`（先 `C-x`，再空格）即可切换该行的断点。已设置断点的行在最左侧显示一个柔和红色 `●`，echo area 显示 `Breakpoint set at 文件名:行号` 或 `Breakpoint cleared at ...`。红色圆点占用独立的左侧断点栏，不改变文本内容；光标列、水平滚动和 mode line 的 `C` 列仍按文本列计算。断点按规范化绝对路径和 1 起始的行号保存在查看器会话中，用 `C-x C-f` 切换文件/目录后再回来仍然存在；并立即写入断点持久化文件，重启编辑器后自动恢复。
+- 设置断点只允许在普通 `.mcfunction` 文件缓冲区中进行：`.txt`、`*scratch*`、目录列表等会拒绝 `C-x space` 并显示 `Breakpoints are only supported in .mcfunction files`，不会添加圆点。调试模式中的 `C-c C-r` 会使用这些断点暂停，`C-c s`（下一步）和 `C-c C-n`（继续）已接入；详细的暂停/高亮行为见“调试模式”，普通模式的一次性运行见“普通模式模拟运行结果窗口”。
+- `ConsoleMain` 需要真实的交互式终端（TTY）。在重定向输出、CI 等非交互环境会提示并返回退出码 `2`。Gradle 的 `run` 任务或 IDE 运行窗口若没有分配真正终端，请在 Windows Terminal / PowerShell 里直接运行 `java -cp ...` 或 `java -jar ...`。
+- 退出码：`0` 正常退出或显示帮助/版本；`1` 终端读写错误；`2` 参数错误或不是交互式终端。
+
+## 嵌入编辑器的调试器 API
+
+`io.github.bxwbb.debug.DebugSession` 是面向 Minecraft 函数编辑器的可嵌入调试器内核，不依赖任何 Minecraft / NeoForge / UI 类。构建出的 fat jar 可以直接作为模组依赖：
+
+```kotlin
+dependencies {
+    implementation(files("libs/RedTrace-1.0.0-cli-all.jar"))
+}
+```
+
+最小用法：
+
+```java
+DebugSession session = DebugSession.builder(Path.of("path/to/main.mcfunction"))
+        .packRoot(Path.of("path/to/datapack"))       // 可省略，自动推断
+        .eventExecutor(Minecraft.getInstance()::execute) // 把事件切回客户端线程
+        .listener(event -> {
+            switch (event) {
+                case DebugEvent.Stopped stopped -> {
+                    StopInfo info = stopped.info();      // 行号、断点原因、调用栈
+                    List<String> ids = stopped.session().getStorageIds();
+                }
+                case DebugEvent.Terminated ended -> { /* 调试结束 */ }
+                default -> { /* 其他事件 */ }
+            }
+        })
+        .build();
+
+session.addBreakpoint("demo:lib/add_counter", 2);
+session.start();          // 异步执行；停在入口、断点、错误或单步位置
+session.stepOver();       // 例如在 Stopped 事件中由编辑器按钮调用
+```
+
+提供的能力：
+
+- 异步调试会话：`start()`、`resume()`、`stepOver()`、`stepInto()`、`stepOut()`、`pause()`、`terminate()`、`close()`。
+- 行断点：支持函数 id 或文件路径，可设条件、启停、修改、删除，带 `verified` / `hitCount`。
+- 事件：启动、恢复、暂停、`say` / `tellraw` 输出（`onTellraw` 默认转给 `onSay`）、`data get` 数据、命令错误、断点更新、终止。
+- 暂停上下文：停止原因、当前行、调用栈（最内层在前）、当前命令、异常文本。
+- 调试时检查：storage 列表、整个快照、单个 storage、NBT 路径读取、watch 求值、谓词求值；暂停时可写入/删除 storage。
+- `eventExecutor` 可把事件投递到 NeoForge 客户端线程，后台工作线程不阻塞 UI。
+
+完整 API 参考、NeoForge 接入示例、线程模型、断点/单步语义见 [docs/DEBUG_API.md](docs/DEBUG_API.md)。可执行的用法覆盖在 [DebugSessionTest.java](src/test/java/io/github/bxwbb/debug/DebugSessionTest.java)。
+
+## 批处理命令行（BatchMain）
+
+原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
+
+```text
+io.github.bxwbb.cli.BatchMain [选项] <function-file>
+
+  -r, --root <目录>   数据包根目录（包含 data/）或 data 目录本身
+  -t, --trace         显示每条已执行命令的结果
+  -s, --step          单步执行，每行命令前等待回车
+  -h, --help          显示帮助
+  -V, --version       显示版本
+```
+
+- `<function-file>` 是入口 `.mcfunction` 文件。
+- 未指定 `--root` 时，会从入口文件向上寻找最近的 `data` 目录，并取其父目录；找不到时退回入口文件所在目录。入口文件不在标准数据包目录里时，调用其他函数需要自行指定 `--root`。
+- `--trace` 输出来源位置、命令文本、状态和整数结果。
+- `--step` 在每条函数命令执行前等待一次回车（包括被调用函数中的命令）；输入结束时继续执行。
+- 退出码：`0` 执行完成且没有明确的命令错误；`1` 至少有一条命令失败，或触发了递归 / 命令数上限；`2` 参数错误、无法读取文件或入口文件有语法错误。普通命令失败不会中断后续行，这与函数中一条命令失败后继续执行下一行的行为一致。
+
+默认输出使用方括号标签：`[聊天]` 对应 `say` 和 `tellraw` 提取出的文本，`[数据]` 对应 `data get`。错误写入标准错误。例如：
+
+```text
+[聊天] 等级提升成功！
+[聊天] unless 分支执行了
+[数据] user.level = 3
+[聊天] 进入 announce 函数
+[数据] user = {name:"Steve",level:3,tags:["admin","operator","builder","tester"]}
+[数据] snapshot.level = 3
+[数据] counter = 15
+[聊天] 演示结束
+```
+
+## 支持的命令
+
+### `say`
+
+```mcfunction
+say 你好，世界
+say
+```
+
+把 `say` 后的整行当作消息；消息开头的空白分隔符会被去掉，行尾空白保留。空消息也允许。`say` 不会解析 `@a` 之类的选择器，也不做文本组件替换。
+
+### `tellraw`
+
+```mcfunction
+tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
+tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
+```
+
+`tellraw` 的语法是目标选择器加一个 JSON 文本组件；RedTrace 只模拟发送消息的可见纯文本，不处理任何真实接收者。目标选择器（`@a`、`@p`、`@s`、`@r`、玩家名等）会被接受但不影响输出；组件中的 `text`、`extra`（递归）会被拼接，没有 `text` 时用 `translate` 的键名，根组件可以是对象、数组或字符串。忽略 `color`、`hoverEvent`、`clickEvent`、字体、记分板/NBT 等展示或交互字段，也不做语言本地化。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。`tellraw` 与 `say` 的输出都通过 `[聊天]` 标签展示（批处理 CLI 和 `C-c C-r` 结果窗口均如此）。
+
+### `data`
+
+```mcfunction
+data get storage <storage-id> <path>
+data remove storage <storage-id> <path>
+
+data modify storage <storage-id> <path> set    <source>
+data modify storage <storage-id> <path> merge  <source>
+data modify storage <storage-id> <path> append <source>
+data modify storage <storage-id> <path> prepend <source>
+data modify storage <storage-id> <path> insert <index> <source>
+data modify storage <storage-id> <path> compute <operator> <source>
+
+<source> := value <SNBT>
+          | from storage <storage-id> <path>
+```
+
+只支持 `storage`，不支持 `block`、`entity` 或 `scoreboard`。`<storage-id>` 必须带命名空间，例如 `demo:data`。
+
+- **`get`**：打印选中的每个标签。路径不存在或 storage 不存在时该行失败。若恰好选中一个数字标签，命令结果为该数值向下取整；否则结果为选中的标签数量。
+- **`remove`**：删除所有选中的标签，结果为删除数量；找不到目标时失败。`list[0,2,-1]` 这类多选会按下标从大到小删除，避免下标移动造成误删。
+- **`set`**：覆盖已有目标。若目标完全不存在，且路径只由普通键组成（如 `user.profile.level`），会自动创建缺失的复合标签；带下标或 `[]` 的路径不会凭空创建数组元素。
+- **`merge`**：把复合标签递归合并到目标复合标签；`from storage` 和传入的源标签都会先深拷贝，不会与目标共享引用。缺失的纯键路径同样会自动创建。
+- **`append` / `prepend`**：目标是列表或类型数组。**无论源标签是什么类型，源标签整体作为一个元素追加/前置**：`append value []` 会把一个空列表作为新元素加入；`append value [3,4]` 加入的是单元素列表 `[3,4]`，不会把它拆成两个整数；`append value {a:1}` 加入一个复合标签。源来自 `from storage` 时复制选中的整个标签，同样是单个元素。对缺失的纯键路径执行 `append` / `prepend` 会创建一个列表，例如 `fresh append value []` 得到 `[[]]`。类型数组作为目标时，源必须是匹配类型的标量元素。
+- **`insert <index>`**：在现有列表或数组的 `index` 位置插入一个源元素，合法范围是 `0..size`（这里的 `index` 不接受负数）；不存在的目标不会被创建。源是列表/数组时的处理与 `append` 相同：整个源标签作为一个元素插入。
+- **负下标路径**：路径选择器里的负数下标按 Minecraft 的倒序规则解析，等价于 Python 的负下标。例如 `stack[-1]` 指向 `stack` 的最后一个元素，`stack[-2]` 指向倒数第二个；如果 `stack` 为空则 `stack[-1]` 不存在。于是 `data modify storage minecraft:__memory__ stack[-1] append value []` 会把空列表追加到 `stack` 最后一个元素（该元素本身必须是列表或类型数组）里。
+- **`compute <operator>`**：只修改已有的数字目标，并保留目标原本的 NBT 数字类型（`1b + 2b` 仍是字节）。支持 `add`、`sub`、`mul`、`div`、`mod`；整数除法向零截断，除零、模零、非数字目标、非有限浮点结果都会失败。多目标会先全部计算成功再写回。
+- **`from storage`**：源路径必须恰好选中一个标签，否则失败；复制的是当时的深拷贝，因此 `set from storage` 可以安全地在同一个 storage 内搬移数据。
+- 一次 `data modify` 的结果是被修改的目标数量。目标不存在、类型不符、下标越界等会形成该行的错误，但不会中止函数后续行。
+
+数据类型严格区分。例如 `{level:3}` 不匹配实际的 `{level:3b}`，匹配规则见下面的 `execute` 部分。
+
+### `function`
+
+```mcfunction
+function demo:lib/announce
+function demo:lib/add_counter {amount:5,label:"hi"}
+function demo:lib/add_counter with storage demo:data macro_args
+function demo:lib/add_counter with storage demo:data
+function #demo:lib/all
+```
+
+- 函数 id 的格式是 `namespace:path`，解析到 `<pack-root>/data/<namespace>/function/<path>.mcfunction`；也会尝试旧版的 `functions` 目录。`--root` 可以直接指向 `data` 目录。
+- **三种调用形式**：`function <name>` 无参数；`function <name> <arguments>` 直接传入 SNBT 复合标签；`function <name> with storage <id> [<path>]` 从 storage 取参数。省略 path 时使用整个 storage 根复合标签；带 path 时必须恰好选中一个复合标签，否则命令失败。依赖世界数据的 `with block ...` / `with entity ...` 暂不支持（RedTrace 没有方块/实体模型）。
+- **函数标签**：`<name>` 也可以写成 `#namespace:path`，读取 `<pack-root>/data/<namespace>/tags/function/<path>.json`（兼容旧版 `functions`）。`values` 的字符串或 `{"id":"...","required":false}` 对象按定义顺序执行；嵌套的 `#tag` 会展开，重复的同一函数 id 只执行首次出现，`required:false` 的缺失函数/标签跳过，必需项缺失或标签循环会报错。`function #tag` 直接调用会执行标签中的所有函数；所有非 Void 函数的返回值相加作为 `result`；标签内全是 Void 函数时结果为 Void。
+- **返回值传播**：没有执行过 `return` 就正常到达末尾的函数是 **Void**；单个函数执行 `return` 后立即结束，函数的 success/result 等于该 `return` 自身的输出。`return run function #tag` 会在首个非 Void 返回值处停止整个标签执行，并返回该值；`return run execute store ... run function #tag` 同样在写入 store 后传播第一个非 Void 返回值。`execute if/unless function #tag` 依次执行标签函数，跳过 Void，遇到首个非 Void 结果即据此判断（成功且非 0 为真）并停止后续标签函数。Void 函数用于 `execute store` 时不会写入；`return run function` 遇到 Void 函数时自身失败并输出 0。
+- **主文件/被调函数解析**：主文件在开始前整体解析，主文件语法错误会直接报错退出，不执行任何一行；被调用函数解析失败只会让调用它的那一行失败，调用者可以继续执行。
+
+#### 宏函数
+
+- 函数中只要有一行的首个非空白字符是 `$`，整个函数就是**宏函数**。只有这些 `$` 行是宏命令：去掉 `$`、把 `$(key)` 替换为本次调用传入复合标签的对应值后，再作为普通命令解析；其他行按普通函数行原样解析（不做占位符替换）。每条宏行至少要有一个有效 `$(key)`，`key` 只能由 `[A-Za-z0-9_]` 组成。
+- 通过 `function demo:macro {key:...}` 或 `function demo:macro with storage <id> [<path>]` 传参；`with storage` 不带路径时把整个 storage 根作为参数复合标签。额外未使用的键允许存在，但宏行用到的键缺失会让调用行失败；宏函数没有传参数复合标签也会失败。
+- **参数替换规则**（按 Wiki）：`Byte/Short/Int/Long` 转成不带 `b/s/L` 后缀的十进制整数；`Float/Double` 转成不带 `f/d` 后缀的普通十进制文本，最多 15 位小数，科学计数法展开（例如 `1.2E1d` → `12`）；`String` 使用不带最外层引号的原始值；`List/Compound/ByteArray/IntArray/LongArray` 使用相应 SNBT 文本。字符串参数插入后如果包含空格/特殊字符，由宏行本身决定是否放在引号或 `say` 消息中。
+- 非宏函数收到直接参数或 `with storage` 复合标签时会忽略这些参数而不报错（参数源仍按语法解析）。替换后形成非法命令、宏行缺少有效占位符、缺少参数等会让整个宏函数在本次调用中解析失败，该 `function` 行报错而调用者继续执行。
+
+### `return`
+
+```mcfunction
+return 9
+return fail
+return run function demo:lib/helper
+return run data get storage demo:data result
+execute store result storage demo:data out int 1 run return run data get storage demo:data x
+execute if function demo:lib/check run say 返回值非零
+```
+
+`return` 可以在函数中使用，结束所在函数的执行，并设定该函数的**成败标志**和**返回值**。它自身也有命令输出（success/result），可以被外层的 `execute store ... run` 捕获。
+
+- **`return <value>`**：`<value>` 必须是 32 位整数字面量（`-2147483648..2147483647`，可带正号）。这里不接受小数、`1b`/`1L` 等 NBT 类型后缀或越界整数；不合法时整个函数解析失败。成功返回 `<value>`：函数成败标志为成功，返回值为 `<value>`；`return` 自身的 success=1、result=`<value>`。
+- **`return fail`**：立即结束并设置函数成败标志为失败、返回值 0；`return` 自身 success=0、result=0。这是明确的失败语义，不是语法/执行错误，不会产生 `[错误]`。被 `execute store ...` 捕获时按失败写入 `success=0` 或 `result=0`。
+- **`return run <命令>`**：执行一次内层命令，然后立即结束当前函数；函数的成败标志和返回值等于内层命令的 success 和 result。内层命令失败时，`return` 自身失败并输出 success=0、result=0，函数仍会结束。内层命令是 **Void**（如没有执行 `return` 的函数）时，`return run` 也按失败处理并输出 0。
+  - `return run execute ... run ...`：`return` 一定会执行并结束函数；若其中的 `execute` 条件不成立，函数得到失败结果 0。
+  - `execute ... run return run ...`：如果外层 `execute` 条件不成立，`return` 不会被执行，函数继续执行后续行。
+- **`return` 自身的输出可被捕获**：`execute store result storage <id> <path> int 1 run return run data get storage <id> <x>` 会先把 `<x>` 的结果保存到 `<path>`，再让当前函数以该结果返回并结束（后续行不执行）。同理 `execute store success ... run return fail` 写入 0。`return run execute store ... run ...` 中内层的 `store` 也会在内层命令完成后、函数返回前写入。
+- **`execute if/unless function <id>`**：真正执行该函数一次（副作用会保留），判断其是否有返回结果且返回值不为 0。`return 7` 和 `return -1` 为真；`return 0`、`return fail` 以及没有 `return` 的 Void 函数为假。
+- 当前函数执行 `return` 后剩余行不会执行；调用者继续执行调用行之后的内容。嵌套函数各自只结束自己的函数体，`return run function ...` 把内层结果向外传播；`return run` 也可以和普通 `function` 一样被 `C-c i` 步入调试。
+
+### `random`
+
+```mcfunction
+random value 5..10
+random roll 1000.. minecraft:blocks/acacia_leaves
+random value 1..2147483646 redscript:class
+execute store result storage minecraft:__memory__ new_class.path int 1 run random value 0..2147483645 redscript:class
+
+random reset *
+random reset demo:test
+random reset demo:test 42 false true
+random reset * 0 true true
+```
+
+语法：
+
+```text
+random (value|roll) <range> [<sequence>]
+random reset * [<seed> [<includeWorldSeed> [<includeSequenceId>]]]
+random reset <sequence> [<seed> [<includeWorldSeed> [<includeSequenceId>]]]
+```
+
+- **`random value <range> [<sequence>]` / `random roll <range> [<sequence>]`**：抽取并返回一个均匀分布的整数。`value` 与 `roll` 抽取的数值和 success/result 输出相同，区别只在于原版中 `value` 仅提示执行玩家、`roll` 提示所有玩家；RedTrace 没有玩家接收者模型，因此两者都不产生聊天输出。
+- **`<range>`** 是整数范围：`a..b`、`..b`（省略下界为 `-2147483648`）、`a..`（省略上界为 `2147483647`）、`..`（完整 int 范围）或单个整数 `a`（相当于 `a..a`）。上下界必须是 32 位整数。
+- **范围限制**：范围内可能产生的数值个数必须**至少为 2**。`0..2147483646`、`0..`、`..` 和完整 32 位整数范围 `-2147483648..2147483647` 都是合法范围，会返回落在闭区间内的均匀随机整数（大范围使用拒绝采样）。只有单值范围（如 `5`、`0..0`、`2147483647`）或 min>max（如 `5..4`，可能值少于 2 个）是**执行失败**：success=0、result=0、无错误信息，不中止函数；`execute store result/success` 会写入 0。小数、类型后缀、越界整数等不合法参数会产生该行错误。
+- **`<sequence>`**：可选的随机序列命名空间 ID，例如 `redscript:class`。未指定时使用模拟器的世界默认随机源；指定时在该序列自己的状态上抽样，不存在则按当前默认参数现场创建。
+- **`random reset *`**：移除所有随机序列，返回真正被移除的序列数量（没有序列时成功返回 0）。`reset *` 无参数时不修改默认创建参数；带 `<seed>` / `<includeWorldSeed>` / `<includeSequenceId>` 时同时更新后续现场创建序列所用的默认参数（初始默认 `seed=0, includeWorldSeed=true, includeSequenceId=true`）。省略的布尔参数沿用此前保存的默认值。
+- **`random reset <sequence>`**：重新创建指定序列，返回 1；可用 `<seed>` 和两个布尔值覆盖当前默认创建参数。`includeSequenceId=false` 时相同 seed 的不同 sequence id 会产生相同的初始随机流；`includeWorldSeed=true/false` 和不同 seed 会影响派生状态。
+- 随机数、`random reset` 成功时命令输出 success=1，result 分别为抽取到的整数 / 重置的序列数量；失败时 success=0、result=0。`execute store result ... run random value ...` 可以保存抽取结果。
+- 模拟器使用固定种子的确定性伪随机实现（世界种子是固定的模拟常量），便于重复调试；**不保证与原版 Minecraft 的具体随机值逐位一致**，也不适合作为世界概率分布或真实 `/random` 序列状态的精确验证。
+
+### `execute`
+
+```mcfunction
+execute <子命令>... run <command>
+execute <子命令>... (if|unless) <condition>
+
+<子命令> := if <condition>
+           | unless <condition>
+           | store result  storage <id> <path> <type> <scale>
+           | store success storage <id> <path> <type> <scale>
+
+<condition> := data storage <id> <path>
+             | data storage <id> <SNBT>
+             | predicate <SNBT>
+             | function <id>
+
+<type> := byte | short | int | long | float | double
+```
+
+- **顺序执行与结尾**：子命令从左到右依次处理；所有中途的 `if` / `unless` 条件都成立才继续。`run` 只能在末尾出现一次，后面可以继续是另一条 `execute`（嵌套 `execute` 不改变语义）；也可以不带 `run`，直接在末尾放一个 `if` / `unless` 条件作为测试命令。`execute run <command>` 也是合法的（没有修饰/条件，直接执行命令）。
+- **中途条件不成立 = 分支执行中断**：不再执行后面的条件、`store` 记录和 `run`；即使 `store` 写在失败条件之前，也**不会写入任何值**（目标原值保持不变，目标不存在也不创建）。此时命令 success=0、result=0，不是错误，不计入失败数，`--trace` 显示 `条件不成立`。
+- **结尾条件**：没有 `run` 时，最后一个 `if` / `unless` 条件直接输出测试结果，不是错误：
+  - `if data storage <id> <path>` 成功时 result=路径实际选中的标签数量（例如 `list[]` 选中 3 个标签则 result=3）；`if data ... <SNBT>` 或 `if predicate ...` 成功时 result=1。
+  - `if` 条件不成立时 success=0、result=0；`unless` 在条件原本不成立时成功并 result=1，在条件原本成立时失败并 result=0。
+  - 结尾条件测试即使失败，也已是一条执行完毕的命令；前面记录的 `store` 会按 success=0/result=0 写入（与中途条件中断不写不同）。
+  - `execute if/unless function <id>` 会执行函数并检查返回值，但按 Java 版它不能位于子命令链的末尾，RedTrace 对此报错。
+- **`data storage <id> <path>`**：路径至少选中一个标签时为真；storage 不存在时为假。成功时的 result 是匹配数量。
+- **`data storage <id> <SNBT>`**：把 SNBT 与整个 storage 根复合标签匹配，模式是实际的子集：模式复合标签中出现的每个键都必须存在并递归匹配，实际可以有额外键。列表和数组要求长度相等、顺序一致；标量要求 NBT 类型和值都相等；布尔字面量 `true` / `false` 是 `1b` / `0b`。
+- **`function <id>`**：真正加载并执行该函数一次（它的聊天输出、数据修改等副作用都会保留），是否有返回值存在且返回值不为 0。`return 0`、`return fail`、Void 函数以及失败的 `return run` 都使条件为假；`return 7`、`return -1` 为真。`execute unless function` 对结果取反。
+- **`store`** 可以出现多次，处理到它时先记录位置，不影响其他子命令；等最后一个结尾条件或 `run` 命令执行完后才写入：
+  - `result` 写入内部命令的整数结果；`success` 写入 `1`（成功）或 `0`（失败或条件不成立）。如果内部命令是 **Void**（没有 success/result 输出，例如没有执行 `return` 的普通函数），则整个 `store` 不写入，目标保持原值（不存在则仍不存在）；例如 `execute store result storage t:d keep int 1 run function demo:void` 不会覆盖 `keep`。
+  - 写入值 = `(result 或 success) × scale`，再按指定类型截断。`scale` 可以是普通整数或小数。
+  - 结尾条件测试失败、或 `run` 的内部命令执行失败时，分支已经完整执行完：按 success=0/result=0 写入 `0`，并保留内部命令的错误。中途条件中断时则不写入（见上）。
+  - `execute store ... run return ...` 会先按 `return` 自身的 success/result 写入，再让所在函数立即结束。
+  - `store` 的目标使用与 `data modify ... set` 相同的规则：纯键路径不存在会创建，带下标的路径必须已存在。
+- `execute` 自身的状态和结果来自结尾条件或内部命令；中途中断返回失败 0，结尾条件按上述匹配数量/1/0 输出。
+- **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（内联 SNBT，见下）、`if/unless function`、`store result/success storage` 和 `run`，以及这些子命令的任意顺序/重复组合。`align`、`anchored`、`as`、`at`、`facing`、`in`、`on`、`positioned`、`rotated`、`summon` 等上下文修饰，`store block/bossbar/entity/score`，以及 `biome`、`block`、`blocks`、`data block/entity`、`dimension`、`entity`、`items`、`loaded`、`score`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。
+
+#### 内联谓词
+
+这里的 `execute if predicate <SNBT>` 是 RedTrace 的内联形式：原版通常引用数据包 predicate 文件，而 RedTrace 直接接受 SNBT。支持：
+
+```mcfunction
+execute if predicate true run say 常量真
+execute if predicate {type:"inverted",term:false} run say 取反
+execute if predicate {type:"all_of",terms:[{type:"storage",storage:"demo:data",path:"state.ok"}]} run say 组合条件
+```
+
+谓词规则：
+
+| 形式 | 含义 |
+| --- | --- |
+| `true` / `false` 或任意非零 / 零数字 | 常量真 / 假（`true` 解析为 `1b`） |
+| `{"type":"all_of","terms":[...]}` | 所有子谓词为真；`terms` 必须为列表 |
+| `{"type":"any_of","terms":[...]}` | 至少一个子谓词为真 |
+| `{"type":"inverted","term":<谓词>}` | 对子谓词取反 |
+| `{"type":"storage","storage":"<id>","path":"<path>","match":<SNBT>}` | RedTrace 扩展：路径存在为真；带 `match` 时，选中的任意标签与模式匹配才为真 |
+
+`type` 可以带 `minecraft:` 前缀，例如 `"minecraft:all_of"`。`storage` 叶子不是原版谓词类型，是 RedTrace 为了在没有世界状态时也能编写真实条件而提供的扩展。其他谓词类型会报“不支持的谓词类型”。
+
+## SNBT 与 NBT 路径
+
+### SNBT 字面量
+
+```snbt
+{
+  byte:1b, short:2s, int:3, long:4L, float:1.5f, double:2.5d,
+  string:"带转义\n和\"引号\"", single:'也支持单引号', bare:hello,
+  flag:true, off:false,
+  list:[1,2b,"x"], nested:{k:v},
+  bytes:[B;1b,2b], ints:[I;1,2], longs:[L;1L,2L]
+}
+```
+
+- 整数后缀：`b`/`B`（byte）、`s`/`S`（short）、`L`/`l`（long）；无后缀整数是 `int`。
+- 小数后缀：`f`/`F`（float）、`d`/`D`（double）；无后缀小数或科学计数法默认是**单精度浮点 `float`**，需要双精度请显式加 `d`/`D`（例如 `1.5` 是 Float，`1.5d` 是 Double，`1e40` 超出 float 范围会报错而 `1e40d` 有效）。
+- `true` / `false` 是 `1b` / `0b`。不带引号的单词是字符串，例如 `hello`。
+- 支持单引号、双引号字符串及常见转义（`\n`、`\r`、`\t`、`\\`、`\"`、`\'`、`\uXXXX` 等）。
+- 类型数组必须写匹配类型的元素：`[B;1b]`、`[I;1]`、`[L;1L]`。普通列表 `[...]` 可以包含不同类型的元素。
+- 数字必须在对应类型范围内；浮点结果必须是有限数。暂不支持 `NaN` 和 `Infinity`。
+- 一条命令中的 SNBT 不能跨物理行；使用 `SnbtParser.parse(...)` 这个 Java API 时允许排版换行。
+
+### NBT 路径
+
+```text
+stack
+new_class.class
+stack[-1][-2][-1]
+param_tmp[0]
+list[]              列表、数组或复合标签的全部子元素
+list[0,2,-1]        同一级的下标多选，按书写顺序；负数从末尾开始
+data.value.set      键可以是与命令关键字同名的单词
+map."a.b".x         键含点号或空格时用单/双引号
+```
+
+- 路径用 `.` 访问复合标签的键，用 `[...]` 访问列表 / 数组元素。下标从 0 开始，`-1` 是最后一个元素。
+- `[]` 对列表和数组选中全部元素；对复合标签按插入顺序选中全部值。
+- 多选中的越界下标会被忽略；全部越界时路径就是不存在。修改命令对不存在的带下标路径不会自动扩展列表。
+- 键的裸写形式与 SNBT 标识符一致；其他键请加引号。路径字符串也由 `NbtPath.parse(...)` API 支持。
+
+## 直接调用模拟器（非交互）
+
+只需要一次性执行并读取结果时，可以使用 `FunctionSimulator`；需要暂停、断点和状态检查时请使用上面的 `DebugSession`。
+
+```java
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.simulate.*;
+import io.github.bxwbb.storage.*;
+
+import java.nio.file.Path;
+
+MinecraftContext context = new MinecraftContext();
+
+SimulationListener listener = new SimulationListener() {
+    @Override
+    public void onSay(String message, SourceLocation location) {
+        System.out.println(message);
+    }
+
+    @Override
+    public void onData(String path, NbtTag value, SourceLocation location) {
+        System.out.println(path + " = " + value.toSnbt());
+    }
+};
+
+FunctionSimulator simulator = new FunctionSimulator(
+        context,
+        Path.of("examples/pack/data/demo/function/main.mcfunction"),
+        null,                         // 数据包根目录，null 表示自动推断
+        listener,
+        SimulationOptions.defaults());
+
+CommandResult result = simulator.run();
+System.out.println("执行了 " + simulator.getExecutedCommandCount()
+        + " 行，其中 " + simulator.getFailedCommandCount() + " 行有错误");
+
+NbtCompound data = context.storage().findRoot("demo:data");
+NbtTag level = NbtPath.parse("user.level").getOne(data);
+NbtTag parsed = SnbtParser.parse("{hello:\"world\",n:3}");
+```
+
+- `CommandResult` 的 `success()`、`result()`、`error()` 分别表示命令是否成功、整数结果和错误文本。`error() == null` 且 `success() == false` 表示 `execute` 条件不成立。
+- `SimulationListener` 的 `beforeCommand` / `afterCommand` 可用来做跟踪、断言或单步暂停；`NOOP` 是不收集任何事件的实现。
+- 同一个 `FunctionSimulator` 实例再次调用 `run()` 会重新从主文件执行并清零本次计数，但不会清空已有 `storage`；需要干净状态时创建新的 `MinecraftContext`。
+- 默认上限：函数调用深度 64（主文件深度为 0），总命令行数 100000（包括所有被调函数中的行）。可用 `new SimulationOptions(maxFunctionDepth, maxCommands)` 调整。超限抛出 `SimulationLimitException`，中止整次运行。
+- 入口文件语法错误抛出 `FunctionParseException`，其中 `getDiagnostics()` 给出源码名、行、列和消息；入口文件读取失败抛出 `UncheckedIOException`。
+- `NbtStorage.root(id)` 会创建或取得根，`findRoot(id)` 只查找不创建；`NbtStorage.copy()` 可复制全部 storage 用于快照。
+
+## 项目结构
+
+```text
+src/main/antlr/                         ANTLR4 词法 / 语法定义（生成到 build/，不提交）
+src/main/java/io/github/bxwbb/
+  antlr/ErrorCollector.java             收集 ANTLR 语法诊断
+  parser/                               函数解析、SNBT 解析、ParsedFunction / Diagnostic
+  storage/                              带类型的 NBT 标签、存储、路径读写、运算、匹配
+  simulate/                             MinecraftContext、FunctionSimulator、监听器与结果
+  debug/                                DebugSession、事件、断点、停止上下文、调用栈
+  editor/                               Emacs 风格多窗口编辑器：EditorWindow 视口、WindowLayout 分割树、可编辑文本/只读目录缓冲区、状态机、按键解码、渲染、语法高亮、断点、终端循环
+  cli/ConsoleMain.java                  主入口：Emacs 风格全屏查看器
+  cli/BatchMain.java                    原来的非交互批处理执行器
+src/test/java/                           JUnit 5 测试：SNBT、路径、命令执行、函数、批处理 CLI、调试 API、Emacs 查看器
+examples/                               最小示例与标准数据包结构的演示
+docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入文档
+```
+
+## 测试
+
+```powershell
+.\gradlew.bat test
+```
+
+测试覆盖 SNBT 的所有标量和容器类型（无后缀整数默认 Int、无后缀小数和科学计数法默认 Float、显式 b/s/l/f/d 后缀与越界检查）、转义往返、类型数组、NBT 路径的多选与负数下标、`set/merge/append/prepend/insert/compute/remove`、`execute` 顺序执行/多条件/中途条件中断不执行 store（已记录的目标保持原值）/结尾 if data 或 predicate 直接输出匹配数量或 1/结尾 unless 成功输出 1/结尾条件失败时 store 写入 0/无修饰 execute run/`store result|success storage` 的类型、倍率、缺失路径、Void 跳过写入、return 输出捕获/`execute if function` 非零返回值语义/`if function` 不可作结尾、函数解析与宏（宏函数仅展开行首 `$` 宏行、每条宏行必须含有效占位符、数字键路径、`Byte/Short/Int/Long` 去类型后缀、`Float/Double` 普通十进制/指数展开/最多15位小数、字符串去最外层引号且保留内部空格、列表/复合标签/数组用 SNBT、直接 SNBT 参数与 `with storage <id>` 无路径整根/有路径单个复合标签、非宏函数忽略参数、宏缺失参数/无参数/无占位符报错）、`function #标签` JSON 读取（顺序、同 id 去重、嵌套标签、`required:false` 可选缺失、必需缺失与循环引用报错）、直接多函数非 Void 返回值和、全 Void 标签返回 Void、`return run function #tag` 首个非 Void 结果即停止并传播、`execute if function #tag` 逐个执行到首个非 Void 结果、标签内宏函数参数、`return` / `return run` / `return fail` 提前返回与返回值传播、32 位整数解析范围（小数/类型后缀/越界解析失败）、`return fail` 为无错误失败 0、`return run` 传播内层成败与结果并对 Void 内层失败返回 0、外层 `execute store result/success ... run return ...` 能捕获 return 自身输出且函数仍立即结束、`return run execute ...` 与 `execute ... run return ...` 在条件不成立时的区别、Void 函数使 `execute store` 跳过写入且 `execute if/unless function` 只把存在且非 0 的返回值视为真、`random` 命令的 `value`/`roll`、闭区间/开区间/完整范围/单值 int_range 解析、至少两个可能值限制（单值/min>max失败输出 0）、`0..2147483646`/`0..`/`..`/完整 32 位范围均能抽取且落在边界、大范围拒绝采样、`execute store success/result` 捕获、命名随机序列现场创建/连续抽样/相同参数 reset 后可重复/seed 与 includeSequenceId/includeWorldSeed 参数效果、`reset *` 移除数量与默认参数更新（随后创建的序列与显式同参数序列一致）、`new_class` 风格的 `return run function` + 宏 + `execute store result` 链、递归上限、命令数上限、谓词组合、错误后继续执行，以及批处理 CLI 选项与退出码。调试 API 测试额外覆盖条件断点、按函数 id / 文件路径设断点、单步进入/跳过/跳出、暂停请求、命令异常暂停、调用栈、暂停时读写 storage、watch 求值、事件线程切换和会话取消。Emacs 编辑器测试覆盖打开文件、minibuffer、字符/行/单词/翻页移动、目标列保持、滚动、制表符和宽字符、控制字符转义、按键解码，Find file 的 Tab 补全（唯一匹配、公共前缀、目录分隔符、候选分页、隐藏项、`~`、光标后缀），目录列表的排序和 `../` 项、`C-n/C-p` 选择、`Enter` 进入目录或打开文件、`^` 返回上级，`.mcfunction` 词法着色（字符串转义、`say` 消息、`#` 注释、宏占位符、数字后缀、水平滚动和普通文件不着色；直接 `function id` 与 `execute ... run function id` 的函数名亮青高亮、字符串里的 function 不误判、淡蓝暂停行上的函数名深青高亮），编辑器断点（`C-x space` 切换、红色圆点断点栏、按文件分别保留、非 `.mcfunction` 缓冲区拒绝、滚动时圆点固定、编辑行时的位置调整），基本编辑（字符 / Enter / Backspace / Delete / C-d、已修改 mode line 标记、Unicode 输入、Dired 只读），`C-x C-s` / `C-x C-w` 保存（UTF-8、BOM 与 CRLF 保留、无修改提示、scratch 新文件、覆盖确认、另存为和断点迁移、写失败保留修改、未保存修改阻止切换与退出确认），mode line 最左端 Vim 风格彩色模式徽标（蓝色 `-- NORMAL --`、绿色 `-- DEBUG --`、淡紫 `-- DIRED --`，选中窗口徽标后为反显白底、未选中窗口暗灰，echo area 不再重复显示模式），调试步入（`C-c i` 的第二键为不带 Ctrl 的 i，也接受 C-c 后 Tab/Ctrl-I：从暂停行步入直接 `function` 调用与 `execute store result ... run function` 嵌套调用，停在被调函数第一行；命中 `function` 调用行的断点先停在执行前，之后 C-c i 可进入、C-c s 可完整执行整个函数并在调用行完成后暂停；进入外层函数后若第一行仍是 function 调用（包括 return run function），会先停在该嵌套调用行执行前，再按 C-c i 进入内层函数、按 C-c s 整体执行内层并在外层调用行暂停，提前 return 会停止被调函数剩余行并恢复外层和主函数继续调试；暂停在 return 行时内联摘要显示 `返回 9`；C-c s 完整执行被调函数并保留其全部 say 输出，只是不进入其内部逐行调试，进入函数后 C-c s 可在函数内逐行、继续完成后恢复主函数缓冲区和光标；前缀提示含 `i Into`；无会话提示；暂停行与普通代码行的函数名颜色），以及调试模式（`C-c C-d` 切到 `-- DEBUG --`、`C-c C-q` 返回 `-- NORMAL --`，重复切换提示，调试模式标记、调试会话活动期间拒绝编辑/打开/另存为、退出后恢复），`C-x s` 保存别名），多窗口框架（`C-x 2` 上下拆分与 `C-x 3` 左右拆分、新窗口共享同一缓冲区、各窗口独立光标与滚动及独立 mode line、选中/未选中窗口的 mode line 样式、`C-x o` 循环选择、`C-x 0` 删除并重分配其余窗口大小、`C-x 1` 保留唯一窗口、在不同窗口打开不同文件与独立修改状态、删除/替换窗口和 `showBufferInWindow` 的未保存保护、共享同一已修改缓冲区的安全删除、最小尺寸拒绝与过小终端自动折叠布局、窗口之间的制表符分隔线（横线 `─`、竖线 `│` 与嵌套交点 `┬`、暗灰样式）、`C-x ^` / `C-x -` 调整高度、`C-x }` / `C-x {` 调整宽度、逐格调整到最小尺寸后拒绝、`C-x +` 恢复均匀、无拆分时提示、`C-x` 前缀提示列出窗口与调整命令）、模拟运行结果窗口（`C-c C-r` 首次在右侧拆出未选中的只读 `*RedTrace Output*`、焦点/光标留在源窗口、say/tellraw/data get 输出捕获、命令错误后继续、语法错误中止报告、状态与命令计数、重复运行复用并刷新同一结果窗口、结果窗口只读不能编辑保存、未保存/非 mcfunction/空间不足时拒绝、旧结果窗口被关闭或替换后重新创建、`tellraw` 的 `text`/`extra`/`translate` 纯文本提取与非法 JSON 错误）、调试模式运行与高亮（调试模式 `C-c C-r` 异步运行到主函数断点暂停、整行淡蓝背景只标当前停止行、`C-c C-s` step over 不进入被调函数并移动高亮、`C-c C-n` 继续立即清除高亮并在下一断点重现、结束后恢复原主函数缓冲区与光标、被调函数断点自动切换源文件并在结束后恢复、普通模式运行忽略断点且不高亮、无活动会话时快捷键提示、`C-c C-q` 取消调试并清除高亮、调试期间编辑/切换窗口被拒绝、输出报告只含聊天/数据/错误与最终计数且不写 `[暂停]` 日志）、调试内联执行摘要（`pauseAfterCommand` 断点/单行在命令执行完成后暂停、只显示当前暂停行摘要且上下各一行淡蓝空行、say/tellraw 与 data get 输出、storage 新增/数值变化/删除的深拷贝对比、错误摘要、function 调用摘要、整块连续淡蓝背景、单步后旧摘要和高亮完全消失不累计、当前暂停行左侧黄色小箭头（带断点显示 `▸●`、无断点只有 `▸`、下一步移动、继续或结束后隐藏、旧暂停行不显示箭头）、摘要显示时按虚拟行滚动保持当前暂停行可见、继续执行后摘要隐藏、结束后恢复原 topLine 且无高亮；DebugSession 测试覆盖后置暂停在嵌套断点下的栈式调用者/被调函数暂停顺序）、storage 树（从 NbtStorage 快照构建“存储”根节点、各 storage id、复合键、列表/数组元素层级，折叠/展开可见前序，空根与特殊字符键转义；UI 中初始 `▸ 存储` 根节点白色选中、Enter 展开为 `▾` 并显示子节点、再按折叠整棵子树、叶子节点可选中且 Enter 无效、`C-n`/`C-p` 与上下方向键移动选中且不改变暂停行、始终只有一行白色选中、焦点在输出窗口时不操作树、继续后整树隐藏；33 个节点的 storage 树自动滚动选中窗口、上滚后根节点移出视口、结束后恢复 topLine；12 种 NBT 类型徽标的文字与 RGB 配色、根与 storage id 的 `{}` 徽标、数组/列表/字符串/复合标签映射，`C-f`/`C-b`/左右方向键只跳过叶子在可展开节点间移动且不改变暂停行、没有可选节点时保持原选中、输出窗口焦点不拦截；普通节点中除复合标签和列表外的所有类型都显示当前值（字节/短整/整型/长整/单精度浮点/双精度浮点/字符串/字节数组/整型数组/长整型数组，例如 `"" class "io.github.bxwbb.text.Test"`、`I count 1`、`[I;1,2]` 格式的完整数组值）、复合标签和列表本行不重复整个容器值；当前暂停命令改变 storage 时，变化节点行默认自动展开祖先及自身，所有变化节点显示旧→新：修改已有值显示旧值→新值并两侧分别截短；新增标量/数组/复合标签显示 `(不存在) → 新值`，窄窗口下完整保留 `(不存在)` 占位并保留新值开头与省略号（例如 `new_class.class` 新增后父复合标签显示 `(不存在) → {class:…`、内部 `class` 字符串显示 `(不存在) → "io.git…`，两行都红并自动展开）、新增容器每个后代也产生新增变化并标红并显示自己的 `(不存在) → 新值`，删除时父节点显示旧→新；未选中红底白字与选中白底红字、下一步无存储变化时清除上一命令标红但仍保留展开状态；StorageChangeFormatter 单元测试覆盖修改/新增/嵌套/列表追加的深拷贝旧新值、删除键和列表项同时产生父节点变化、特殊字符键路径转义及新建 storage 子节点；新增 `new_class.class` 复合标签时父容器和内部 `class` 字符串节点都各自产生新增变化并携带自己的新值；UI 测试在窄窗口验证 `(不存在) → …` 截短、在宽窗口验证 `"" class (不存在) → "io.github.bxwbb.text.Test"` 完整显示），以及用 JLine `Display` + xterm 能力表驱动的真实按键字节流编辑、保存、断点、补全、Dired 和渲染测试。
+
+## 与原版的差别和限制
+
+RedTrace 的目标是**可预测地验证函数文件的数据逻辑**，因此只实现上面的子集：
+
+- 只有 `storage` 数据源；没有世界、方块、实体、玩家、坐标、选择器、`block` / `entity` NBT、标签、`bossbar`、`schedule`、`tick` / `load` 函数等游戏机制。`random` 支持 `value`/`roll`、完整 int_range 形式、可选命名随机序列与 `reset *|<sequence>` 的 seed/两个布尔参数，但使用固定世界种子的模拟伪随机，不保证和原版随机值逐位一致；`return` 支持整数/`fail`/`run` 返回值；实体条件和其他游戏机制不支持。记分板提供纯内存子集：objectives add/remove/list、players set/add/remove/get/reset/operation（=、+=、-=、*=、/=、%=、><、<、>）、execute if/unless score 比较与 matches 范围、execute store result/success score；只支持字面分数持有者，不支持选择器、团队、display/enable/disable 或作为 NBT/data 读取。
+- 函数命令会读取 `tags/function` 的 JSON（`#namespace:path`）并支持嵌套/`required:false`；`predicate`、loot table、advancement 等 JSON 资源仍不读取，`predicate` 使用上表的内联 SNBT 扩展。`function ... with block/entity` 依赖方块实体/实体数据，暂不支持；函数标签也没有实现 `#tick`/`#load` 自动调度。
+- `say` 只是原样输出文本，不解析 JSON 文本组件、选择器或 `@` 替换；`tellraw` 仅模拟纯文本组件子集（`text`/`translate`/`extra`），不处理颜色、点击/悬停事件和真实接收者。
+- `compute`、内联 `predicate` 以及 `data modify ... insert` 的 `index` 处理属于 RedTrace 自己明确规定的语义；版本更新后请以本 README 和测试为准，不要直接假设与原版完全一致。
+- 函数文件在每次调用时解析（宏函数会先展开再解析）；没有 Java 热重载、并发调度或持久化。一次普通命令失败后不会回滚已经完成的数据修改，这与逐个执行命令的直觉一致。
+- 这是解释器而不是 Minecraft 服务端；即使命令文本碰巧与某个版本的原版一致，也不代表所有原版边界行为都相同。

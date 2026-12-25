@@ -1,0 +1,238 @@
+parser grammar McFunctionParser;
+
+options { tokenVocab = McFunctionLexer; }
+
+@members {
+    /** return 的 <value> 只能是 32 位整数；带小数、类型后缀或越界的 NUMBER 在解析期拒绝。 */
+    private boolean returnValueIsInt32() {
+        String text = _input.LT(1).getText();
+        if (text == null || !text.matches("[+-]?[0-9]+")) {
+            return false;
+        }
+        try {
+            Integer.parseInt(text);
+            return true;
+        } catch (NumberFormatException exception) {
+            return false;
+        }
+    }
+}
+
+// ==================== 顶层 ====================
+
+file
+    : line* EOF
+    ;
+
+// 供 SnbtParser 单独解析一个字面量时使用
+snbtRoot
+    : snbt EOF
+    ;
+
+line
+    : NL                              // 空行
+    | command (NL | EOF)              // 命令行（最后一行可以没有换行）
+    ;
+
+command
+    : com_data
+    | com_say
+    | com_tellraw
+    | com_function
+    | com_execute
+    | com_return
+    | com_random
+    | com_compute
+    | com_scoreboard
+    ;
+
+// ==================== data ====================
+// data remove storage <rl> <path>
+// data get    storage <rl> <path>
+// data modify storage <rl> <path> set|merge|append|prepend|insert|compute ...
+com_data
+    : COM_DATA CH_REMOVE CH_STORAGE resourceLocation nbt_expr
+    | COM_DATA CH_GET    CH_STORAGE resourceLocation (nbt_expr NUMBER?)?
+    | COM_DATA CH_MERGE  CH_STORAGE resourceLocation snbt
+    | COM_DATA CH_MODIFY CH_STORAGE resourceLocation nbt_expr dataAction
+    ;
+
+dataAction
+    : (CH_SET | CH_MERGE | CH_APPEND | CH_PREPEND) dataSource
+    | CH_INSERT NUMBER dataSource
+    | CH_COMPUTE ID dataSource
+    ;
+
+dataSource
+    : CH_VALUE snbt
+    | CH_FROM CH_STORAGE resourceLocation nbt_expr?
+    | CH_STRING CH_STORAGE resourceLocation (nbt_expr (NUMBER (NUMBER)?)?)?
+    | CH_COMPUTE KW_DEFAULT computeKind snbt
+    ;
+
+computeKind
+    : ID
+    ;
+
+// compute default integer|float <provider> [<scale>]
+com_compute
+    : CH_COMPUTE KW_DEFAULT computeKind snbt NUMBER?
+    ;
+
+// ==================== function ====================
+// function <name>
+// function <name> <SNBT compound>
+// function <name> with storage <rl> [<path>]
+com_function
+    : KW_FUNCTION functionTarget functionArguments?
+    ;
+
+functionTarget
+    : TAG_ID
+    | resourceLocation
+    ;
+
+functionArguments
+    : KW_WITH CH_STORAGE resourceLocation nbt_expr?
+    | snbt
+    ;
+
+// ==================== execute ====================
+// execute [子命令…] run <command>，或 execute [子命令…] if|unless <condition>（结尾条件）
+com_execute
+    : KW_EXECUTE execPart* KW_RUN command
+    | KW_EXECUTE execPart* finalCondition
+    ;
+
+// ==================== return / random ====================
+// return run <command> / return <int> / return fail
+com_return
+    : KW_RETURN KW_RUN command
+    | KW_RETURN {returnValueIsInt32()}? NUMBER
+    | KW_RETURN KW_FAIL
+    ;
+
+// random value|roll <range> [<sequence>]
+// random reset *|<sequence> [<seed> [<includeWorldSeed> [<includeSequenceId>]]]
+com_random
+    : KW_RANDOM (CH_VALUE | KW_ROLL) randomRange resourceLocation?
+    | KW_RANDOM KW_RESET resetTarget randomResetOptions?
+    ;
+
+randomRange
+    : INT_RANGE
+    | NUMBER
+    ;
+
+resetTarget
+    : STAR
+    | resourceLocation
+    ;
+
+randomResetOptions
+    : NUMBER (KW_TRUE | KW_FALSE)? (KW_TRUE | KW_FALSE)?
+    ;
+
+execPart
+    : (KW_IF | KW_UNLESS) condition
+    | KW_STORE ID CH_STORAGE resourceLocation nbt_expr ID NUMBER   // store result storage <rl> <path> int 1
+    | KW_STORE ID KW_SCORE name name
+    ;
+
+// execute 的结尾条件直接输出测试结果，不需要 run。
+finalCondition
+    : (KW_IF | KW_UNLESS) terminalCondition
+    ;
+
+terminalCondition
+    : COM_DATA CH_STORAGE resourceLocation (nbt_expr | snbt)
+    | KW_PREDICATE snbt
+    | KW_SCORE name name (scoreComparator name name | KW_MATCHES randomRange)
+    ;
+
+scoreComparator
+    : OP_SET | OP_LT | OP_LE | OP_GT | OP_GE
+    ;
+
+// scoreboard objectives|players 后接参数序列，由 FunctionSimulator 按 action 解析。
+com_scoreboard
+    : COM_SCOREBOARD (KW_OBJECTIVES | KW_PLAYERS) scoreArg*
+    ;
+
+scoreArg
+    : name | NUMBER | STRING
+    | OP_SET | OP_LT | OP_LE | OP_GT | OP_GE
+    | OP_ADD_ASSIGN | OP_SUB_ASSIGN | OP_MUL_ASSIGN | OP_DIV_ASSIGN | OP_MOD_ASSIGN | OP_SWAP
+    | STAR
+    ;
+
+condition
+    : terminalCondition                                            // data storage / predicate
+    | KW_FUNCTION functionTarget                                   // if function <id|#tag>
+    ;
+
+// ==================== say ====================
+com_say
+    : COM_SAY MESSAGE?                     // 空消息（say 后直接换行）时没有 MESSAGE token
+    ;
+
+// ==================== tellraw ====================
+// tellraw <targets> <JSON text component>；目标选择器不参与模拟，文本组件提取为纯文本输出。
+com_tellraw
+    : COM_TELLRAW MESSAGE?
+    ;
+
+// ==================== 名称 ====================
+// 原版允许资源路径、NBT 路径等使用与命令关键字相同的单词。集中列在一个规则里，
+// 解析器在期待名称的位置就不会把 data / set / value 等误判为语法错误。
+name
+    : ID
+    | COM_DATA | COM_SCOREBOARD | COM_SAY | COM_TELLRAW | CH_MODIFY | CH_REMOVE | CH_GET | CH_STORAGE
+    | CH_APPEND | CH_PREPEND | CH_INSERT | CH_SET | CH_MERGE | CH_FROM
+    | CH_VALUE | CH_STRING | CH_COMPUTE | KW_EXECUTE | KW_RUN | KW_IF | KW_UNLESS
+    | KW_PREDICATE | KW_FUNCTION | KW_WITH | KW_STORE | KW_TRUE | KW_FALSE
+    | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
+    | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
+    ;
+
+// ==================== 资源位置 ====================
+// minecraft:__memory__ / redscript:test_ctor / ns:dir/file
+resourceLocation
+    : name COLON name ((SLASH | DOT) name)*
+    ;
+
+// ==================== NBT 路径 ====================
+// stack / new_class.class / stack[-1][-2][-1] / param_tmp[0] / a.b[1] / list[] / list[0,2]
+nbt_expr
+    : nbt_key (DOT nbt_key | {_input.LT(1).getText().startsWith(".")}? NUMBER)*
+    ;
+
+nbt_key
+    : nbt_key_name (LBRACK (NUMBER (COMMA NUMBER)*)? RBRACK)*
+    ;
+
+nbt_key_name
+    : name
+    | STRING
+    | NUMBER
+    ;
+
+// ==================== SNBT ====================
+// [] / {} / [1,2] / {continue_0:1} / {"type":"all_of","terms":[...]}
+// [B;1b,2b] / [I;1,2] / [L;1L,2L]
+snbt
+    : LBRACE (snbtPair (COMMA snbtPair)*)? RBRACE
+    | LBRACK (snbt (COMMA snbt)*)? RBRACK
+    | typedArray
+    | STRING
+    | NUMBER
+    | name (DOT name)*
+    ;
+
+typedArray
+    : LBRACK ID SEMI (snbt (COMMA snbt)*)? RBRACK
+    ;
+
+snbtPair
+    : (STRING | name | NUMBER) COLON snbt
+    ;

@@ -1,0 +1,34 @@
+package io.github.bxwbb.simulate;
+
+import io.github.bxwbb.storage.NbtTag;
+
+/** 模拟过程的事件钩子。CLI 用它在终端展示结果，库调用者也可以用它收集日志。 */
+public interface SimulationListener {
+
+    SimulationListener NOOP = new SimulationListener() {
+    };
+
+    /** 即将执行一行命令时调用。单步调试可以在这里等待用户输入。 */
+    default void beforeCommand(CommandCall call) {
+    }
+
+    /** 一行命令执行完后调用；条件不成立的 execute 也会回调，成功标志为 false 但没有 error。 */
+    default void afterCommand(CommandCall call, CommandResult result) {
+    }
+
+    /** 带 execute 执行步骤树的版本；默认退化为旧回调。 */
+    default void afterCommand(CommandCall call, CommandResult result, java.util.List<ExecuteTrace> traces) {
+        afterCommand(call, result);
+    }
+
+    default void onSay(String message, SourceLocation location) {
+    }
+
+    /** tellraw 的文本组件被提取为纯文本后的输出；默认与 say 共用聊天输出。 */
+    default void onTellraw(String targets, String message, SourceLocation location) {
+        onSay(message, location);
+    }
+
+    default void onData(String path, NbtTag value, SourceLocation location) {
+    }
+}
