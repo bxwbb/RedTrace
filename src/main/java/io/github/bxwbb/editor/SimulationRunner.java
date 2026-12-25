@@ -32,22 +32,23 @@ final class SimulationRunner {
     static Result run(Path mainFile) {
         List<String> outputLines = new ArrayList<>();
         List<FormattedText> styledOutputLines = new ArrayList<>();
+        MinecraftContext context = new MinecraftContext();
         FunctionSimulator simulator = new FunctionSimulator(
-                new MinecraftContext(), mainFile, null,
+                context, mainFile, null,
                 new SimulationListener() {
                     @Override
                     public void afterCommand(CommandCall call, CommandResult result) {
                         if (result.error() != null) {
                             String line = "[错误] " + call.location() + " | " + result.error();
                             outputLines.add(line);
-                            styledOutputLines.add(FormattedText.plain(line));
+                            styledOutputLines.add(timestamped(context, line));
                         }
                     }
 
                     @Override
                     public void onFormattedSay(FormattedText message,
                                                io.github.bxwbb.simulate.SourceLocation location) {
-                        FormattedText line = message.prefix("[聊天] ");
+                        FormattedText line = message;
                         outputLines.add(line.plain());
                         styledOutputLines.add(line);
                     }
@@ -57,7 +58,7 @@ final class SimulationRunner {
                                        io.github.bxwbb.simulate.SourceLocation location) {
                         String line = "[数据] " + path + " = " + value.toSnbt();
                         outputLines.add(line);
-                        styledOutputLines.add(FormattedText.plain(line));
+                        styledOutputLines.add(timestamped(context, line));
                     }
                 },
                 SimulationOptions.defaults());
@@ -70,23 +71,23 @@ final class SimulationRunner {
             for (Diagnostic diagnostic : exception.getDiagnostics()) {
                 String line = "[错误] " + diagnostic;
                 outputLines.add(line);
-                styledOutputLines.add(FormattedText.plain(line));
+                styledOutputLines.add(timestamped(context, line));
             }
         } catch (SimulationLimitException exception) {
             fatalMessage = detailOf(exception);
             String line = "[中止] " + fatalMessage;
             outputLines.add(line);
-            styledOutputLines.add(FormattedText.plain(line));
+            styledOutputLines.add(timestamped(context, line));
         } catch (UncheckedIOException exception) {
             fatalMessage = detailOf(exception);
             String line = "[错误] " + fatalMessage;
             outputLines.add(line);
-            styledOutputLines.add(FormattedText.plain(line));
+            styledOutputLines.add(timestamped(context, line));
         } catch (RuntimeException exception) {
             fatalMessage = detailOf(exception);
             String line = "[错误] 模拟运行失败：" + fatalMessage;
             outputLines.add(line);
-            styledOutputLines.add(FormattedText.plain(line));
+            styledOutputLines.add(timestamped(context, line));
         }
 
         long executed = simulator.getExecutedCommandCount();
@@ -114,5 +115,9 @@ final class SimulationRunner {
     private static String detailOf(Throwable exception) {
         String detail = exception.getMessage();
         return detail == null || detail.isBlank() ? exception.getClass().getSimpleName() : detail;
+    }
+
+    private static FormattedText timestamped(MinecraftContext context, String line) {
+        return FormattedText.plain(line).withTimestamp(context.clock().current());
     }
 }

@@ -30,6 +30,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -64,6 +65,9 @@ public final class FunctionSimulator {
     private boolean stopFunctionSequenceAtFirstResult;
     /** 当前正在执行命令的 execute 步骤收集器；嵌套函数命令会临时替换再恢复。 */
     private List<ExecuteTrace> activeTraceNodes;
+    private static final int[] DEFAULT_TITLE_TIMES = {10, 70, 20};
+    private static final int TITLE_EVENT_BACKGROUND = 0x3B2E5A;
+    private final Map<String, int[]> titleTimes = new HashMap<>();
 
     private volatile long executedCommands;
     private volatile long failedCommands;
@@ -271,6 +275,9 @@ public final class FunctionSimulator {
         }
         if (command.com_tellraw() != null) {
             return executeTellraw(command.com_tellraw(), call);
+        }
+        if (command.com_title() != null) {
+            return executeTitle(command.com_title(), call);
         }
         if (command.com_data() != null) {
             return executeData(command.com_data(), call);
@@ -532,7 +539,9 @@ public final class FunctionSimulator {
 
     private CommandResult executeSay(McFunctionParser.Com_sayContext say, CommandCall call) {
         String message = say.MESSAGE() == null ? "" : say.MESSAGE().getText().stripLeading();
-        listener.onFormattedSay(FormattedText.fromLegacy(message), call.location());
+        // Java 版 /say 使用 [%sender] %content；没有执行者模型时按约定使用 Unknow。
+        // § 格式码由客户端处理，而 JSON 文本组件不会被 /say 解析，按普通文本显示。
+        listener.onFormattedSay(timestamped(FormattedText.fromLegacy("[Unknow] " + message)), call.location());
         return CommandResult.success(1);
     }
 
@@ -581,10 +590,124 @@ public final class FunctionSimulator {
         } catch (IllegalArgumentException exception) {
             throw new CommandExecutionException("tellraw 的 JSON 文本组件无效：" + messageOf(exception));
         }
-        listener.onFormattedTellraw(targets, FormattedText.fromLegacy(
-                        TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard())),
+        listener.onFormattedTellraw(targets,
+                timestamped(TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard())),
                 call.location());
         return CommandResult.success(1);
+    }
+
+    /** /title <targets> title|subtitle|actionbar <component> | times <in> <stay> <out> | clear | reset */
+    private CommandResult executeTitle(McFunctionParser.Com_titleContext title, CommandCall call) {
+        String raw = title.MESSAGE() == null ? "" : title.MESSAGE().getText().stripLeading();
+        if (raw.isBlank()) throw new CommandExecutionException("title 需要目标选择器、类型和参数");
+        int index = 0;
+        String targets;
+        if (raw.charAt(0) == '"' || raw.charAt(0) == '\'') {
+            char quote = raw.charAt(0);
+            index = 1;
+            StringBuilder builder = new StringBuilder();
+            boolean closed = false;
+            while (index < raw.length()) {
+                char c = raw.charAt(index++);
+                if (c == '\\' && index < raw.length()) {
+                    builder.append(raw.charAt(index++));
+                } else if (c == quote) {
+                    closed = true;
+                    break;
+                } else {
+                    builder.append(c);
+                }
+            }
+            if (!closed) throw new CommandExecutionException("title 的目标选择器缺少结束引号");
+            targets = builder.toString();
+        } else {
+            int start = index;
+            while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) index++;
+            targets = raw.substring(start, index);
+        }
+        while (index < raw.length() && Character.isWhitespace(raw.charAt(index))) index++;
+        int actionStart = index;
+        while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) index++;
+        String action = raw.substring(actionStart, index);
+        String rest = raw.substring(index).strip();
+        if (targets.isEmpty() || action.isEmpty()) {
+            throw new CommandExecutionException("title 需要目标选择器和类型");
+        }
+        int[] times = titleTimes.getOrDefault(targets, DEFAULT_TITLE_TIMES);
+        switch (action) {
+            case "title", "subtitle", "actionbar" -> {
+                if (rest.isEmpty()) throw new CommandExecutionException("title 的 " + action + " 类型需要文本组件");
+                FormattedText text = parseTitleComponent(rest);
+                long total = (long) times[0] + times[1] + times[2];
+                String metadata = "发送标题（类型=" + action + "，目标=" + targets
+                        + "，淡入=" + times[0] + "，停留=" + times[1] + "，淡出=" + times[2]
+                        + "，持续时间=" + total + " tick）";
+                listener.onFormattedEvent(titleEventLine(metadata, text), call.location());
+                return CommandResult.success(1);
+            }
+            case "times" -> {
+                String[] parts = rest.split("\\s+");
+                if (parts.length != 3) {
+                    throw new CommandExecutionException("title times 需要 fadeIn、stay、fadeOut 三个整数");
+                }
+                int[] updated = new int[3];
+                try {
+                    for (int i = 0; i < 3; i++) {
+                        updated[i] = Integer.parseInt(parts[i]);
+                        if (updated[i] < 0) throw new NumberFormatException("negative");
+                    }
+                } catch (NumberFormatException exception) {
+                    throw new CommandExecutionException("title times 的参数必须是非负整数");
+                }
+                titleTimes.put(targets, updated);
+                long total = (long) updated[0] + updated[1] + updated[2];
+                String metadata = "设置标题时间（目标=" + targets + "，淡入=" + updated[0]
+                        + "，停留=" + updated[1] + "，淡出=" + updated[2]
+                        + "，持续时间=" + total + " tick）";
+                listener.onFormattedEvent(titleEventLine(metadata, null), call.location());
+                return CommandResult.success(1);
+            }
+            case "clear" -> {
+                if (!rest.isEmpty()) throw new CommandExecutionException("title clear 不接受额外参数");
+                listener.onFormattedEvent(titleEventLine("清除标题（目标=" + targets + "）", null), call.location());
+                return CommandResult.success(1);
+            }
+            case "reset" -> {
+                if (!rest.isEmpty()) throw new CommandExecutionException("title reset 不接受额外参数");
+                titleTimes.remove(targets);
+                listener.onFormattedEvent(titleEventLine("重置标题与时间（目标=" + targets + "）", null), call.location());
+                return CommandResult.success(1);
+            }
+            default -> throw new CommandExecutionException("不支持的 title 类型：" + action);
+        }
+    }
+
+    private FormattedText parseTitleComponent(String rest) {
+        try {
+            NbtTag component = SnbtParser.parse(rest);
+            return TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard());
+        } catch (RuntimeException exception) {
+            if (rest.startsWith("{") || rest.startsWith("[") || rest.startsWith("\"") || rest.startsWith("'")) {
+                throw new CommandExecutionException("title 的文本组件无效：" + messageOf(exception));
+            }
+            return FormattedText.fromLegacy(rest);
+        }
+    }
+
+    private FormattedText titleEventLine(String metadata, FormattedText titleText) {
+        // 事件行使用独特的深紫背景；[事件] 用黄色粗体强调，与普通聊天输出区分。
+        FormattedText.Style markStyle = new FormattedText.Style(0xF9E2AF, null, true, false, false, false, false);
+        FormattedText.Style metaStyle = new FormattedText.Style(0xCDD6F4, null, false, false, false, false, false);
+        FormattedText line = FormattedText.fromLegacy("[事件]", markStyle)
+                .concat(FormattedText.fromLegacy(" " + metadata, metaStyle));
+        if (titleText != null) {
+            line = line.concat(FormattedText.fromLegacy(" ", metaStyle)).concat(titleText);
+        }
+        return line.withBackground(TITLE_EVENT_BACKGROUND).withTimestamp(context.clock().current());
+    }
+
+    private FormattedText timestamped(FormattedText text) {
+        return text.withTimestamp(context.clock().current());
     }
 
     private CommandResult executeData(McFunctionParser.Com_dataContext data, CommandCall call) {

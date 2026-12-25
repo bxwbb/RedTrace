@@ -2,23 +2,52 @@ package io.github.bxwbb.editor;
 
 import io.github.bxwbb.simulate.FormattedText;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FormattedOutputUiTest {
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void tellrawJsonColorAndLegacyCodesAreShownInTheReportWindowWithoutChatPrefix() throws IOException {
+        Path file = tempDir.resolve("test.mcfunction");
+        Files.writeString(file,
+                "tellraw @a {\"translate\":\"§l§o<!>§r§f v1.0.17\",\"color\":\"#FBBDFF\"}\n",
+                StandardCharsets.UTF_8);
+        SimulationRunner.Result result = SimulationRunner.run(file);
+        EditorBuffer report = EditorBuffer.outputFormatted("*RedTrace Output*", result.bufferText(),
+                result.styledLines());
+        EmacsSession session = new EmacsSession(report);
+        session.resize(24, 80);
+        Screen screen = EmacsRenderer.render(session, 24, 80);
+        String chatRow = screen.lines().get(5);
+        assertTrue(chatRow.contains("38;2;251;189;255"), chatRow);
+        assertTrue(chatRow.contains(";1;3") || chatRow.contains(";3;1"), chatRow);
+        assertTrue(chatRow.contains("38;2;255;255;255"), chatRow);
+        assertFalse(screen.plainLine(5).contains("[聊天]"), screen.plainLine(5));
+        assertFalse(screen.plainLine(5).contains("§"), screen.plainLine(5));
+        assertTrue(screen.plainLine(5).contains("<!> v1.0.17"), screen.plainLine(5));
+    }
+
     @Test
     void reportBufferRendersJavaFormattingAsAnsiWithoutShowingCodes() {
-        EditorBuffer buffer = EditorBuffer.outputFormatted("*RedTrace Output*", "[聊天] Red\n",
-                List.of(FormattedText.fromLegacy("[聊天] §c§lRed")));
+        EditorBuffer buffer = EditorBuffer.outputFormatted("*RedTrace Output*", "Red\n",
+                List.of(FormattedText.fromLegacy("§c§lRed")));
         EmacsSession session = new EmacsSession(buffer);
         session.resize(24, 80);
         Screen screen = EmacsRenderer.render(session, 24, 80);
         assertTrue(screen.lines().getFirst().contains("38;2;255;85;85"), screen.lines().getFirst());
         assertTrue(screen.lines().getFirst().contains(";1"), screen.lines().getFirst());
-        assertTrue(screen.plainLine(0).contains("[聊天] Red"), screen.plainLine(0));
+        assertTrue(screen.plainLine(0).contains("Red"), screen.plainLine(0));
         assertFalse(screen.plainLine(0).contains("§c"), screen.plainLine(0));
     }
 }

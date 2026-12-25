@@ -8,6 +8,7 @@ import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.SimulationLimitException;
+import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SourceLocation;
@@ -27,7 +28,7 @@ import java.nio.file.Path;
 /** RedTrace 命令行入口。 */
 public final class BatchMain {
 
-    public static final String VERSION = "1.0.1";
+    public static final String VERSION = "1.0.2";
 
     private BatchMain() {
     }
@@ -67,22 +68,25 @@ public final class BatchMain {
             return 2;
         }
 
-        CliListener listener = new CliListener(input, out, err, options.trace, options.step);
+        MinecraftContext context = new MinecraftContext();
+        CliListener listener = new CliListener(input, out, err, options.trace, options.step, context.clock());
         FunctionSimulator simulator = new FunctionSimulator(
-                new MinecraftContext(), options.functionFile, options.packRoot,
+                context, options.functionFile, options.packRoot,
                 listener, SimulationOptions.defaults());
         try {
             simulator.run();
         } catch (FunctionParseException exception) {
             for (Diagnostic diagnostic : exception.getDiagnostics()) {
-                err.println(diagnostic);
+                err.println(FormattedText.plain(diagnostic.toString())
+                        .withTimestamp(context.clock().current()).toAnsi());
             }
             return 2;
         } catch (UncheckedIOException exception) {
             err.println(exception.getMessage());
             return 2;
         } catch (SimulationLimitException exception) {
-            err.println("[中止] " + exception.getMessage());
+            err.println(FormattedText.plain("[中止] " + exception.getMessage())
+                    .withTimestamp(context.clock().current()).toAnsi());
             return 1;
         }
         return simulator.getFailedCommandCount() > 0 ? 1 : 0;
@@ -172,13 +176,16 @@ public final class BatchMain {
         private final boolean trace;
         private final boolean step;
         private final BufferedReader input;
+        private final SimulationClock clock;
 
-        private CliListener(InputStream input, PrintStream out, PrintStream err, boolean trace, boolean step) {
+        private CliListener(InputStream input, PrintStream out, PrintStream err, boolean trace, boolean step,
+                            SimulationClock clock) {
             this.input = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
             this.out = out;
             this.err = err;
             this.trace = trace;
             this.step = step;
+            this.clock = clock;
         }
 
         @Override
@@ -201,7 +208,7 @@ public final class BatchMain {
         @Override
         public void afterCommand(CommandCall call, CommandResult result) {
             if (result.error() != null) {
-                err.println("[错误] " + call.location() + " | " + result.error());
+                err.println(stamped("[错误] " + call.location() + " | " + result.error()).toAnsi());
             }
             if (!trace) {
                 return;
@@ -210,24 +217,28 @@ public final class BatchMain {
                     : !result.hasResult() ? "无返回值（Void）"
                     : result.conditionFalseResult() ? "条件不成立"
                     : result.success() ? "成功" : "失败";
-            out.println("[跟踪] " + call.location() + " | " + call.command()
+            out.println(stamped("[跟踪] " + call.location() + " | " + call.command()
                     + " | " + status
-                    + (result.hasResult() ? " | result=" + result.result() : " | Void"));
+                    + (result.hasResult() ? " | result=" + result.result() : " | Void")).toAnsi());
         }
 
         @Override
         public void onSay(String message, SourceLocation location) {
-            onFormattedSay(FormattedText.fromLegacy(message), location);
+            onFormattedSay(FormattedText.fromLegacy(message).withTimestamp(clock.current()), location);
         }
 
         @Override
         public void onFormattedSay(FormattedText message, SourceLocation location) {
-            out.println("[聊天] " + message.toAnsi());
+            out.println(message.toAnsi());
         }
 
         @Override
         public void onData(String path, NbtTag value, SourceLocation location) {
-            out.println("[数据] " + path + " = " + value.toSnbt());
+            out.println(stamped("[数据] " + path + " = " + value.toSnbt()).toAnsi());
+        }
+
+        private FormattedText stamped(String line) {
+            return FormattedText.plain(line).withTimestamp(clock.current());
         }
     }
 }

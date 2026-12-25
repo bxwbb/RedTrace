@@ -59,6 +59,7 @@ KW_SCORE      : 'score' ;
 KW_MATCHES    : 'matches' ;
 COM_SAY       : 'say' -> pushMode(MESSAGE_MODE) ;
 COM_TELLRAW   : 'tellraw' -> pushMode(MESSAGE_MODE) ;
+COM_TITLE     : 'title' -> pushMode(MESSAGE_MODE) ;
 CH_MODIFY     : 'modify' ;
 CH_REMOVE     : 'remove' ;
 CH_GET        : 'get' ;

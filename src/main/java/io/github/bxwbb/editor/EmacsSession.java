@@ -13,6 +13,7 @@ import io.github.bxwbb.debug.TerminationInfo;
 import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.SourceLocation;
+import io.github.bxwbb.simulate.SimulationClock;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -79,6 +80,7 @@ public final class EmacsSession {
     private final ConcurrentLinkedQueue<DebugEvent> debugEvents = new ConcurrentLinkedQueue<>();
     private final Map<DebugBreakpointKey, Long> debugBreakpointIds = new HashMap<>();
     private DebugSession debugSession;
+    private SimulationClock debugClock = SimulationClock.fixedZero();
     private Path debugMainFile;
     private Path debugPackRoot;
     private EditorWindow debugSourceWindow;
@@ -912,7 +914,8 @@ public final class EmacsSession {
                     .pauseAfterCommand(true)
                     .listener(debugEvents::add)
                     .build();
-            debugSession = session;
+        debugSession = session;
+        debugClock = session.getSimulationClock();
             debugPackRoot = session.getPackRoot();
             for (Map.Entry<Path, ? extends java.util.Set<Integer>> entry
                     : breakpoints.snapshot().entrySet()) {
@@ -937,7 +940,8 @@ public final class EmacsSession {
             debugPackRoot = null;
             debugFatalMessage = detailOf(exception);
             debugPhase = "failed: " + debugFatalMessage;
-            addDebugOutputLine(FormattedText.plain("[错误] 调试启动失败：" + debugFatalMessage));
+            addDebugOutputLine(FormattedText.plain("[错误] 调试启动失败：" + debugFatalMessage)
+                    .withTimestamp(debugClock.current()));
             refreshDebugReport();
             message = "Debug simulation failed to start: " + debugFatalMessage;
         }
@@ -1007,20 +1011,21 @@ public final class EmacsSession {
                 }
                 case DebugEvent.Stopped stopped -> handleDebugStopped(stopped.info());
                 case DebugEvent.Chat chat -> {
-                    FormattedText formatted = (chat.formatted() == null
-                            ? FormattedText.fromLegacy(chat.message()) : chat.formatted()).prefix("[聊天] ");
+                    FormattedText formatted = chat.formatted() == null
+                            ? FormattedText.fromLegacy(chat.message()) : chat.formatted();
                     addDebugOutputLine(formatted);
                     pendingDebugOutputs.add(formatted.plain());
                     debugReportDirty = true;
                 }
                 case DebugEvent.Data data -> {
                     String line = "[数据] " + data.path() + " = " + data.value().toSnbt();
-                    addDebugOutputLine(FormattedText.plain(line));
+                    addDebugOutputLine(FormattedText.plain(line).withTimestamp(debugClock.current()));
                     pendingDebugOutputs.add(line);
                     debugReportDirty = true;
                 }
                 case DebugEvent.Error error -> {
-                    addDebugOutputLine(FormattedText.plain("[错误] " + error.message()));
+                    addDebugOutputLine(FormattedText.plain("[错误] " + error.message())
+                            .withTimestamp(debugClock.current()));
                     debugReportDirty = true;
                 }
                 case DebugEvent.Command command -> {
@@ -1494,11 +1499,12 @@ public final class EmacsSession {
         debugFailedCommands = info.failedCommands();
         if (info.cancelled()) {
             debugPhase = "cancelled";
-            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消"));
+            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消").withTimestamp(debugClock.current()));
         } else if (info.error() != null) {
             debugFatalMessage = detailOf(info.error());
             debugPhase = "failed: " + debugFatalMessage;
-            addDebugOutputLine(FormattedText.plain("[错误] 调试模拟失败：" + debugFatalMessage));
+            addDebugOutputLine(FormattedText.plain("[错误] 调试模拟失败：" + debugFatalMessage)
+                    .withTimestamp(debugClock.current()));
         } else {
             debugPhase = debugFailedCommands > 0 ? "finished with errors" : "finished";
         }
@@ -1544,7 +1550,7 @@ public final class EmacsSession {
         debugPackRoot = null;
         if (forExit && outputWindow != null && outputBuffer != null) {
             debugPhase = "cancelled";
-            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消"));
+            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消").withTimestamp(debugClock.current()));
             refreshDebugReport();
         }
     }

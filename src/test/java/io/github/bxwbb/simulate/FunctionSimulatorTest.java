@@ -29,6 +29,7 @@ class FunctionSimulatorTest {
 
     private static final class Recorder implements SimulationListener {
         final List<String> says = new ArrayList<>();
+        final List<FormattedText> formattedSays = new ArrayList<>();
         final List<String> data = new ArrayList<>();
         final List<CommandCall> calls = new ArrayList<>();
         final List<CommandCall> resultCalls = new ArrayList<>();
@@ -59,6 +60,15 @@ class FunctionSimulatorTest {
         @Override
         public void onSay(String message, SourceLocation location) {
             says.add(message);
+        }
+
+        @Override
+        public void onFormattedSay(FormattedText message, SourceLocation location) {
+            formattedSays.add(message);
+            String plain = message.plain();
+            if (plain.startsWith("[0:0:0#0] ")) plain = plain.substring("[0:0:0#0] ".length());
+            // says 保存聊天内容本身；显示用的 [Unknow] 前缀单独在 formattedSays 中验证。
+            says.add(plain.startsWith("[Unknow] ") ? plain.substring("[Unknow] ".length()) : plain);
         }
 
         @Override
@@ -1337,11 +1347,76 @@ class FunctionSimulatorTest {
 
     @Test
     void sayAndTellrawStripJavaFormattingCodesButNotBedrockOnlyCodes() throws IOException {
+        String ts = "[0:0:0#0] ";
         Run run = run("""
                 say §c红色 §l粗体§r 普通 §g金色
                 tellraw @s {"text":"§aGreen","extra":[{"text":"§l Bold"}]}
                 """);
         assertEquals(List.of("红色 粗体 普通 §g金色", "Green Bold"), run.recorder().says);
+        assertEquals(ts + "[Unknow] 红色 粗体 普通 §g金色", run.recorder().formattedSays.get(0).plain());
+        assertEquals(0xFF5555, run.recorder().formattedSays.get(0).styleAt(
+                run.recorder().formattedSays.get(0).plain().indexOf("红色")).rgb());
+        assertTrue(run.recorder().formattedSays.get(0).styleAt(
+                run.recorder().formattedSays.get(0).plain().indexOf("粗体")).bold());
+        assertEquals(ts + "Green Bold", run.recorder().formattedSays.get(1).plain());
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void sayShowsUnknowSenderAndDoesNotInterpretJsonTextComponents() throws IOException {
+        Run run = run("""
+                say {"text":"hello","color":"red"}
+                """);
+        assertEquals(List.of("{\"text\":\"hello\",\"color\":\"red\"}"), run.recorder().says);
+        assertEquals("[0:0:0#0] [Unknow] {\"text\":\"hello\",\"color\":\"red\"}",
+                run.recorder().formattedSays.get(0).plain());
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void titleCommandsEmitDistinctFormattedEventLinesAndRespectTimes() throws IOException {
+        String ts = "[0:0:0#0] ";
+        Run run = run("""
+                title @a times 5 40 10
+                title @a title {"text":"Hello ","color":"#FBBDFF","bold":true,"extra":[{"text":"World","italic":true}]}
+                title @s subtitle "§c§lSub"
+                title @a actionbar {"translate":"chat.type.text","with":["Steve","Hi"]}
+                execute if predicate true run title @a actionbar true
+                title @a clear
+                title @a reset
+                title @a title true
+                """);
+        List<FormattedText> events = run.recorder().formattedSays;
+        assertEquals(8, events.size(), run.recorder().errors.toString());
+        assertEquals(ts + "[事件] 设置标题时间（目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick）",
+                events.get(0).plain());
+        assertEquals(ts + "[事件] 发送标题（类型=title，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） Hello World",
+                events.get(1).plain());
+        assertEquals(ts + "[事件] 发送标题（类型=subtitle，目标=@s，淡入=10，停留=70，淡出=20，持续时间=100 tick） Sub",
+                events.get(2).plain());
+        assertEquals(ts + "[事件] 发送标题（类型=actionbar，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） <Steve> Hi",
+                events.get(3).plain());
+        assertEquals(ts + "[事件] 发送标题（类型=actionbar，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） true",
+                events.get(4).plain());
+        assertEquals(ts + "[事件] 清除标题（目标=@a）", events.get(5).plain());
+        assertEquals(ts + "[事件] 重置标题与时间（目标=@a）", events.get(6).plain());
+        assertEquals(ts + "[事件] 发送标题（类型=title，目标=@a，淡入=10，停留=70，淡出=20，持续时间=100 tick） true",
+                events.get(7).plain());
+        FormattedText title = events.get(1);
+        assertEquals(0xB71C1C, title.styleAt(0).bgRgb());
+        assertTrue(title.styleAt(0).bold());
+        int eventStart = title.plain().indexOf("[事件]");
+        assertEquals(0x3B2E5A, title.styleAt(eventStart).bgRgb());
+        assertTrue(title.styleAt(eventStart).bold());
+        assertEquals(0xF9E2AF, title.styleAt(eventStart).rgb());
+        assertTrue(title.styleAt(title.plain().indexOf("Hello")).bold());
+        assertEquals(0xFBBDFF, title.styleAt(title.plain().indexOf("Hello")).rgb());
+        assertTrue(title.styleAt(title.plain().indexOf("World")).italic());
+        assertEquals(0x3B2E5A, title.styleAt(title.plain().indexOf("World")).bgRgb());
+        String ansi = title.toAnsi();
+        assertTrue(ansi.contains("48;2;183;28;28"), ansi);
+        assertTrue(ansi.contains("48;2;59;46;90"), ansi);
+        assertTrue(ansi.contains("38;2;251;189;255"), ansi);
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
     }
 }

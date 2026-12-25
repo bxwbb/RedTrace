@@ -17,7 +17,7 @@ final class McFunctionHighlighter {
     static final int MACRO = 6;
     static final int FUNCTION_NAME = 7;
 
-    private static final Set<String> COMMANDS = Set.of("say", "tellraw", "data", "function", "execute", "return", "random",
+    private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
             "scoreboard");
     private static final Set<String> KEYWORDS = Set.of(
             "modify", "remove", "get", "storage", "append", "prepend", "insert", "set", "merge",

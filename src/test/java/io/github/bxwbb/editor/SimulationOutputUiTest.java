@@ -106,10 +106,10 @@ class SimulationOutputUiTest {
         assertTrue(report.startsWith("RedTrace simulation run\n"), report);
         assertTrue(report.contains("Status: OK\n"), report);
         assertTrue(report.contains("Commands: 8  Failed: 0\n"), report);
-        assertTrue(report.contains("[聊天] hello from main\n"), report);
-        assertTrue(report.contains("[聊天] from helper\n"), report);
-        assertTrue(report.contains("[聊天] done\n"), report);
-        assertTrue(report.contains("[聊天] hello tellraw\n"), report);
+        assertTrue(report.contains("hello from main\n"), report);
+        assertTrue(report.contains("from helper\n"), report);
+        assertTrue(report.contains("done\n"), report);
+        assertTrue(report.contains("hello tellraw\n"), report);
         assertTrue(report.contains("[数据] counter = 2\n"), report);
         assertTrue(session.message().startsWith("Simulation finished: commands=8;"), session.message());
 
@@ -148,7 +148,7 @@ class SimulationOutputUiTest {
         assertEquals(2, session.windowCount());
         EditorWindow outputWindow = session.windows().get(1);
         EditorBuffer firstOutput = outputWindow.buffer();
-        assertTrue(text(firstOutput).contains("[聊天] first run\n"));
+        assertTrue(text(firstOutput).contains("first run\n"));
 
         Files.writeString(main, "say second run\ndata get storage missing:data n\n", StandardCharsets.UTF_8);
         assertTrue(session.openFile(main.toString()));
@@ -159,10 +159,10 @@ class SimulationOutputUiTest {
         assertSame(origin, session.selectedWindow(), "重新运行后焦点仍在原窗口");
         assertSame(outputWindow, session.windows().get(1));
         assertNotSame(firstOutput, outputWindow.buffer());
-        assertTrue(text(firstOutput).contains("[聊天] first run\n"), "旧的报告对象保持不变");
+        assertTrue(text(firstOutput).contains("first run\n"), "旧的报告对象保持不变");
         String second = text(outputWindow.buffer());
         assertFalse(second.contains("first run"), second);
-        assertTrue(second.contains("[聊天] second run\n"), second);
+        assertTrue(second.contains("second run\n"), second);
         assertTrue(second.contains("[错误]"), second);
         assertTrue(second.contains("Status: completed with errors\n"), second);
         assertTrue(second.contains("Commands: 2  Failed: 1\n"), second);
@@ -182,11 +182,11 @@ class SimulationOutputUiTest {
         run(session);
         assertEquals(2, session.windowCount());
         String report = text(session.windows().get(1).buffer());
-        assertTrue(report.contains("[聊天] before\n"), report);
+        assertTrue(report.contains("before\n"), report);
         assertTrue(report.contains("[错误]"), report);
         assertTrue(report.contains("missing:data"), report);
         assertTrue(report.contains("tellraw 的 JSON 文本组件无效"), report);
-        assertTrue(report.contains("[聊天] after\n"), report);
+        assertTrue(report.contains("after\n"), report);
         assertTrue(report.contains("Status: completed with errors\n"), report);
         assertTrue(report.contains("Commands: 4  Failed: 2\n"), report);
         assertTrue(session.message().startsWith("Simulation finished with 2 failed command(s);"), session.message());
@@ -253,7 +253,7 @@ class SimulationOutputUiTest {
                 """);
         SimulationRunner.Result result = SimulationRunner.run(file);
         assertTrue(result.success(), result.bufferText());
-        assertTrue(result.bufferText().contains("[聊天] part two\n"), result.bufferText());
-        assertTrue(result.bufferText().contains("[聊天] chat.type.text\n"), result.bufferText());
+        assertTrue(result.bufferText().contains("part two\n"), result.bufferText());
+        assertTrue(result.bufferText().contains("chat.type.text\n"), result.bufferText());
     }
 }

@@ -26,10 +26,15 @@ public record FormattedText(String plain, List<StyleSpan> spans) {
         }
     }
 
-    /** rgb 为 null 表示终端默认前景色；布尔字段是 Java 版 §k–§o 对应的样式。 */
-    public record Style(Integer rgb, boolean bold, boolean italic, boolean underlined,
+    /** rgb/bgRgb 为 null 表示终端默认颜色；布尔字段是 Java 版 §k–§o 对应的样式。 */
+    public record Style(Integer rgb, Integer bgRgb, boolean bold, boolean italic, boolean underlined,
                         boolean strikethrough, boolean obfuscated) {
-        public static final Style DEFAULT = new Style(null, false, false, false, false, false);
+        public static final Style DEFAULT = new Style(null, null, false, false, false, false, false);
+
+        public Style(Integer rgb, boolean bold, boolean italic, boolean underlined,
+                     boolean strikethrough, boolean obfuscated) {
+            this(rgb, null, bold, italic, underlined, strikethrough, obfuscated);
+        }
 
         public boolean isDefault() {
             return this.equals(DEFAULT);
@@ -40,6 +45,8 @@ public record FormattedText(String plain, List<StyleSpan> spans) {
             StringBuilder sgr = new StringBuilder("\u001b[0");
             if (rgb != null) sgr.append(";38;2;").append((rgb >> 16) & 0xFF)
                     .append(';').append((rgb >> 8) & 0xFF).append(';').append(rgb & 0xFF);
+            if (bgRgb != null) sgr.append(";48;2;").append((bgRgb >> 16) & 0xFF)
+                    .append(';').append((bgRgb >> 8) & 0xFF).append(';').append(bgRgb & 0xFF);
             if (bold) sgr.append(";1");
             if (italic) sgr.append(";3");
             if (underlined) sgr.append(";4");
@@ -55,10 +62,15 @@ public record FormattedText(String plain, List<StyleSpan> spans) {
 
     /** 解析 Java 版传统格式码：§0–§9/§a–§f、§k–§o、§r，以及 §x 六位 RGB 序列。 */
     public static FormattedText fromLegacy(String raw) {
+        return fromLegacy(raw, Style.DEFAULT);
+    }
+
+    /** 以 initial 作为初始样式解析传统格式码；JSON 组件的样式可通过它作为基础样式继承。 */
+    public static FormattedText fromLegacy(String raw, Style initial) {
         if (raw == null || raw.isEmpty()) return plain("");
         StringBuilder text = new StringBuilder(raw.length());
         List<StyleSpan> spans = new ArrayList<>();
-        Style current = Style.DEFAULT;
+        Style current = initial == null ? Style.DEFAULT : initial;
         int runStart = 0;
         int i = 0;
         while (i < raw.length()) {
@@ -130,14 +142,39 @@ public record FormattedText(String plain, List<StyleSpan> spans) {
     }
 
     private static Style color(Style current, int rgb) {
-        // Java 版颜色码只改颜色，不会清除已有的粗体/斜体等格式；只有 §r 才重置全部格式。
-        return new Style(rgb, current.bold(), current.italic(), current.underlined(),
-                current.strikethrough(), current.obfuscated());
+        // Java 版颜色码会清除此前生效的粗体/斜体等格式；需要同时带格式时先写颜色码，例如 §a§l。
+        return new Style(rgb, current.bgRgb(), false, false, false, false, false);
     }
 
     private static Style with(Style source, Integer rgb, boolean bold, boolean italic,
                               boolean underlined, boolean strikethrough, boolean obfuscated) {
-        return new Style(rgb, bold, italic, underlined, strikethrough, obfuscated);
+        return new Style(rgb, source.bgRgb(), bold, italic, underlined, strikethrough, obfuscated);
+    }
+
+    /** 给整行（含默认前景色的字符）铺上背景色，同时保留原有前景色和字体样式。 */
+    public FormattedText withBackground(Integer backgroundRgb) {
+        if (backgroundRgb == null || plain.isEmpty()) return this;
+        List<StyleSpan> backgrounds = new ArrayList<>();
+        int start = 0;
+        while (start < plain.length()) {
+            Style previous = styleAt(start);
+            int end = start + 1;
+            while (end < plain.length() && styleAt(end).equals(previous)) end++;
+            Style styled = new Style(previous.rgb(), backgroundRgb, previous.bold(), previous.italic(),
+                    previous.underlined(), previous.strikethrough(), previous.obfuscated());
+            backgrounds.add(new StyleSpan(start, end, styled));
+            start = end;
+        }
+        return new FormattedText(plain, backgrounds);
+    }
+
+    /** 在输出前加日志式时间戳“[时:分:秒#刻] ”，白色粗体字、醒目红色背景，后接一个空格。 */
+    public FormattedText withTimestamp(SimulationTimestamp timestamp) {
+        FormattedText.Style stampStyle = new FormattedText.Style(
+                0xFFFFFF, 0xB71C1C, true, false, false, false, false);
+        return FormattedText.fromLegacy("[" + timestamp + "]", stampStyle)
+                .concat(FormattedText.plain(" "))
+                .concat(this);
     }
 
     public Style styleAt(int offset) {
@@ -154,6 +191,17 @@ public record FormattedText(String plain, List<StyleSpan> spans) {
             shifted.add(new StyleSpan(span.start() + prefix.length(), span.end() + prefix.length(), span.style()));
         }
         return new FormattedText(prefix + plain, shifted);
+    }
+
+    public FormattedText concat(FormattedText other) {
+        if (other == null || other.plain().isEmpty()) return this;
+        if (plain.isEmpty()) return other;
+        List<StyleSpan> combined = new ArrayList<>(spans.size() + other.spans().size());
+        combined.addAll(spans);
+        for (StyleSpan span : other.spans()) {
+            combined.add(new StyleSpan(span.start() + plain.length(), span.end() + plain.length(), span.style()));
+        }
+        return new FormattedText(plain + other.plain(), combined);
     }
 
     public FormattedText substring(int start, int end) {

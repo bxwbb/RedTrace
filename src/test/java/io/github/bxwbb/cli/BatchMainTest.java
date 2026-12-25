@@ -42,6 +42,10 @@ class BatchMainTest {
         return file;
     }
 
+    private static String stripAnsi(String text) {
+        return text.replaceAll("\u001b\\[[0-9;]*m", "");
+    }
+
     @Test
     void helpVersionAndUsageErrorsUseExpectedExitCodes() {
         CliRun help = run("", "--help");
@@ -78,7 +82,8 @@ class BatchMainTest {
         CliRun result = run("", file.toString());
 
         assertEquals(0, result.exitCode());
-        assertEquals("[聊天] 你好\n[数据] n = 3\n", result.out().replace("\r\n", "\n"));
+        assertEquals("[0:0:0#0] [Unknow] 你好\n[0:0:0#0] [数据] n = 3\n",
+                stripAnsi(result.out()).replace("\r\n", "\n"));
         assertEquals("", result.err());
     }
 
@@ -89,7 +94,7 @@ class BatchMainTest {
         CliRun result = run("", "--trace", file.toString());
 
         assertEquals(0, result.exitCode());
-        assertTrue(result.out().contains("[聊天] traced"));
+        assertTrue(result.out().contains("traced"));
         assertTrue(result.out().contains("[跟踪]"));
         assertTrue(result.out().contains("| say traced | 成功 | result=1"));
     }
@@ -122,7 +127,7 @@ class BatchMainTest {
         CliRun result = run("", file.toString());
 
         assertEquals(1, result.exitCode());
-        assertEquals("[聊天] after\n", result.out().replace("\r\n", "\n"));
+        assertEquals("[0:0:0#0] [Unknow] after\n", stripAnsi(result.out()).replace("\r\n", "\n"));
         assertTrue(result.err().contains("[错误] " + file + ":1"));
         assertTrue(result.err().contains("不存在"));
     }
@@ -135,8 +140,8 @@ class BatchMainTest {
 
         assertEquals(0, result.exitCode());
         assertEquals(2, result.out().split("下一步", -1).length - 1);
-        assertTrue(result.out().contains("[聊天] one"));
-        assertTrue(result.out().contains("[聊天] two"));
+        assertTrue(result.out().contains("one"));
+        assertTrue(result.out().contains("two"));
     }
 
     @Test

@@ -35,14 +35,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RedTrace-editor-all
-          path: build/libs/RedTrace-1.0.1-cli-all.jar
+          path: build/libs/RedTrace-*-cli-all.jar
           if-no-files-found: error
 
       - name: Upload API JAR
         uses: actions/upload-artifact@v4
         with:
           name: RedTrace-api
-          path: build/libs/RedTrace-1.0.1-api.jar
+          path: build/libs/RedTrace-*-api.jar
           if-no-files-found: error
 
   release:
@@ -69,7 +69,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: RedTrace v1.0.1
+          name: RedTrace ${{ github.ref_name }}
           generate_release_notes: true
           files: |
             release/*.jar

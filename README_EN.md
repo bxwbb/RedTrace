@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.0.1**
+**Current version: v1.0.2**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -27,13 +27,13 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.0.1-api.jar
+# build\libs\RedTrace-1.0.2-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.0.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
@@ -52,8 +52,8 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
+java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.2-cli-all.jar --help
 ```
 
 ### Key bindings
@@ -187,7 +187,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 - `*RedTrace Output*` is a read-only virtual buffer with no file, modification state or persistence. The selected/source window remains focused.
 - `C-c C-r` in normal mode runs once synchronously using a fresh `MinecraftContext`, ignores breakpoints and does not pause. In debug mode it runs asynchronously with breakpoints.
 - Repeated runs reuse and refresh the right-hand output window. If it was closed/replaced or there is insufficient space, RedTrace recreates it or reports an error.
-- Reports start with `RedTrace simulation run` / `RedTrace debug simulation`, `File:`, `Status:` and `Commands: N  Failed: M`, followed by captured `[聊天]`, `[数据]` and `[错误]` records. Debug reports do not contain pause-log spam.
+- Reports start with `RedTrace simulation run` / `RedTrace debug simulation`, `File:`, `Status:` and `Commands: N  Failed: M`, followed by chat output (directly shown, with ANSI styles and no `[聊天]` prefix), `[数据]` and `[错误]` records. Debug reports do not contain pause-log spam.
 - Normal mode rejects unsaved buffers or non-`.mcfunction` files.
 - Editing, opening another file, Save As, deleting windows or replacing buffers while a debug session is active is rejected to prevent source/breakpoint mismatch.
 
@@ -197,7 +197,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.1-api.jar"))
+    implementation(files("libs/RedTrace-1.0.2-api.jar"))
 }
 ```
 
@@ -245,7 +245,7 @@ io.github.bxwbb.cli.BatchMain [options] <function-file>
 - `--step` waits before each command, including commands in called functions; EOF continues execution.
 - Exit codes: `0` completed with no command errors; `1` at least one command failed or a recursion/command limit was hit; `2` argument, read or entry syntax error. Ordinary command failures continue with later lines.
 
-Output uses `[聊天]` for say/tellraw text and `[数据]` for `data get`; errors go to stderr.
+Chat text from `say`/`tellraw` is printed directly with no `[聊天]` prefix; `say` uses the `[Unknow] message` sender format. `[数据]` marks `data get`; errors go to stderr.
 
 ## Supported commands
 
@@ -255,7 +255,7 @@ Output uses `[聊天]` for say/tellraw text and `[数据]` for `data get`; error
 say Hello, world
 ```
 
-The rest of the line after `say` is the message; leading message separator whitespace is removed and trailing whitespace is kept. Empty messages are allowed. Selectors such as `@a` are not expanded.
+The rest of the line after `say` is the message; leading message separator whitespace is removed and trailing whitespace is kept. Empty messages are allowed. Following the Java `/say` default chat format `[%sender] %content`, the simulator has no command-source model and uses a plain-styled `[Unknow] ` sender prefix, so `say Hello` displays `[Unknow] Hello`. The message supports Java Edition `§` formatting codes (the `[Unknow] ` prefix itself stays unstyled). Unlike `tellraw`, `say` does not parse JSON text components or expand selectors such as `@a`; `say {"text":"hi"}` displays that JSON text literally.
 
 ### `tellraw`
 
@@ -263,17 +263,62 @@ The rest of the line after `say` is the message; leading message separator white
 tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
 ```
 
-The target selector is accepted but ignored. RedTrace extracts visible plain text from text components. Both legacy field style and typed components (`type: "text"`, `"translatable"`, `"score"`, `"selector"`, `"keybind"`, `"nbt"`, `"storage"`) are accepted:
+The target selector is accepted but ignored. RedTrace simulates the visible text and terminal-renderable styles from text components. Both legacy field style and typed components (`type: "text"`, `"translatable"`, `"score"`, `"selector"`, `"keybind"`, `"nbt"`, `"storage"`) are accepted. Chat output is shown directly with **no `[聊天]` prefix** in both the batch CLI and the editor's `*RedTrace Output*` window:
 
 - `text`: strings, numbers, booleans or nested components; `extra` / `children` append child components recursively. Roots may be objects, arrays, strings or primitive scalars.
-- `translate` / `translatable`: supports a `with` argument list, `fallback`, and `%s`, `%1$s`, `%2$s`, `%%` formatting. A small set of common chat keys (such as `chat.type.text` and `multiplayer.player.joined`) is built in; otherwise the fallback, or the key itself, is used. With no `with` arguments the key is kept so the raw translation key remains visible.
+- `translate` / `translatable`: supports a `with` argument list, `fallback`, and `%s`, `%1$s`, `%2$s`, `%%` formatting. A small set of common chat keys (such as `chat.type.text` and `multiplayer.player.joined`) is built in; otherwise the fallback, or the key itself, is used. With no `with` arguments the key text is kept and its `§` formatting codes and inherited component styles are still parsed (useful for colored translation-key test strings).
 - `score`: `{"score":{"name":"Alice","objective":"points"}}` reads the current simulated/debug scoreboard. Missing scores render as an empty string; `name` is treated as a literal holder, not a resolved selector.
 - `selector`: accepts selector text such as `@s` or `@a`; there is no entity/world model, so the selector literal is emitted and selector formatting fields such as `separator` are not simulated.
 - `keybind`: accepts a key binding id such as `key.jump`; without a client key layout the id itself is emitted.
 - `nbt`: storage sources are supported, for example `{"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "}` (the `path` field and typed `type:"nbt"` form are also accepted). With `interpret:true`, selected strings are recursively parsed as text components; with `interpret:false`, strings emit their raw value and other tags emit SNBT. Multiple results are joined by `separator` (default `, `). Unnamespaced storage IDs default to `minecraft:`.
 - `storage`: `{"type":"storage","storage":"demo:data","path":"message","interpret":true}` is equivalent to an NBT text component with a storage source.
 
-Visual/interaction fields such as `color`, `bold`, `italic`, `underlined`, `strikethrough`, `obfuscated`, `font`, `insertion`, `clickEvent`/`click_event` and `hoverEvent`/`hover_event` are parsed but ignored; RedTrace still outputs plain text only. Unknown component types produce a command error. Components use the same parser as SNBT, so single-quoted/unquoted keys are also accepted. `say` and `tellraw` both appear as `[聊天]`.
+`color` (16 named colors or `#RRGGBB`) becomes an ANSI foreground color; `bold`, `italic`, `underlined`/`underline`, `strikethrough` and `obfuscated` become terminal styles. These styles are inherited by `extra`/`children` and may be overridden by children. Component colors and formatting act as the base style for internal `§` codes; Java rules apply (`§r` resets color and formatting, color codes clear earlier formatting, and subsequent formatting codes can be added again). `font`, `insertion`, `clickEvent`/`click_event` and `hoverEvent`/`hover_event` are still ignored. The batch CLI and the editor's right-hand output window render these ANSI styles; inline debug summaries in the source window show the visible text with codes/styles removed. Unknown component types produce a command error.
+
+### `title`
+
+The Java Edition forms of `/title <targets> ...` are supported:
+
+```mcfunction
+title @a times <fadeIn> <stay> <fadeOut>
+title @a title <text-component>
+title @a subtitle <text-component>
+title @a actionbar <text-component>
+title @a clear
+title @a reset
+```
+
+- `times` takes three non-negative integer ticks and updates the title timing for those targets; defaults are 10 fade-in, 70 stay and 20 fade-out ticks.
+- `title`, `subtitle` and `actionbar` take a text component or plain string, applying component styles and Java Edition `§` formatting codes. `subtitle` and `actionbar` share the target's current timing settings.
+- `clear` clears the title; `reset` resets the title and restores that target's timing to defaults.
+- RedTrace has no real player receivers; selectors/player names are literal keys for title timing state and are not entity-resolved.
+- `title` also works after `execute ... run`; it does not call a function itself.
+
+The command does **not** pretend to be an ordinary chat message. It emits a distinct event line with a dark purple background; `[事件]` is emphasized in bold yellow on that background, metadata is light gray, and the title text keeps its own colors/font styles while the whole line receives the event background. Example:
+
+```text
+[0:0:0#0] [事件] 设置标题时间（目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick）
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） Hello World
+[0:0:0#0] [事件] 清除标题（目标=@a）
+[0:0:0#0] [事件] 重置标题与时间（目标=@a）
+```
+
+The event background uses ANSI RGB `#3B2E5A` (SGR `48;2;59;46;90`), clearly distinct from unstyled-background `say`/`tellraw` chat output. Event lines are visible in the batch CLI and the editor's right-hand output window; inline debug summaries in the source window still show the visible text without styles.
+
+### Output timestamps
+
+Every simulation output record (`say`/`tellraw` chat, `title` events, `[数据]`, `[错误]`, `[中止]`, batch `--trace` lines and diagnostics) is prefixed with a log-style timestamp:
+
+```text
+[0:0:0#0] [Unknow] Hello
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=10，停留=70，淡出=20，持续时间=100 tick） Hello
+[0:0:0#0] [数据] n = 3
+```
+
+- Format: `[hour:minute:second#tick]`, with 20 ticks per second. All commands currently run in the same tick, so the default clock always outputs `[0:0:0#0]`.
+- The timestamp is bold white text on a prominent red background `#B71C1C` (ANSI background `48;2;183;28;28`), followed by one space and the actual output. A `title` event keeps its separate dark purple event background after the timestamp.
+- The clock is injectable through the `SimulationClock` interface and `MinecraftContext.clock(SimulationClock)`. By default it is `SimulationClock.fixedZero()`; `SimulationClock.fromGameTicks(LongSupplier)` or a custom implementation provides the hook for later delayed scheduling at different ticks.
+- Report headers, help/version output, usage errors and editor UI status are not simulation output records and do not get timestamps.
 
 ### Java Edition formatting codes
 
@@ -284,7 +329,7 @@ Visible text from `say` and `tellraw` supports **Minecraft: Java Edition** legac
 - `§l` bold, `§m` strikethrough, `§n` underline, `§o` italic
 - `§r` resets color and all formatting
 
-Java semantics are followed: a color code changes only the color and **does not clear** existing bold/italic formatting; use `§r` to reset explicitly. Only Java Edition codes are implemented. Bedrock-only codes such as `§g` are not recognized as formatting codes and remain as literal characters in the visible text. The batch CLI and the editor's right-hand output window render these ANSI styles; inline debug summaries in the source window show the visible text with codes removed.
+Java semantics are followed: a color code **clears formatting that was active before it**, so formatting lasts only until the next color code. For example, the `Y` in `§lX§cY` is no longer bold; write the color before the formatting for bold red text, for example `§c§lXY`. `§r` resets both color and all formatting. Only Java Edition codes are implemented. Bedrock-only codes such as `§g` are not recognized as formatting codes and remain as literal characters in the visible text. The batch CLI and the editor's right-hand output window render these ANSI styles; inline debug summaries in the source window show the visible text with codes removed.
 
 ### `data`
 
@@ -487,6 +532,18 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 ```
 
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
+
+## Changelog
+
+### v1.0.2
+
+- Expanded `tellraw` / text component support: `text`, `translate`/`translatable` (`with`, `fallback`), `score`, `selector`, `keybind`, `nbt` (storage, `interpret`, `separator`), `storage` components, and recursive `extra`/`children` children. Component `color` (named/`#RRGGBB`) and `bold`/`italic`/`underlined`/`strikethrough`/`obfuscated` styles inherit and render as ANSI styles; chat output is shown directly without the `[聊天]` prefix.
+- Updated `say` to use the Java Edition default sender format `[Unknow] message` (fixed `Unknow` placeholder without a command-source model). The message supports Java Edition `§` formatting codes but does not parse JSON text components.
+- Added Java Edition `title` commands (`title`, `subtitle`, `actionbar`, `times`, `clear`, `reset`) with text-component and `§` styling. Events render on a dark purple background with a bold yellow `[事件]` marker and include title type, target, fade-in/stay/fade-out and total duration metadata.
+- Added an injectable log-style timestamp `[0:0:0#0] ` before every simulation output record: bold white text on red `#B71C1C`. The default clock is fixed at tick 0; `SimulationClock` / `MinecraftContext.clock(...)` is the extension point for future per-tick delayed output.
+- Added Minecraft: Java Edition `§` formatting codes (colors, RGB, bold, italic, underline, strikethrough, obfuscated and reset). Java semantics are followed: color codes clear previously active formatting, so bold red requires `§c§l`. Chat output renders ANSI styles in the batch CLI and the editor's right-hand output window; Bedrock-only codes are not treated as formatting codes.
+- Prominently noted Minecraft: Java Edition 26.3 as the simulation target in both READMEs.
+- Deduplicated GitHub Actions releases: ordinary `master`/`main` pushes no longer build; pushing a `v*` tag builds once and automatically creates a GitHub Release with both the editor JAR and the API JAR.
 
 ## Contributing
 

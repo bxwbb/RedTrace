@@ -8,6 +8,42 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FormattedTextTest {
     @Test
+    void simulationTimestampFormatsTicksAndCanBeInjectedThroughPrefix() {
+        assertEquals("0:0:0#0", SimulationTimestamp.fromGameTicks(0).toString());
+        assertEquals("0:0:1#1", SimulationTimestamp.fromGameTicks(21).toString());
+        assertEquals("1:2:3#4", new SimulationTimestamp(1, 2, 3, 4).toString());
+        FormattedText stamped = FormattedText.plain("hello").withTimestamp(new SimulationTimestamp(1, 2, 3, 4));
+        assertEquals("[1:2:3#4] hello", stamped.plain());
+        assertEquals(0xB71C1C, stamped.styleAt(0).bgRgb());
+        assertTrue(stamped.toAnsi().contains("48;2;183;28;28"));
+    }
+
+    @Test
+    void jsonColorsAndStylesInheritAcrossTextAndTranslateComponents() {
+        MinecraftContext context = new MinecraftContext();
+        FormattedText translated = TextComponentEvaluator.evaluate(
+                io.github.bxwbb.parser.SnbtParser.parse(
+                        "{\"translate\":\"§l§o<!>§r§f v1.0.17\",\"color\":\"#FBBDFF\"}"),
+                context.storage(), context.scoreboard());
+        assertEquals("<!> v1.0.17", translated.plain());
+        assertEquals(0xFBBDFF, translated.styleAt(0).rgb());
+        assertTrue(translated.styleAt(0).bold());
+        assertTrue(translated.styleAt(0).italic());
+        assertEquals(0xFFFFFF, translated.styleAt(4).rgb());
+        assertFalse(translated.styleAt(4).bold());
+
+        FormattedText inherited = TextComponentEvaluator.evaluate(
+                io.github.bxwbb.parser.SnbtParser.parse(
+                        "{text:\"A\",color:\"red\",bold:true,extra:[{text:\"B\"},{text:\"C\",italic:true}]}"),
+                context.storage(), context.scoreboard());
+        assertEquals("ABC", inherited.plain());
+        assertEquals(0xFF5555, inherited.styleAt(1).rgb());
+        assertTrue(inherited.styleAt(1).bold());
+        assertTrue(inherited.styleAt(2).italic());
+        assertTrue(inherited.styleAt(2).bold());
+    }
+
+    @Test
     void parsesOnlyJavaFormattingCodesAndPreservesBedrockOnlyCodesAsText() {
         FormattedText text = FormattedText.fromLegacy("§cRed §lBold§r Plain §x§1§2§3§4§5§6Hex §r§gGold");
         assertEquals("Red Bold Plain Hex §gGold", text.plain());
@@ -23,13 +59,17 @@ class FormattedTextTest {
     }
 
     @Test
-    void colorCodesPreserveFormattingAndResetClearsAllStyles() {
-        FormattedText text = FormattedText.fromLegacy("§l§aGreen§bItalicWouldReset§oItalic");
+    void colorCodesResetEarlierFormattingAndResetClearsAllStyles() {
+        FormattedText text = FormattedText.fromLegacy("§a§lGreen§bItalicWouldReset§oItalic");
         assertEquals("GreenItalicWouldResetItalic", text.plain());
         assertTrue(text.styleAt(text.plain().indexOf("Green")).bold());
-        assertTrue(text.styleAt(text.plain().indexOf("ItalicWouldReset")).bold());
+        assertFalse(text.styleAt(text.plain().indexOf("ItalicWouldReset")).bold());
         assertEquals(0x55FFFF, text.styleAt(text.plain().indexOf("ItalicWouldReset")).rgb());
         assertTrue(text.styleAt(text.plain().lastIndexOf("Italic")).italic());
+        FormattedText reversed = FormattedText.fromLegacy("§lX§cY");
+        assertTrue(reversed.styleAt(0).bold());
+        assertFalse(reversed.styleAt(1).bold());
+        assertEquals(0xFF5555, reversed.styleAt(1).rgb());
         assertEquals(FormattedText.Style.DEFAULT, FormattedText.fromLegacy("§cX§rY").styleAt(1));
     }
 

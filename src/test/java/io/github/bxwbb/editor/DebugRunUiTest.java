@@ -177,10 +177,10 @@ class DebugRunUiTest {
             assertTrue(pausedReport.startsWith("RedTrace debug simulation\n"), pausedReport);
             assertTrue(pausedReport.contains("File: "), pausedReport);
             assertTrue(pausedReport.contains("Status: paused\n"), pausedReport);
-            assertTrue(pausedReport.contains("[聊天] before breakpoint\n"), pausedReport);
-            assertTrue(pausedReport.contains("[聊天] at breakpoint line\n"),
+            assertTrue(pausedReport.contains("before breakpoint\n"), pausedReport);
+            assertTrue(pausedReport.contains("at breakpoint line\n"),
                     "断点行执行完成后才暂停，因此右侧报告已包含该行的输出");
-            assertFalse(pausedReport.contains("[聊天] after breakpoint\n"), pausedReport);
+            assertFalse(pausedReport.contains("after breakpoint\n"), pausedReport);
             assertFalse(pausedReport.contains("[暂停]"), pausedReport);
 
             Screen paused = EmacsRenderer.render(session, 24, 80);
@@ -204,12 +204,12 @@ class DebugRunUiTest {
             }
             assertEquals(2, paused.cursorRow());
             assertTrue(paused.plainLine(2).contains("say at breakpoint line"));
-            assertTrue(paused.plainLine(4).substring(0, 39).contains("[聊天] at breakpoint line"),
+            assertTrue(paused.plainLine(4).substring(0, 39).contains("at breakpoint line"),
                     paused.plainLine(4));
             assertEquals("", paused.plainLine(3).substring(0, 39).strip());
             assertEquals("", paused.plainLine(5).substring(0, 39).strip());
             for (int row = 0; row < 8; row++) {
-                assertFalse(paused.plainLine(row).substring(0, 39).contains("[聊天] before breakpoint"),
+                assertFalse(paused.plainLine(row).substring(0, 39).contains("before breakpoint"),
                         "上一行的旧摘要不应留在屏幕里，row=" + row);
             }
             assertTrue(paused.plainLine(2).startsWith("▸●"),
@@ -271,7 +271,7 @@ class DebugRunUiTest {
                     stepped.plainLine(5));
             assertEquals("", stepped.plainLine(6).substring(0, 39).strip());
             for (int row = 0; row <= 7; row++) {
-                assertFalse(stepped.plainLine(row).substring(0, 39).contains("[聊天] at breakpoint line"),
+                assertFalse(stepped.plainLine(row).substring(0, 39).contains("at breakpoint line"),
                         "上一条 say 的摘要已随暂停行一起消失，row=" + row);
             }
             assertTrue(stepped.plainLine(3).startsWith("▸ "),
@@ -282,8 +282,8 @@ class DebugRunUiTest {
             assertTrue(stepped.plainLine(2).startsWith("● "),
                     "旧的断点行恢复为普通断点圆点");
             String steppedReport = text(session.windows().get(1).buffer());
-            assertTrue(steppedReport.contains("[聊天] at breakpoint line\n"), steppedReport);
-            assertFalse(steppedReport.contains("[聊天] after breakpoint\n"), steppedReport);
+            assertTrue(steppedReport.contains("at breakpoint line\n"), steppedReport);
+            assertFalse(steppedReport.contains("after breakpoint\n"), steppedReport);
 
             press(session, 'c', 'n');
             assertEquals("Continuing execution...", session.message());
@@ -299,7 +299,7 @@ class DebugRunUiTest {
             String finalReport = text(session.windows().get(1).buffer());
             assertTrue(finalReport.contains("Status: finished\n"), finalReport);
             assertTrue(finalReport.contains("Commands: 5  Failed: 0\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] after breakpoint\n"), finalReport);
+            assertTrue(finalReport.contains("after breakpoint\n"), finalReport);
             assertFalse(finalReport.contains("[暂停]"), finalReport);
             assertFalse(hasHighlight(EmacsRenderer.render(session, 24, 80)));
             assertFalse(hasPauseArrow(EmacsRenderer.render(session, 24, 80)));
@@ -368,12 +368,12 @@ class DebugRunUiTest {
                     paused.plainLine(3));
             assertEquals("", paused.plainLine(4).substring(0, 39).strip());
             assertTrue(paused.plainLine(1).startsWith("▸●"));
-            assertFalse(paused.plainLine(0).substring(0, 39).contains("[聊天] helper start"),
+            assertFalse(paused.plainLine(0).substring(0, 39).contains("helper start"),
                     "helper 上一行的旧摘要不应残留");
             String pausedReport = text(session.windows().get(1).buffer());
-            assertTrue(pausedReport.contains("[聊天] main start\n"), pausedReport);
-            assertTrue(pausedReport.contains("[聊天] helper start\n"), pausedReport);
-            assertFalse(pausedReport.contains("[聊天] helper end\n"), pausedReport);
+            assertTrue(pausedReport.contains("main start\n"), pausedReport);
+            assertTrue(pausedReport.contains("helper start\n"), pausedReport);
+            assertFalse(pausedReport.contains("helper end\n"), pausedReport);
 
             press(session, 'c', 'n');
             pumpForFinish(session);
@@ -385,8 +385,8 @@ class DebugRunUiTest {
             String finalReport = text(session.windows().get(1).buffer());
             assertTrue(finalReport.contains("Status: finished\n"), finalReport);
             assertTrue(finalReport.contains("Commands: 6  Failed: 0\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] helper end\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] main end\n"), finalReport);
+            assertTrue(finalReport.contains("helper end\n"), finalReport);
+            assertTrue(finalReport.contains("main end\n"), finalReport);
         } finally {
             if (session.debugSession() != null) {
                 session.debugSession().close();
@@ -415,8 +415,8 @@ class DebugRunUiTest {
             press(session, 'c', 'r');
             pumpForPauseAt(session, 0);
             String before = text(session.windows().get(1).buffer());
-            assertTrue(before.contains("[聊天] main before\n"), before);
-            assertFalse(before.contains("[聊天] inner one\n"), before);
+            assertTrue(before.contains("main before\n"), before);
+            assertFalse(before.contains("inner one\n"), before);
             Screen firstStop = EmacsRenderer.render(session, 24, 80);
             assertEquals(0, firstStop.cursorRow());
             for (int row = 0; row <= 4; row++) {
@@ -427,7 +427,7 @@ class DebugRunUiTest {
             assertTrue(firstStop.plainLine(5).substring(0, 39).contains("存储"),
                     firstStop.plainLine(5));
             assertFalse(firstStop.lines().get(6).contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE));
-            assertTrue(firstStop.plainLine(2).substring(0, 39).contains("[聊天] main before"),
+            assertTrue(firstStop.plainLine(2).substring(0, 39).contains("main before"),
                     firstStop.plainLine(2));
 
             press(session, 'c', 's');
@@ -437,9 +437,9 @@ class DebugRunUiTest {
                     "下一步是 step over，不应进入 helper，而应停在调用者的函数调用行");
             assertTrue(session.message().startsWith("Paused:"), session.message());
             String report = text(session.windows().get(1).buffer());
-            assertTrue(report.contains("[聊天] inner one\n"), report);
-            assertTrue(report.contains("[聊天] inner two\n"), report);
-            assertFalse(report.contains("[聊天] main after\n"), report);
+            assertTrue(report.contains("inner one\n"), report);
+            assertTrue(report.contains("inner two\n"), report);
+            assertFalse(report.contains("main after\n"), report);
             Screen afterStep = EmacsRenderer.render(session, 24, 80);
             assertEquals(1, afterStep.cursorRow());
             assertFalse(afterStep.lines().get(0).contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE),
@@ -460,7 +460,7 @@ class DebugRunUiTest {
             assertTrue(afterStep.plainLine(0).startsWith("● "),
                     "旧断点行只保留圆点，不再有箭头或摘要");
             for (int row = 0; row <= 5; row++) {
-                assertFalse(afterStep.plainLine(row).substring(0, 39).contains("[聊天] main before"),
+                assertFalse(afterStep.plainLine(row).substring(0, 39).contains("main before"),
                         "上一暂停行的摘要不应累计，row=" + row);
             }
 
@@ -468,7 +468,7 @@ class DebugRunUiTest {
             pumpForFinish(session);
             String finalReport = text(session.windows().get(1).buffer());
             assertTrue(finalReport.contains("Commands: 5  Failed: 0\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] main after\n"), finalReport);
+            assertTrue(finalReport.contains("main after\n"), finalReport);
         } finally {
             if (session.debugSession() != null) {
                 session.debugSession().close();
@@ -498,7 +498,7 @@ class DebugRunUiTest {
             assertFalse(paused.lines().get(5).contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE));
             assertTrue(paused.lines().get(5).contains(EmacsRenderer.DEBUG_TREE_SELECTED_STYLE));
             assertFalse(paused.lines().get(6).contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE));
-            assertTrue(paused.plainLine(2).substring(0, 39).contains("[聊天] first paused line"),
+            assertTrue(paused.plainLine(2).substring(0, 39).contains("first paused line"),
                     paused.plainLine(2));
 
             // C-c s：Windows Terminal 吞掉 Ctrl-S 时，不带 Ctrl 的第二键 s 仍可下一步。
@@ -516,12 +516,12 @@ class DebugRunUiTest {
             assertFalse(stepped.lines().get(6).contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE));
             assertTrue(stepped.lines().get(6).contains(EmacsRenderer.DEBUG_TREE_SELECTED_STYLE));
             assertFalse(stepped.lines().get(7).contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE));
-            assertTrue(stepped.plainLine(3).substring(0, 39).contains("[聊天] second paused line"),
+            assertTrue(stepped.plainLine(3).substring(0, 39).contains("second paused line"),
                     stepped.plainLine(3));
             assertEquals("", stepped.plainLine(2).substring(0, 39).strip());
             assertEquals("", stepped.plainLine(4).substring(0, 39).strip());
             for (int row = 0; row <= 5; row++) {
-                assertFalse(stepped.plainLine(row).substring(0, 39).contains("[聊天] first paused line"),
+                assertFalse(stepped.plainLine(row).substring(0, 39).contains("first paused line"),
                         "第一行的摘要不应继续显示，row=" + row);
             }
 
@@ -565,7 +565,7 @@ class DebugRunUiTest {
             assertFalse(outputStep.lines().get(6).contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE));
             assertEquals("", outputStep.plainLine(1).substring(0, 39).strip(),
                     "输出上方应有整行淡蓝空行");
-            assertTrue(outputStep.plainLine(2).substring(0, 39).contains("[聊天] hello inline"),
+            assertTrue(outputStep.plainLine(2).substring(0, 39).contains("hello inline"),
                     outputStep.plainLine(2));
             assertEquals("", outputStep.plainLine(3).substring(0, 39).strip(),
                     "输出下方应有整行淡蓝空行");
@@ -597,7 +597,7 @@ class DebugRunUiTest {
             assertTrue(setStep.plainLine(9).contains("data modify storage demo:data"));
             assertTrue(setStep.plainLine(1).startsWith("▸ "));
             for (int row = 0; row <= 9; row++) {
-                assertFalse(setStep.plainLine(row).substring(0, 39).contains("[聊天] hello inline"),
+                assertFalse(setStep.plainLine(row).substring(0, 39).contains("hello inline"),
                         "say 的摘要已随暂停行移走，row=" + row);
             }
 
@@ -714,7 +714,7 @@ class DebugRunUiTest {
                 }
             }
             assertTrue(screen.plainLine(screen.cursorRow() + 2).substring(0, 39)
-                            .contains("[聊天] scroll line 26"),
+                            .contains("scroll line 26"),
                     "滚动后的可见区域仍应显示当前暂停行的摘要块");
 
             press(session, 'c', 'n');
@@ -1404,10 +1404,10 @@ class DebugRunUiTest {
             assertEquals("say helper first", session.buffer().line(0));
             assertTrue(session.message().startsWith("Paused:"), session.message());
             String reportInside = text(session.windows().get(1).buffer());
-            assertTrue(reportInside.contains("[聊天] start\n"), reportInside);
-            assertTrue(reportInside.contains("[聊天] helper first\n"), reportInside);
-            assertFalse(reportInside.contains("[聊天] helper second\n"), reportInside);
-            assertFalse(reportInside.contains("[聊天] end\n"), reportInside);
+            assertTrue(reportInside.contains("start\n"), reportInside);
+            assertTrue(reportInside.contains("helper first\n"), reportInside);
+            assertFalse(reportInside.contains("helper second\n"), reportInside);
+            assertFalse(reportInside.contains("end\n"), reportInside);
 
             // 进入函数内部后，普通的“下一步”只在当前函数逐行执行。
             press(session, 'c');
@@ -1420,8 +1420,8 @@ class DebugRunUiTest {
             }, "step over inside callee");
             assertEquals("say helper second", session.buffer().line(1));
             String reportStopped = text(session.windows().get(1).buffer());
-            assertTrue(reportStopped.contains("[聊天] helper second\n"), reportStopped);
-            assertFalse(reportStopped.contains("[聊天] end\n"), reportStopped);
+            assertTrue(reportStopped.contains("helper second\n"), reportStopped);
+            assertFalse(reportStopped.contains("end\n"), reportStopped);
 
             press(session, 'c', 'n');
             pumpForFinish(session);
@@ -1430,9 +1430,9 @@ class DebugRunUiTest {
             assertEquals(0, session.lineIndex());
             String finalReport = text(session.windows().get(1).buffer());
             assertTrue(finalReport.contains("Status: finished\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] helper first\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] helper second\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] end\n"), finalReport);
+            assertTrue(finalReport.contains("helper first\n"), finalReport);
+            assertTrue(finalReport.contains("helper second\n"), finalReport);
+            assertTrue(finalReport.contains("end\n"), finalReport);
         } finally {
             if (session.debugSession() != null) {
                 session.debugSession().close();
@@ -1481,9 +1481,9 @@ class DebugRunUiTest {
             assertTrue(session.buffer().line(0).startsWith("data modify storage minecraft:__memory__ new_class"),
                     session.buffer().line(0));
             String reportInside = text(session.windows().get(1).buffer());
-            assertTrue(reportInside.contains("[聊天] start\n"), reportInside);
-            assertFalse(reportInside.contains("[聊天] new class helper\n"), reportInside);
-            assertFalse(reportInside.contains("[聊天] end\n"), reportInside);
+            assertTrue(reportInside.contains("start\n"), reportInside);
+            assertFalse(reportInside.contains("new class helper\n"), reportInside);
+            assertFalse(reportInside.contains("end\n"), reportInside);
 
             press(session, 'c', 'n');
             pumpForFinish(session);
@@ -1491,8 +1491,8 @@ class DebugRunUiTest {
             assertSame(source, origin.buffer());
             String finalReport = text(session.windows().get(1).buffer());
             assertTrue(finalReport.contains("Status: finished\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] new class helper\n"), finalReport);
-            assertTrue(finalReport.contains("[聊天] end\n"), finalReport);
+            assertTrue(finalReport.contains("new class helper\n"), finalReport);
+            assertTrue(finalReport.contains("end\n"), finalReport);
         } finally {
             if (session.debugSession() != null) {
                 session.debugSession().close();
@@ -1546,8 +1546,8 @@ class DebugRunUiTest {
             press(stepping, 'c', 'r');
             pumpForPauseAt(stepping, 1);
             String before = text(stepping.windows().get(1).buffer());
-            assertTrue(before.contains("[聊天] start\n"), before);
-            assertFalse(before.contains("[聊天] helper one\n"),
+            assertTrue(before.contains("start\n"), before);
+            assertFalse(before.contains("helper one\n"),
                     "断点位于函数调用行时，应先停在执行前，不能已经执行被调函数");
             assertEquals("function demo:lib/call_helper", stepping.buffer().line(1));
             assertEquals(1, stepping.lineIndex());
@@ -1566,8 +1566,8 @@ class DebugRunUiTest {
             assertEquals(0, stepping.lineIndex());
             assertEquals("say helper one", stepping.buffer().line(0));
             String inside = text(stepping.windows().get(1).buffer());
-            assertTrue(inside.contains("[聊天] helper one\n"), inside);
-            assertFalse(inside.contains("[聊天] helper two\n"), inside);
+            assertTrue(inside.contains("helper one\n"), inside);
+            assertFalse(inside.contains("helper two\n"), inside);
             press(stepping, 'c', 'n');
             pumpForFinish(stepping);
         } finally {
@@ -1584,23 +1584,23 @@ class DebugRunUiTest {
         try {
             press(over, 'c', 'r');
             pumpForPauseAt(over, 1);
-            assertFalse(text(over.windows().get(1).buffer()).contains("[聊天] helper one\n"));
+            assertFalse(text(over.windows().get(1).buffer()).contains("helper one\n"));
             press(over, 'c');
             type(over, "s");
             assertEquals("Stepping to next line...", over.message());
             pumpForPauseAt(over, 1);
             assertEquals("function demo:lib/call_helper", over.buffer().line(1));
             String after = text(over.windows().get(1).buffer());
-            assertTrue(after.contains("[聊天] helper one\n"),
+            assertTrue(after.contains("helper one\n"),
                     "在调用行按 C-c s 必须完整执行被调函数");
-            assertTrue(after.contains("[聊天] helper two\n"), after);
-            assertFalse(after.contains("[聊天] end\n"), after);
+            assertTrue(after.contains("helper two\n"), after);
+            assertFalse(after.contains("end\n"), after);
             assertTrue(over.message().startsWith("Paused:"), over.message());
             press(over, 'c', 'n');
             pumpForFinish(over);
             String finished = text(over.windows().get(1).buffer());
-            assertTrue(finished.contains("[聊天] helper two\n"), finished);
-            assertTrue(finished.contains("[聊天] end\n"), finished);
+            assertTrue(finished.contains("helper two\n"), finished);
+            assertTrue(finished.contains("end\n"), finished);
         } finally {
             if (over.debugSession() != null) {
                 over.debugSession().close();
@@ -1642,8 +1642,8 @@ class DebugRunUiTest {
             assertEquals(0, session.lineIndex());
             assertEquals("function demo:lib/inner_fn", session.buffer().line(0));
             String outerReport = text(session.windows().get(1).buffer());
-            assertTrue(outerReport.contains("[聊天] start\n"), outerReport);
-            assertFalse(outerReport.contains("[聊天] inner one\n"),
+            assertTrue(outerReport.contains("start\n"), outerReport);
+            assertFalse(outerReport.contains("inner one\n"),
                     "进入外层函数后，停在它第一行的嵌套函数调用之前，不应已经执行内层函数");
             Screen outerScreen = EmacsRenderer.render(session, 24, 80);
             assertTrue(outerScreen.lines().get(outerScreen.cursorRow()).contains(
@@ -1660,10 +1660,10 @@ class DebugRunUiTest {
             assertEquals(0, session.lineIndex());
             assertEquals("say inner one", session.buffer().line(0));
             String innerReport = text(session.windows().get(1).buffer());
-            assertTrue(innerReport.contains("[聊天] inner one\n"), innerReport);
-            assertFalse(innerReport.contains("[聊天] inner two\n"), innerReport);
-            assertFalse(innerReport.contains("[聊天] outer after\n"), innerReport);
-            assertFalse(innerReport.contains("[聊天] end\n"), innerReport);
+            assertTrue(innerReport.contains("inner one\n"), innerReport);
+            assertFalse(innerReport.contains("inner two\n"), innerReport);
+            assertFalse(innerReport.contains("outer after\n"), innerReport);
+            assertFalse(innerReport.contains("end\n"), innerReport);
 
             press(session, 'c');
             type(session, "s");
@@ -1675,8 +1675,8 @@ class DebugRunUiTest {
             }, "step inside nested function");
             assertEquals("say inner two", session.buffer().line(1));
             String innerSecond = text(session.windows().get(1).buffer());
-            assertTrue(innerSecond.contains("[聊天] inner two\n"), innerSecond);
-            assertFalse(innerSecond.contains("[聊天] outer after\n"), innerSecond);
+            assertTrue(innerSecond.contains("inner two\n"), innerSecond);
+            assertFalse(innerSecond.contains("outer after\n"), innerSecond);
 
             press(session, 'c', 'n');
             pumpForFinish(session);
@@ -1685,10 +1685,10 @@ class DebugRunUiTest {
             assertEquals(0, session.lineIndex());
             String finished = text(session.windows().get(1).buffer());
             assertTrue(finished.contains("Status: finished\n"), finished);
-            assertTrue(finished.contains("[聊天] inner one\n"), finished);
-            assertTrue(finished.contains("[聊天] inner two\n"), finished);
-            assertTrue(finished.contains("[聊天] outer after\n"), finished);
-            assertTrue(finished.contains("[聊天] end\n"), finished);
+            assertTrue(finished.contains("inner one\n"), finished);
+            assertTrue(finished.contains("inner two\n"), finished);
+            assertTrue(finished.contains("outer after\n"), finished);
+            assertTrue(finished.contains("end\n"), finished);
         } finally {
             if (session.debugSession() != null) {
                 session.debugSession().close();
@@ -1732,8 +1732,8 @@ class DebugRunUiTest {
             assertEquals(0, session.lineIndex());
             assertEquals("return run function demo:lib/return_inner", session.buffer().line(0));
             String outerReport = text(session.windows().get(1).buffer());
-            assertTrue(outerReport.contains("[聊天] start\n"), outerReport);
-            assertFalse(outerReport.contains("[聊天] inner\n"), outerReport);
+            assertTrue(outerReport.contains("start\n"), outerReport);
+            assertFalse(outerReport.contains("inner\n"), outerReport);
 
             press(session, 'c');
             type(session, "i");
@@ -1745,8 +1745,8 @@ class DebugRunUiTest {
             assertEquals(0, session.lineIndex());
             assertEquals("say inner", session.buffer().line(0));
             String innerReport = text(session.windows().get(1).buffer());
-            assertTrue(innerReport.contains("[聊天] inner\n"), innerReport);
-            assertFalse(innerReport.contains("[聊天] end\n"), innerReport);
+            assertTrue(innerReport.contains("inner\n"), innerReport);
+            assertFalse(innerReport.contains("end\n"), innerReport);
 
             press(session, 'c');
             type(session, "s");
@@ -1758,8 +1758,8 @@ class DebugRunUiTest {
             }, "pause on return value line in nested function");
             assertEquals("return 9", session.buffer().line(1));
             String returnedReport = text(session.windows().get(1).buffer());
-            assertTrue(returnedReport.contains("[聊天] inner\n"), returnedReport);
-            assertFalse(returnedReport.contains("[聊天] outer never\n"), returnedReport);
+            assertTrue(returnedReport.contains("inner\n"), returnedReport);
+            assertFalse(returnedReport.contains("outer never\n"), returnedReport);
             Screen returnedScreen = EmacsRenderer.render(session, 24, 80);
             boolean showsReturnValue = false;
             for (int row = 0; row < returnedScreen.lines().size(); row++) {
@@ -1777,10 +1777,10 @@ class DebugRunUiTest {
             assertEquals(0, session.lineIndex());
             String finished = text(session.windows().get(1).buffer());
             assertTrue(finished.contains("Status: finished\n"), finished);
-            assertTrue(finished.contains("[聊天] inner\n"), finished);
-            assertTrue(finished.contains("[聊天] end\n"), finished);
-            assertFalse(finished.contains("[聊天] outer never\n"), finished);
-            assertFalse(finished.contains("[聊天] inner never\n"), finished);
+            assertTrue(finished.contains("inner\n"), finished);
+            assertTrue(finished.contains("end\n"), finished);
+            assertFalse(finished.contains("outer never\n"), finished);
+            assertFalse(finished.contains("inner never\n"), finished);
         } finally {
             if (session.debugSession() != null) {
                 session.debugSession().close();
@@ -1807,7 +1807,7 @@ class DebugRunUiTest {
         assertTrue(normal.message().startsWith("Simulation finished: commands=2;"), normal.message());
         String report = text(normal.windows().get(1).buffer());
         assertTrue(report.startsWith("RedTrace simulation run\n"), report);
-        assertTrue(report.contains("[聊天] normal first\n"), report);
+        assertTrue(report.contains("normal first\n"), report);
         assertFalse(hasHighlight(EmacsRenderer.render(normal, 24, 80)),
                 "普通模式运行到断点不应暂停或高亮");
 

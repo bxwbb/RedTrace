@@ -2,7 +2,7 @@
 
 **中文** | [English](README_EN.md)
 
-**当前版本：v1.0.1**
+**当前版本：v1.0.2**
 
 > **模拟目标：Minecraft Java 版 26.3**
 
@@ -23,13 +23,13 @@ RedTrace 是一个用 Java 编写的 **Minecraft Java 版 26.3 `.mcfunction` 函
 # 构建编辑器可执行 fat jar 和轻量 API jar
 .\gradlew.bat shadowJar apiJar
 # 编辑器 jar：包含 JLine、内置编辑器/CLI，可直接 java -jar 运行
-java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
 # API jar：嵌入 NeoForge 模组或 JVM 程序使用，不包含编辑器和 JLine
-# build\libs\RedTrace-1.0.1-api.jar
+# build\libs\RedTrace-1.0.2-api.jar
 
 # 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.0.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # 运行测试
 .\gradlew.bat test
@@ -57,10 +57,10 @@ Opened E:\...\demo.mcfunction
 
 ```powershell
 # 在真实终端里直接打开文件；省略文件则进入 *scratch* 空缓冲区
-java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
 
 # 帮助和按键列表
-java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
+java -jar build\libs\RedTrace-1.0.2-cli-all.jar --help
 ```
 
 | 按键 | 功能 |
@@ -153,7 +153,7 @@ java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
 - 当前暂停行断点栏的最左侧显示一个**黄色小箭头 `▸`**（RGB 255,215,0）；若该行有断点，粉红色圆点保留在箭头右边形成 `▸●`，没有断点时箭头右侧为空；普通断点行仍只显示 `●`。箭头只属于当前暂停行，随 `C-c s` / `C-c i` 移动到新的暂停行；开始下一步/步入/继续、继续到结束或退出调试后立即消失。旧暂停行不再有箭头、高亮或摘要。
 - 当前暂停行的代码行下面会插入一块摘要：**上方一行整行淡蓝空行 → 摘要文本（每条占一行，缩进两个空格）→ 下方一行整行淡蓝空行**。暂停代码行和这些空行/摘要行使用同一个淡蓝色背景，所以看起来是一整块高度扩展的高亮区域。摘要只显示当前暂停行这一条的刚执行结果，不累计之前任何行的摘要。
 - 摘要只在真正暂停时显示，而且每次暂停只显示当前暂停行的摘要。按 `C-c s` 或 `C-c C-n` 开始执行后如果没有暂停行，当前行的蓝底、摘要和箭头立即隐藏；下一次暂停时旧暂停行的摘要已经清除，只在新暂停行显示它自己的摘要。同一行再次执行时显示最新一次结果即可。调试结束仍恢复运行前的主函数缓冲区和原光标位置。
-- 摘要总结每条命令做了什么：`say`/`tellraw` 显示 `[聊天] 文本`；`data get` 显示 `[数据] 路径 = 值`；`data modify` / `data remove` 显示 storage 前后快照的差异（如 `storage demo:data n: 1 → 3`、`storage demo:data n: 新增 7`、`…: 删除（原值 …）`，列表元素按 `[下标]` 展开）；命令错误显示 `[错误] 原因`；`function` 调用显示 `调用函数 <id>（执行 N 行）`；条件不成立的 `execute` 显示 `条件不成立，未执行`；其他成功指令回退为 `执行成功（结果 N）`。每条命令最多保留 6 行变化摘要，超出时折叠为 `… 还有 N 项数据变化`，单值过长会截断；摘要只跟踪 storage 变化，文本颜色仍保持深色以保证在淡蓝底上可读，右侧报告仍保留完整的聊天/数据/错误输出。摘要只在左侧源窗口内联显示，不会写进右侧报告。
+- 摘要总结每条命令做了什么：`say`/`tellraw` 直接显示可见聊天文本（不再添加 `[聊天]` 前缀；摘要内保持深色）；`data get` 显示 `[数据] 路径 = 值`；`data modify` / `data remove` 显示 storage 前后快照的差异（如 `storage demo:data n: 1 → 3`、`storage demo:data n: 新增 7`、`…: 删除（原值 …）`，列表元素按 `[下标]` 展开）；命令错误显示 `[错误] 原因`；`function` 调用显示 `调用函数 <id>（执行 N 行）`；条件不成立的 `execute` 显示 `条件不成立，未执行`；其他成功指令回退为 `执行成功（结果 N）`。每条命令最多保留 6 行变化摘要，超出时折叠为 `… 还有 N 项数据变化`，单值过长会截断；摘要只跟踪 storage 变化，文本颜色仍保持深色以保证在淡蓝底上可读，右侧报告仍保留完整的聊天/数据/错误输出。摘要只在左侧源窗口内联显示，不会写进右侧报告。
 - 摘要文字下方保留原来的淡蓝空行后，**再空一行**，然后显示一个可交互的 storage 树。树也属于暂停块：未选中的节点行沿用淡蓝色背景；当前选中的节点整行使用白色背景（RGB 255,255,255）和深色文字，与原有编辑器光标无关。唯一的白色选中行可在所有树节点间移动。
 - 树的结构是 `存储 → 各 storage id → 子树`：根节点名称是 `存储`；第二层是当前暂停时 storage 中所有 id，按字典序排列（例如 `alpha:data`、`minecraft:__memory__`）；storage 根复合标签的每个键、键对应的复合标签子键、列表/数组元素继续递归展开。复合标签子节点名称是键名（按 NBT 插入顺序）；列表/数组元素名称是 `[0]`、`[1]` 等下标；标量、空复合标签、空列表/空数组都是叶子。**除了复合标签和普通列表（`[]`）之外，所有节点都在名称后显示自己的当前值**：字节 `1b`、短整 `2s`、整型 `3`、长整 `4L`、单精度浮点 `1.5f`、双精度浮点 `2.5d`、字符串 `"io.github.bxwbb.text.Test"`；字节/整型/长整型数组也显示整个数组值，例如 `[B;1b,2b]`、`[I;1,2]`、`[L;1L,2L]`。复合标签和普通列表由子节点展示结构，本行不重复整个容器值。完整格式例如 `"" class "io.github.bxwbb.text.Test"`、`I count 1`、`[] list`。
 - 树节点左侧的箭头表示展开状态：有子节点的折叠节点显示 `▸`，展开后变成 `▾`；叶子节点没有箭头，用两个空格占位使名称与同级节点的名称对齐。根节点 `存储` 初始折叠，显示为 `▸ {} 存储`；每个节点文字前缀按层级缩进两个空格。
@@ -180,7 +180,7 @@ java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
 - 删除节点时，被删标签已不在执行后的树中，因此仍存在的父复合标签或父列表会标红并显示父容器的 `旧列表/旧复合标签 → 新列表/新复合标签`（例如删除列表最后一项后父列表行显示 `[1,2] → [1]`）；子元素列表里只剩实际存在的标签。整行宽度不足时，普通节点的当前值会截短并保留开头、带 `…`；变化节点优先完整保留 `(不存在)` / `(已删除)` 占位，修改的旧值和新值会分别截短并带 `…`，两侧都保留，不会被挤掉新值。
 - 暂停不会把焦点从你当前选中的窗口抢走；高亮属于 `debugSourceWindow` 所在的那个源窗口，即使你切到右侧输出窗口阅读，停止行背景仍保留在源窗口。焦点默认始终留在启动调试时的源窗口。
 - 调试会话活动期间（运行或暂停）会拒绝编辑源文本、用 `C-x C-f`/Dired 打开文件、`C-x C-w` 另存为、删除/替换窗口，避免磁盘文件、断点和行号失配；`C-c C-n` 运行到结束、`C-c C-r` 重新开始或 `C-c C-q` 退出后恢复这些普通操作。`C-x C-s` 在没有改动时只显示无需保存。
-- 调试模式的输出报告开头是 `RedTrace debug simulation`，状态为 `running` / `paused` / `finished` / `finished with errors` / `cancelled` / `failed: ...`；结束时给出 `Commands: N  Failed: M`。正文只收集实际的 `[聊天]`（`say`/`tellraw`）、`[数据]`（`data get`）和 `[错误]`，**不会输出 `[暂停]` 之类的暂停日志**；当前停止位置只由源窗口的淡蓝高亮、摘要块、黄色箭头和 echo area 提示表示。由于断点行和单步行都是执行完成后才暂停，报告里已经包含当前暂停行产生的输出/错误。结果窗口的复用、右侧拆分、只读属性和空间不足报错与普通 `C-c C-r` 相同。
+- 调试模式的输出报告开头是 `RedTrace debug simulation`，状态为 `running` / `paused` / `finished` / `finished with errors` / `cancelled` / `failed: ...`；结束时给出 `Commands: N  Failed: M`。正文只收集实际的聊天可见文本（`say`/`tellraw`，不加 `[聊天]` 前缀，保留颜色/格式样式）、`[数据]`（`data get`）和 `[错误]`，**不会输出 `[暂停]` 之类的暂停日志**；当前停止位置只由源窗口的淡蓝高亮、摘要块、黄色箭头和 echo area 提示表示。由于断点行和单步行都是执行完成后才暂停，报告里已经包含当前暂停行产生的输出/错误。结果窗口的复用、右侧拆分、只读属性和空间不足报错与普通 `C-c C-r` 相同。
 - 普通模式（`-- NORMAL --`）下 `C-c C-r` 仍是一次性同步模拟运行，不读取断点、不暂停、不高亮；`C-c s` / `C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西。当前已实现 `C-c i` 步入和 `C-c s` step over：`C-c s` 会执行整个被调函数，只是不进入其内部逐行调试；没有 step out、变量/栈检查、条件断点或 GUD 命令缓冲区；已删除的 `C-c C-c` 和 `C-c C-p` 仍然 undefined。
 
 ### 普通模式模拟运行结果窗口（`C-c C-r`）
@@ -191,13 +191,13 @@ java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
 - 重复运行会复用同一个结果窗口并刷新它的内容，不会继续多拆窗口；刷新会新建一个只读报告缓冲区并重置结果窗口的滚动位置。若结果窗口已被关闭（`C-x 0` / `C-x 1`）或已经被换成别的缓冲区，下一次运行会重新在源窗口右侧拆一个新结果窗口。右侧空间不足时提示 `Window is too small to open simulation output on the right`，不会运行也不会拆窗。
 - `*RedTrace Output*` 是不绑定文件的虚拟只读 `EditorBuffer`：没有路径、没有修改标记，mode line 显示 `[RO]`，不能编辑、保存或另存为（只提示 `Buffer is read-only`）；退出编辑器后不保留。可以像普通只读窗口一样用光标/翻页/滚动键阅读，也可以用 `C-x C-f` 替换该窗口的缓冲区。
 - 报告开头显示 `RedTrace simulation run`、`File:`、`Status:`（`OK` / `completed with errors` / `aborted: ...`）和 `Commands: <执行数>  Failed: <失败数>`。其后按模拟顺序列出：
-  - `[聊天] ...`：`say` 消息，以及 `tellraw` 文本组件提取出的纯文本
+  - 直接显示聊天可见文本（无 `[聊天]` 前缀）：`say` 消息以及 `tellraw` 文本组件的可见文本，颜色/粗体/斜体等以 ANSI 样式显示
   - `[数据] <path> = <SNBT>`：`data get` 产生的结果
   - `[错误] <位置> | <原因>`：命令错误；普通命令出错后仍继续执行后续行，与模拟器一致
   - `[中止] ...` 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
   - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
 - 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令，也不会把 `say`/`tellraw` 发到任何真实客户端。
-- `tellraw` 目前支持的 JSON 文本组件子集：忽略目标选择器（`@a`、玩家名等不参与模拟）；接受 JSON 对象、数组或纯字符串，递归拼接 `text`、`extra`，没有 `text` 时取 `translate` 的键名（不做语言本地化），例如 `{"text":"Hello ","color":"gold","extra":[{"text":"world"}]}` 输出 `[聊天] Hello world`。`color`、`hoverEvent`、`clickEvent`、记分板分数、NBT 组件等交互展示效果不模拟；非法 JSON 组件作为该条命令错误报告。
+- `tellraw` 文本组件的详细支持范围见下方 `tellraw` 与“Java 版格式化代码”小节；颜色、粗体和斜体的 ANSI 样式会在可显示样式的输出窗口中渲染，非法 JSON 组件作为该条命令错误报告。
 
 ### 目录列表（简易 Dired）
 
@@ -232,7 +232,7 @@ java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.1-api.jar"))
+    implementation(files("libs/RedTrace-1.0.2-api.jar"))
 }
 ```
 
@@ -272,7 +272,7 @@ session.stepOver();       // 例如在 Stopped 事件中由编辑器按钮调用
 
 ## 批处理命令行（BatchMain）
 
-原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
+原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.0.2-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
 
 ```text
 io.github.bxwbb.cli.BatchMain [选项] <function-file>
@@ -290,17 +290,17 @@ io.github.bxwbb.cli.BatchMain [选项] <function-file>
 - `--step` 在每条函数命令执行前等待一次回车（包括被调用函数中的命令）；输入结束时继续执行。
 - 退出码：`0` 执行完成且没有明确的命令错误；`1` 至少有一条命令失败，或触发了递归 / 命令数上限；`2` 参数错误、无法读取文件或入口文件有语法错误。普通命令失败不会中断后续行，这与函数中一条命令失败后继续执行下一行的行为一致。
 
-默认输出使用方括号标签：`[聊天]` 对应 `say` 和 `tellraw` 提取出的文本，`[数据]` 对应 `data get`。错误写入标准错误。例如：
+`say` 和 `tellraw` 直接输出可见聊天文本，不再添加 `[聊天]` 前缀；其中 `say` 使用 `[Unknow] 消息` 的发送者格式。`[数据]` 对应 `data get`。错误写入标准错误。例如：
 
 ```text
-[聊天] 等级提升成功！
-[聊天] unless 分支执行了
-[数据] user.level = 3
-[聊天] 进入 announce 函数
-[数据] user = {name:"Steve",level:3,tags:["admin","operator","builder","tester"]}
-[数据] snapshot.level = 3
-[数据] counter = 15
-[聊天] 演示结束
+[0:0:0#0] [Unknow] 等级提升成功！
+[0:0:0#0] [Unknow] unless 分支执行了
+[0:0:0#0] [数据] user.level = 3
+[0:0:0#0] [Unknow] 进入 announce 函数
+[0:0:0#0] [数据] user = {name:"Steve",level:3,tags:["admin","operator","builder","tester"]}
+[0:0:0#0] [数据] snapshot.level = 3
+[0:0:0#0] [数据] counter = 15
+[0:0:0#0] [Unknow] 演示结束
 ```
 
 ## 支持的命令
@@ -312,7 +312,7 @@ say 你好，世界
 say
 ```
 
-把 `say` 后的整行当作消息；消息开头的空白分隔符会被去掉，行尾空白保留。空消息也允许。`say` 不会解析 `@a` 之类的选择器，也不做文本组件替换。
+把 `say` 后的整行当作消息；消息开头的空白分隔符会被去掉，行尾空白保留。空消息也允许。按 Java 版 `/say` 的默认聊天格式 `[%sender] %content` 显示，模拟器没有执行者模型，因此固定使用 `[Unknow] ` 作为普通样式的发送者前缀，例如 `say 你好` 输出 `[Unknow] 你好`。消息内容支持 Java 版 `§` 格式码（样式只作用于消息，不作用于 `[Unknow] ` 前缀）；`say` 不会像 `tellraw` 那样解析 JSON 文本组件，也不会替换 `@a` 等选择器，因此 `say {"text":"hi"}` 会原样显示这个 JSON 文本。
 
 ### `tellraw`
 
@@ -321,19 +321,65 @@ tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
 tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 ```
 
-`tellraw` 的语法是目标选择器加一个 JSON 文本组件；RedTrace 只模拟发送消息的可见纯文本，不处理任何真实接收者。目标选择器（`@a`、`@p`、`@s`、`@r`、玩家名等）会被接受但不影响输出；组件中的 `text`、`extra`（递归）会被拼接，没有 `text` 时用 `translate` 的键名，根组件可以是对象、数组或字符串。忽略 `color`、`hoverEvent`、`clickEvent`、字体、记分板/NBT 等展示或交互字段，也不做语言本地化。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。`tellraw` 与 `say` 的输出都通过 `[聊天]` 标签展示（批处理 CLI 和 `C-c C-r` 结果窗口均如此）。
+`tellraw` 的语法是目标选择器加一个 JSON 文本组件；RedTrace 模拟发送消息的可见文本与可呈现的样式，不处理任何真实接收者。目标选择器（`@a`、`@p`、`@s`、`@r`、玩家名等）会被接受但不影响输出；组件中的 `text`、`extra` 与 `children`（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，**不再添加 `[聊天]` 前缀**（批处理 CLI 和编辑器 `*RedTrace Output*` 输出窗口均如此）。
 
 当前支持的文本组件（同时接受传统字段形式和带 `type` 的写法）：
 
 - `text`：字符串、数字、布尔值或嵌套组件；`extra` / `children` 在主体后按顺序递归拼接。根组件可以是字符串、数字、布尔值、数组或对象。
-- `translate` / `translatable`：支持 `with` 参数列表、`fallback`，以及 `%s`、`%1$s`、`%2$s`、`%%` 格式化；内置少量常见聊天翻译键（如 `chat.type.text`、`multiplayer.player.joined`），找不到翻译时回退到 `fallback` 或键名本身。未提供 `with` 时保留键名，便于查看原始翻译键。
+- `translate` / `translatable`：支持 `with` 参数列表、`fallback`，以及 `%s`、`%1$s`、`%2$s`、`%%` 格式化；内置少量常见聊天翻译键（如 `chat.type.text`、`multiplayer.player.joined`），找不到翻译时回退到 `fallback` 或键名本身。未提供 `with` 时保留键名文本，并会继续解析其中的 `§` 格式码和继承组件样式（例如测试用的彩色翻译键）。
 - `score`：`{"score":{"name":"Alice","objective":"points"}}` 从当前调试/模拟记分板读取；分数不存在时输出空字符串。`score` 的 `name` 按字面持有者处理，不做实体选择器解析。
 - `selector`：接受选择器字符串（如 `@s`、`@a`）；没有实体/世界模型，因此保留选择器字面文本作为可见输出，`separator` 等选择器显示规则不模拟。
 - `keybind`：接受按键绑定 id（如 `key.jump`）；没有客户端按键布局，因此输出按键绑定 id 本身。
 - `nbt`：支持 storage 来源，如 `{"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "}`（也支持 `path` 字段和带 `type:"nbt"` 的写法）。`interpret:true` 会把选中的字符串当作文本组件递归求值；`interpret:false` 时字符串输出原始文本，其他 NBT 标签输出 SNBT。多选结果用 `separator` 连接（默认 `, `）；不带命名空间的 storage id 默认补 `minecraft:`。
 - `storage`：`{"type":"storage","storage":"demo:data","path":"message","interpret":true}` 等价于 storage 来源的 NBT 文本组件。
 
-`color`、`bold`、`italic`、`underlined`、`strikethrough`、`obfuscated`、`font`、`insertion`、`clickEvent`/`click_event`、`hoverEvent`/`hover_event` 等只影响视觉效果或交互的字段会被解析接受但忽略；RedTrace 仍只输出纯文本。未知组件类型会产生命令错误。组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法。`tellraw` 与 `say` 的输出都通过 `[聊天]` 标签展示（批处理 CLI 和 `C-c C-r` 结果窗口均如此）。
+`color`（16 种具名颜色或 `#RRGGBB`）会转换为终端 ANSI 前景色；`bold`、`italic`、`underlined`/`underline`、`strikethrough`、`obfuscated` 会转换为对应终端样式，并从父组件继承到 `extra`/`children` 子组件，子组件可覆盖。组件的颜色/格式会作为内部 `§` 代码的基础样式；在 Java 版规则下，`§r` 重置颜色与格式，颜色码会清除此前格式，之后的格式码可继续叠加。`font`、`insertion`、`clickEvent`/`click_event`、`hoverEvent`/`hover_event` 等仅交互/字体字段仍被忽略。批处理 CLI 与编辑器右侧输出窗口会渲染这些 ANSI 样式；源窗口内联摘要显示去掉代码/样式后的可见文本。未知组件类型会产生命令错误。
+
+### `title`
+
+支持 Java 版 `/title <targets> ...` 的以下形式：
+
+```mcfunction
+title @a times <fadeIn> <stay> <fadeOut>
+title @a title <文本组件>
+title @a subtitle <文本组件>
+title @a actionbar <文本组件>
+title @a clear
+title @a reset
+```
+
+- `times` 接受三个非负整数（tick），更新该目标参数的标题时间；默认淡入 10、停留 70、淡出 20 tick。
+- `title`、`subtitle`、`actionbar` 接受文本组件或纯字符串，并应用组件样式及 Java 版 `§` 格式码。标题的 `subtitle` 与 `actionbar` 共用同一组当前时间参数。
+- `clear` 清除标题；`reset` 重置标题并把该目标的时间参数恢复为默认值。
+- RedTrace 没有真实玩家接收者，目标选择器/玩家名只作为标题状态的字面键，不进行实体解析。
+- `title` 也支持放在 `execute ... run` 后面；它本身不调用函数。
+
+命令**不会**伪装成普通聊天消息，而是输出带独立深紫背景的事件行；`[事件]` 用黄色粗体和深紫背景强调，普通元数据为浅灰文字，标题文本保留自己的颜色/字体样式并整体铺上事件背景。示例：
+
+```text
+[0:0:0#0] [事件] 设置标题时间（目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick）
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） Hello World
+[0:0:0#0] [事件] 发送标题（类型=subtitle，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） Sub
+[0:0:0#0] [事件] 清除标题（目标=@a）
+[0:0:0#0] [事件] 重置标题与时间（目标=@a）
+```
+
+事件消息的 ANSI 背景色为 `#3B2E5A`（SGR `48;2;59;46;90`），与无背景的普通 `say`/`tellraw` 聊天输出明显区分；该事件行和普通聊天文本一样可在批量 CLI 与编辑器右侧输出窗口查看，但源窗口内联摘要仍显示去掉样式的可见文本。
+
+### 输出时间戳
+
+每条模拟输出记录（`say`/`tellraw` 聊天、`title` 事件、`[数据]`、`[错误]`、`[中止]`，以及批量 CLI 的 `--trace` 与诊断）前面都会加上日志式时间：
+
+```text
+[0:0:0#0] [Unknow] 你好
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=10，停留=70，淡出=20，持续时间=100 tick） Hello
+[0:0:0#0] [数据] n = 3
+```
+
+- 格式为 `[时:分:秒#刻]`，每秒 20 刻；当前所有命令在同一刻执行，所以默认时钟的当前输出固定为 `[0:0:0#0]`
+- 时间戳是白色粗体文字、醒目红色背景 `#B71C1C`（ANSI 背景 `48;2;183;28;28`），后接一个空格再接实际输出；`title` 事件行的时间戳后仍保留其独立的深紫事件背景
+- 时钟通过 `SimulationClock` 接口和 `MinecraftContext.clock(SimulationClock)` 注入，默认 `SimulationClock.fixedZero()`；可用 `SimulationClock.fromGameTicks(LongSupplier)` 或自定义实现为之后的延迟调度、不同刻执行预留接口
+- 报告标题、帮助/版本、参数用法提示和编辑器界面状态不是模拟输出记录，不添加时间戳
 
 ### Java 版格式化代码
 
@@ -344,7 +390,7 @@ tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 - `§l` 粗体、`§m` 删除线、`§n` 下划线、`§o` 斜体
 - `§r` 重置颜色和全部格式
 
-遵循 Java 版语义：颜色码只改变颜色，**不会清除**已有的粗体/斜体等格式，必须用 `§r` 显式重置。只实现 Java 版代码；基岩版独有的代码（如 `§g`）不会被识别为格式码，而是作为原字符保留在可见文本中。批处理 CLI 与编辑器右侧输出窗口会渲染这些 ANSI 样式；源窗口的内联调试摘要显示去掉代码后的可见文本。
+遵循 Java 版语义：颜色码会**清除此前已生效的粗体/斜体等格式**，格式码的作用只持续到下一个颜色码之前。例如 `§lX§cY` 中的 `Y` 不再加粗；需要红色粗体时应先写颜色码再写格式码，例如 `§c§lXY`。`§r` 会同时重置颜色和全部格式。只实现 Java 版代码；基岩版独有的代码（如 `§g`）不会被识别为格式码，而是作为原字符保留在可见文本中。批处理 CLI 与编辑器右侧输出窗口会渲染这些 ANSI 样式；源窗口的内联调试摘要显示去掉代码后的可见文本。
 
 ### `data`
 
@@ -627,6 +673,18 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 ```
 
 测试覆盖 SNBT 的所有标量和容器类型（无后缀整数默认 Int、无后缀小数和科学计数法默认 Float、显式 b/s/l/f/d 后缀与越界检查）、转义往返、类型数组、NBT 路径的多选与负数下标、`set/merge/append/prepend/insert/compute/remove`、`execute` 顺序执行/多条件/中途条件中断不执行 store（已记录的目标保持原值）/结尾 if data 或 predicate 直接输出匹配数量或 1/结尾 unless 成功输出 1/结尾条件失败时 store 写入 0/无修饰 execute run/`store result|success storage` 的类型、倍率、缺失路径、Void 跳过写入、return 输出捕获/`execute if function` 非零返回值语义/`if function` 不可作结尾、函数解析与宏（宏函数仅展开行首 `$` 宏行、每条宏行必须含有效占位符、数字键路径、`Byte/Short/Int/Long` 去类型后缀、`Float/Double` 普通十进制/指数展开/最多15位小数、字符串去最外层引号且保留内部空格、列表/复合标签/数组用 SNBT、直接 SNBT 参数与 `with storage <id>` 无路径整根/有路径单个复合标签、非宏函数忽略参数、宏缺失参数/无参数/无占位符报错）、`function #标签` JSON 读取（顺序、同 id 去重、嵌套标签、`required:false` 可选缺失、必需缺失与循环引用报错）、直接多函数非 Void 返回值和、全 Void 标签返回 Void、`return run function #tag` 首个非 Void 结果即停止并传播、`execute if function #tag` 逐个执行到首个非 Void 结果、标签内宏函数参数、`return` / `return run` / `return fail` 提前返回与返回值传播、32 位整数解析范围（小数/类型后缀/越界解析失败）、`return fail` 为无错误失败 0、`return run` 传播内层成败与结果并对 Void 内层失败返回 0、外层 `execute store result/success ... run return ...` 能捕获 return 自身输出且函数仍立即结束、`return run execute ...` 与 `execute ... run return ...` 在条件不成立时的区别、Void 函数使 `execute store` 跳过写入且 `execute if/unless function` 只把存在且非 0 的返回值视为真、`random` 命令的 `value`/`roll`、闭区间/开区间/完整范围/单值 int_range 解析、至少两个可能值限制（单值/min>max失败输出 0）、`0..2147483646`/`0..`/`..`/完整 32 位范围均能抽取且落在边界、大范围拒绝采样、`execute store success/result` 捕获、命名随机序列现场创建/连续抽样/相同参数 reset 后可重复/seed 与 includeSequenceId/includeWorldSeed 参数效果、`reset *` 移除数量与默认参数更新（随后创建的序列与显式同参数序列一致）、`new_class` 风格的 `return run function` + 宏 + `execute store result` 链、递归上限、命令数上限、谓词组合、错误后继续执行，以及批处理 CLI 选项与退出码。调试 API 测试额外覆盖条件断点、按函数 id / 文件路径设断点、单步进入/跳过/跳出、暂停请求、命令异常暂停、调用栈、暂停时读写 storage、watch 求值、事件线程切换和会话取消。Emacs 编辑器测试覆盖打开文件、minibuffer、字符/行/单词/翻页移动、目标列保持、滚动、制表符和宽字符、控制字符转义、按键解码，Find file 的 Tab 补全（唯一匹配、公共前缀、目录分隔符、候选分页、隐藏项、`~`、光标后缀），目录列表的排序和 `../` 项、`C-n/C-p` 选择、`Enter` 进入目录或打开文件、`^` 返回上级，`.mcfunction` 词法着色（字符串转义、`say` 消息、`#` 注释、宏占位符、数字后缀、水平滚动和普通文件不着色；直接 `function id` 与 `execute ... run function id` 的函数名亮青高亮、字符串里的 function 不误判、淡蓝暂停行上的函数名深青高亮），编辑器断点（`C-x space` 切换、红色圆点断点栏、按文件分别保留、非 `.mcfunction` 缓冲区拒绝、滚动时圆点固定、编辑行时的位置调整），基本编辑（字符 / Enter / Backspace / Delete / C-d、已修改 mode line 标记、Unicode 输入、Dired 只读），`C-x C-s` / `C-x C-w` 保存（UTF-8、BOM 与 CRLF 保留、无修改提示、scratch 新文件、覆盖确认、另存为和断点迁移、写失败保留修改、未保存修改阻止切换与退出确认），mode line 最左端 Vim 风格彩色模式徽标（蓝色 `-- NORMAL --`、绿色 `-- DEBUG --`、淡紫 `-- DIRED --`，选中窗口徽标后为反显白底、未选中窗口暗灰，echo area 不再重复显示模式），调试步入（`C-c i` 的第二键为不带 Ctrl 的 i，也接受 C-c 后 Tab/Ctrl-I：从暂停行步入直接 `function` 调用与 `execute store result ... run function` 嵌套调用，停在被调函数第一行；命中 `function` 调用行的断点先停在执行前，之后 C-c i 可进入、C-c s 可完整执行整个函数并在调用行完成后暂停；进入外层函数后若第一行仍是 function 调用（包括 return run function），会先停在该嵌套调用行执行前，再按 C-c i 进入内层函数、按 C-c s 整体执行内层并在外层调用行暂停，提前 return 会停止被调函数剩余行并恢复外层和主函数继续调试；暂停在 return 行时内联摘要显示 `返回 9`；C-c s 完整执行被调函数并保留其全部 say 输出，只是不进入其内部逐行调试，进入函数后 C-c s 可在函数内逐行、继续完成后恢复主函数缓冲区和光标；前缀提示含 `i Into`；无会话提示；暂停行与普通代码行的函数名颜色），以及调试模式（`C-c C-d` 切到 `-- DEBUG --`、`C-c C-q` 返回 `-- NORMAL --`，重复切换提示，调试模式标记、调试会话活动期间拒绝编辑/打开/另存为、退出后恢复），`C-x s` 保存别名），多窗口框架（`C-x 2` 上下拆分与 `C-x 3` 左右拆分、新窗口共享同一缓冲区、各窗口独立光标与滚动及独立 mode line、选中/未选中窗口的 mode line 样式、`C-x o` 循环选择、`C-x 0` 删除并重分配其余窗口大小、`C-x 1` 保留唯一窗口、在不同窗口打开不同文件与独立修改状态、删除/替换窗口和 `showBufferInWindow` 的未保存保护、共享同一已修改缓冲区的安全删除、最小尺寸拒绝与过小终端自动折叠布局、窗口之间的制表符分隔线（横线 `─`、竖线 `│` 与嵌套交点 `┬`、暗灰样式）、`C-x ^` / `C-x -` 调整高度、`C-x }` / `C-x {` 调整宽度、逐格调整到最小尺寸后拒绝、`C-x +` 恢复均匀、无拆分时提示、`C-x` 前缀提示列出窗口与调整命令）、模拟运行结果窗口（`C-c C-r` 首次在右侧拆出未选中的只读 `*RedTrace Output*`、焦点/光标留在源窗口、say/tellraw/data get 输出捕获、命令错误后继续、语法错误中止报告、状态与命令计数、重复运行复用并刷新同一结果窗口、结果窗口只读不能编辑保存、未保存/非 mcfunction/空间不足时拒绝、旧结果窗口被关闭或替换后重新创建、`tellraw` 的 `text`/`extra`/`translate` 纯文本提取与非法 JSON 错误）、调试模式运行与高亮（调试模式 `C-c C-r` 异步运行到主函数断点暂停、整行淡蓝背景只标当前停止行、`C-c C-s` step over 不进入被调函数并移动高亮、`C-c C-n` 继续立即清除高亮并在下一断点重现、结束后恢复原主函数缓冲区与光标、被调函数断点自动切换源文件并在结束后恢复、普通模式运行忽略断点且不高亮、无活动会话时快捷键提示、`C-c C-q` 取消调试并清除高亮、调试期间编辑/切换窗口被拒绝、输出报告只含聊天/数据/错误与最终计数且不写 `[暂停]` 日志）、调试内联执行摘要（`pauseAfterCommand` 断点/单行在命令执行完成后暂停、只显示当前暂停行摘要且上下各一行淡蓝空行、say/tellraw 与 data get 输出、storage 新增/数值变化/删除的深拷贝对比、错误摘要、function 调用摘要、整块连续淡蓝背景、单步后旧摘要和高亮完全消失不累计、当前暂停行左侧黄色小箭头（带断点显示 `▸●`、无断点只有 `▸`、下一步移动、继续或结束后隐藏、旧暂停行不显示箭头）、摘要显示时按虚拟行滚动保持当前暂停行可见、继续执行后摘要隐藏、结束后恢复原 topLine 且无高亮；DebugSession 测试覆盖后置暂停在嵌套断点下的栈式调用者/被调函数暂停顺序）、storage 树（从 NbtStorage 快照构建“存储”根节点、各 storage id、复合键、列表/数组元素层级，折叠/展开可见前序，空根与特殊字符键转义；UI 中初始 `▸ 存储` 根节点白色选中、Enter 展开为 `▾` 并显示子节点、再按折叠整棵子树、叶子节点可选中且 Enter 无效、`C-n`/`C-p` 与上下方向键移动选中且不改变暂停行、始终只有一行白色选中、焦点在输出窗口时不操作树、继续后整树隐藏；33 个节点的 storage 树自动滚动选中窗口、上滚后根节点移出视口、结束后恢复 topLine；12 种 NBT 类型徽标的文字与 RGB 配色、根与 storage id 的 `{}` 徽标、数组/列表/字符串/复合标签映射，`C-f`/`C-b`/左右方向键只跳过叶子在可展开节点间移动且不改变暂停行、没有可选节点时保持原选中、输出窗口焦点不拦截；普通节点中除复合标签和列表外的所有类型都显示当前值（字节/短整/整型/长整/单精度浮点/双精度浮点/字符串/字节数组/整型数组/长整型数组，例如 `"" class "io.github.bxwbb.text.Test"`、`I count 1`、`[I;1,2]` 格式的完整数组值）、复合标签和列表本行不重复整个容器值；当前暂停命令改变 storage 时，变化节点行默认自动展开祖先及自身，所有变化节点显示旧→新：修改已有值显示旧值→新值并两侧分别截短；新增标量/数组/复合标签显示 `(不存在) → 新值`，窄窗口下完整保留 `(不存在)` 占位并保留新值开头与省略号（例如 `new_class.class` 新增后父复合标签显示 `(不存在) → {class:…`、内部 `class` 字符串显示 `(不存在) → "io.git…`，两行都红并自动展开）、新增容器每个后代也产生新增变化并标红并显示自己的 `(不存在) → 新值`，删除时父节点显示旧→新；未选中红底白字与选中白底红字、下一步无存储变化时清除上一命令标红但仍保留展开状态；StorageChangeFormatter 单元测试覆盖修改/新增/嵌套/列表追加的深拷贝旧新值、删除键和列表项同时产生父节点变化、特殊字符键路径转义及新建 storage 子节点；新增 `new_class.class` 复合标签时父容器和内部 `class` 字符串节点都各自产生新增变化并携带自己的新值；UI 测试在窄窗口验证 `(不存在) → …` 截短、在宽窗口验证 `"" class (不存在) → "io.github.bxwbb.text.Test"` 完整显示），以及用 JLine `Display` + xterm 能力表驱动的真实按键字节流编辑、保存、断点、补全、Dired 和渲染测试。
+
+## 更新日志
+
+### v1.0.2
+
+- 扩展 `tellraw` / 文本组件支持：`text`、`translate`/`translatable`（`with`、`fallback`）、`score`、`selector`、`keybind`、`nbt`（storage、`interpret`、`separator`）、`storage` 组件以及 `extra`/`children` 递归子组件。组件 `color`（具名色/`#RRGGBB`）与 `bold`/`italic`/`underlined`/`strikethrough`/`obfuscated` 样式会继承并实际以 ANSI 显示；聊天输出直接显示内容，不再加 `[聊天]` 前缀。
+- 调整 `say` 输出为 Java 版默认发送者格式 `[Unknow] 消息`（无执行者模型时固定使用 `Unknow`），消息支持 Java 版 `§` 格式码但不解析 JSON 文本组件。
+- 新增 Java 版 `title` 命令：`title`、`subtitle`、`actionbar`、`times`、`clear`、`reset`，支持文本组件样式与 `§` 格式码；使用深紫背景、黄色粗体 `[事件]` 标记的独立事件行输出标题类型、目标、淡入/停留/淡出/持续时间等参数。
+- 为所有模拟输出记录增加可注入时钟的日志式时间戳 `[0:0:0#0] `：白字粗体、红底 `#B71C1C`，默认固定 tick 0，通过 `SimulationClock` / `MinecraftContext.clock(...)` 预留未来按刻延迟的输出接口。
+- 支持 Minecraft Java 版 `§` 格式化代码（颜色、RGB、粗体、斜体、下划线、删除线、混淆和重置），遵循 Java 版“颜色码清除此前格式”的语义（需写成 `§c§l` 才能得到红色粗体），聊天输出在批量 CLI 与编辑器右侧输出窗口显示为 ANSI 样式；不把基岩版独有代码当作格式码。
+- 中英文 README 顶部醒目标注模拟目标为 Minecraft Java 版 26.3。
+- GitHub Actions 发版去重：普通 `master`/`main` push 不再触发构建；推送 `v*` 标签时只构建一次，并自动创建带编辑器 jar 和 API jar 的 GitHub Release。
 
 ## 参与改进
 

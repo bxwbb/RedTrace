@@ -9,6 +9,7 @@ public final class MinecraftContext {
 
     private final NbtStorage storage;
     private final Scoreboard scoreboard = new Scoreboard();
+    private SimulationClock clock = SimulationClock.fixedZero();
 
     public MinecraftContext() {
         this(new NbtStorage());
@@ -24,5 +25,13 @@ public final class MinecraftContext {
 
     public Scoreboard scoreboard() {
         return scoreboard;
+    }
+
+    public SimulationClock clock() {
+        return clock;
+    }
+
+    public void clock(SimulationClock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 }

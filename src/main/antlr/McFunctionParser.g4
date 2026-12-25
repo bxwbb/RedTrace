@@ -38,6 +38,7 @@ command
     : com_data
     | com_say
     | com_tellraw
+    | com_title
     | com_function
     | com_execute
     | com_return
@@ -180,6 +181,11 @@ com_say
 // tellraw <targets> <JSON text component>；目标选择器不参与模拟，文本组件提取为纯文本输出。
 com_tellraw
     : COM_TELLRAW MESSAGE?
+    ;
+
+// title <targets> (title|subtitle|actionbar|times|clear|reset) ...；子命令和参数在模拟器中按原始文本解析。
+com_title
+    : COM_TITLE MESSAGE?
     ;
 
 // ==================== 名称 ====================

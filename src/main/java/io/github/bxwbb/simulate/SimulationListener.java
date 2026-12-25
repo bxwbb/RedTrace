@@ -29,6 +29,11 @@ public interface SimulationListener {
         onSay(message.plain(), location);
     }
 
+    /** 独立的标题事件行（与普通聊天输出样式区分）；默认仍是可被输出句柄捕获的格式化消息。 */
+    default void onFormattedEvent(FormattedText message, SourceLocation location) {
+        onFormattedSay(message, location);
+    }
+
     /** tellraw 的文本组件被提取为纯文本后的输出；默认与 say 共用聊天输出。 */
     default void onTellraw(String targets, String message, SourceLocation location) {
         onSay(message, location);

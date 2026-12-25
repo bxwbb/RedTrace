@@ -503,6 +503,11 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         }
     }
 
+    /** 调试上下文使用的模拟时钟；输出时间戳按它取得当前刻。 */
+    public io.github.bxwbb.simulate.SimulationClock getSimulationClock() {
+        return context.clock();
+    }
+
     /** 指定 storage 根标签的深拷贝；不存在时返回空。 */
     public Optional<NbtCompound> getStorage(String storageId) {
         synchronized (lock) {
