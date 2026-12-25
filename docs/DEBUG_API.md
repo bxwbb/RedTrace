@@ -1,20 +1,20 @@
 # RedTrace 嵌入式调试器 API
 
-面向 **NeoForge 模组 / 其他 JVM 应用**的调试 API。它不依赖 Minecraft、NeoForge 或任何 UI 框架，只要求 Java 21；把构建好的 `RedTrace-1.0.0-cli-all.jar` 加到模组的依赖里即可直接使用。
+面向 **NeoForge 模组 / 其他 JVM 应用**的调试 API。它不依赖 Minecraft、NeoForge 或任何 UI 框架，只要求 Java 21；把构建好的轻量 `RedTrace-1.0.1-api.jar` 加到模组的依赖里即可直接使用。
 
 API 的全部入口在 `io.github.bxwbb.debug` 包，入口类是 [`DebugSession`](../src/main/java/io/github/bxwbb/debug/DebugSession.java)。原来的 `FunctionSimulator` 仍保留，适合不需要暂停和交互的批处理调用；需要断点、单步和检查状态时使用 `DebugSession`。
 
 ## 1. 在 NeoForge 模组中添加依赖
 
-把 [`build/libs/RedTrace-1.0.0-cli-all.jar`](../build/libs/RedTrace-1.0.0-cli-all.jar) 放进模组项目的 `libs/`，然后让项目依赖它：
+把 [`build/libs/RedTrace-1.0.1-api.jar`](../build/libs/RedTrace-1.0.1-api.jar) 放进模组项目的 `libs/`，然后让项目依赖它：
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.0-cli-all.jar"))
+    implementation(files("libs/RedTrace-1.0.1-api.jar"))
 }
 ```
 
-jar 已包含 ANTLR 运行时；为了主控制台的全屏查看器，也包含 JLine 3（`DebugSession` API 本身不使用 JLine）。若模组还要把依赖打进自身的 mod jar，按你使用的 NeoForge MDK 的 `jarJar` 配置把这个文件作为嵌入依赖即可；如果只是开发环境或由启动器统一提供库，普通的 `implementation(files(...))` 就够了。API 本身没有 `mods.toml`，不是独立模组。
+API jar 已包含 ANTLR 运行时，不包含 JLine、编辑器或 CLI 入口。若模组还要把依赖打进自身的 mod jar，按你使用的 NeoForge MDK 的 `jarJar` 配置把这个文件作为嵌入依赖即可；如果只是开发环境或由启动器统一提供库，普通的 `implementation(files(...))` 就够了。API 本身没有 `mods.toml`，不是独立模组。
 
 ## 2. 最小接入示例
 

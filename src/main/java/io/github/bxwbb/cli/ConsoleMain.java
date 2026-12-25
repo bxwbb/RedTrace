@@ -258,6 +258,6 @@ public final class ConsoleMain {
                   -V, --version    显示版本
 
                 原来的批处理执行器可通过以下方式使用:
-                  java -cp build\\libs\\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain --help""");
+                  java -cp build\\libs\\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain --help""");
     }
 }

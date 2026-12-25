@@ -3,6 +3,7 @@ name: Build JAR
 on:
   push:
     branches: [master, main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -34,13 +35,43 @@ jobs:
       - name: Upload editor JAR
         uses: actions/upload-artifact@v4
         with:
-          name: RedTrace-v1.0.0-editor-all
-          path: build/libs/RedTrace-1.0.0-cli-all.jar
+          name: RedTrace-v1.0.1-editor-all
+          path: build/libs/RedTrace-1.0.1-cli-all.jar
           if-no-files-found: error
 
       - name: Upload API JAR
         uses: actions/upload-artifact@v4
         with:
-          name: RedTrace-v1.0.0-api
-          path: build/libs/RedTrace-1.0.0-api.jar
+          name: RedTrace-v1.0.1-api
+          path: build/libs/RedTrace-1.0.1-api.jar
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download editor JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: RedTrace-v1.0.1-editor-all
+          path: release
+
+      - name: Download API JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: RedTrace-v1.0.1-api
+          path: release
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: RedTrace v1.0.1
+          generate_release_notes: true
+          files: |
+            release/RedTrace-1.0.1-cli-all.jar
+            release/RedTrace-1.0.1-api.jar

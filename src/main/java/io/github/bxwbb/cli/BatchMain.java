@@ -26,7 +26,7 @@ import java.nio.file.Path;
 /** RedTrace 命令行入口。 */
 public final class BatchMain {
 
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.0.1";
 
     private BatchMain() {
     }

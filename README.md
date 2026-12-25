@@ -2,7 +2,7 @@
 
 **中文** | [English](README_EN.md)
 
-**当前版本：v1.0.0**
+**当前版本：v1.0.1**
 
 RedTrace 是一个用 Java 编写的 **Minecraft Java 版 `.mcfunction` 函数文件模拟器**。它不需要启动游戏，直接读取函数文件，在内存中维护 `storage` 命令存储并解释执行受支持的指令，适合用来验证数据包里的数据变换、条件分支、函数调用和宏展开逻辑。
 
@@ -21,19 +21,19 @@ RedTrace 是一个用 Java 编写的 **Minecraft Java 版 `.mcfunction` 函数�
 # 构建编辑器可执行 fat jar 和轻量 API jar
 .\gradlew.bat shadowJar apiJar
 # 编辑器 jar：包含 JLine、内置编辑器/CLI，可直接 java -jar 运行
-java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
 # API jar：嵌入 NeoForge 模组或 JVM 程序使用，不包含编辑器和 JLine
-# build\libs\RedTrace-1.0.0-api.jar
+# build\libs\RedTrace-1.0.1-api.jar
 
 # 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # 运行测试
 .\gradlew.bat test
 ```
 
-GitHub Actions 会在 push、PR 和手动触发时同时构建编辑器 jar 与 API jar，并分别上传为构建产物 `RedTrace-v1.0.0-editor-all` 和 `RedTrace-v1.0.0-api`。
+GitHub Actions 会在 push、PR 和手动触发时同时构建编辑器 jar 与 API jar，并分别上传为构建产物 `RedTrace-v1.0.1-editor-all` 和 `RedTrace-v1.0.1-api`；推送 `v*` 标签时还会自动创建 GitHub Release，并把两个 jar 作为 Release 附件上传。
 
 Linux / macOS 将 `.\gradlew.bat` 换为 `./gradlew`，路径分隔符换为 `/` 即可。
 
@@ -55,10 +55,10 @@ Opened E:\...\demo.mcfunction
 
 ```powershell
 # 在真实终端里直接打开文件；省略文件则进入 *scratch* 空缓冲区
-java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
 
 # 帮助和按键列表
-java -jar build\libs\RedTrace-1.0.0-cli-all.jar --help
+java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
 ```
 
 | 按键 | 功能 |
@@ -230,7 +230,7 @@ java -jar build\libs\RedTrace-1.0.0-cli-all.jar --help
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.0-api.jar"))
+    implementation(files("libs/RedTrace-1.0.1-api.jar"))
 }
 ```
 
@@ -270,7 +270,7 @@ session.stepOver();       // 例如在 Stopped 事件中由编辑器按钮调用
 
 ## 批处理命令行（BatchMain）
 
-原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
+原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
 
 ```text
 io.github.bxwbb.cli.BatchMain [选项] <function-file>

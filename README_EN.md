@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.0.0**
+**Current version: v1.0.1**
 
 RedTrace is a **Minecraft: Java Edition `.mcfunction` simulator written in Java**. It runs without launching the game: it reads function files directly, maintains `storage` in memory, and interprets a documented subset of commands. It is intended for validating data transformations, conditions, function calls and macro expansion in data packs.
 
@@ -25,19 +25,19 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.0.0-api.jar
+# build\libs\RedTrace-1.0.1-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
 ```
 
-GitHub Actions builds both the editor JAR and the API JAR on pushes, pull requests and manual runs, uploading them as the `RedTrace-v1.0.0-editor-all` and `RedTrace-v1.0.0-api` artifacts.
+GitHub Actions builds both the editor JAR and the API JAR on pushes, pull requests and manual runs, uploading them as the `RedTrace-v1.0.1-editor-all` and `RedTrace-v1.0.1-api` artifacts. Pushing a `v*` tag also creates a GitHub Release with both JARs attached.
 
 On Linux/macOS use `./gradlew` and `/` path separators.
 
@@ -50,8 +50,8 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.0.0-cli-all.jar --help
+java -jar build\libs\RedTrace-1.0.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.0.1-cli-all.jar --help
 ```
 
 ### Key bindings
@@ -195,7 +195,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.0-api.jar"))
+    implementation(files("libs/RedTrace-1.0.1-api.jar"))
 }
 ```
 
