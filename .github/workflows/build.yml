@@ -1,0 +1,39 @@
+name: Build JAR
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build RedTrace fat JAR
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Build fat JAR
+        run: ./gradlew --no-daemon shadowJar -x test --console=plain
+
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RedTrace-v1.0.0-cli-all
+          path: build/libs/RedTrace-1.0.0-cli-all.jar
+          if-no-files-found: error
