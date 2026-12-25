@@ -4,7 +4,9 @@
 
 **Current version: v1.0.1**
 
-RedTrace is a **Minecraft: Java Edition `.mcfunction` simulator written in Java**. It runs without launching the game: it reads function files directly, maintains `storage` in memory, and interprets a documented subset of commands. It is intended for validating data transformations, conditions, function calls and macro expansion in data packs.
+> **Simulation target: Minecraft: Java Edition 26.3**
+
+RedTrace is a **Minecraft: Java Edition 26.3 `.mcfunction` simulator written in Java**. It runs without launching the game: it reads function files directly, maintains `storage` in memory, and interprets a documented subset of commands. It is intended for validating data transformations, conditions, function calls and macro expansion in data packs.
 
 It has three entry points:
 
