@@ -37,7 +37,7 @@ java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain --t
 .\gradlew.bat test
 ```
 
-GitHub Actions builds both the editor JAR and the API JAR on pushes, pull requests and manual runs, uploading them as the `RedTrace-v1.0.1-editor-all` and `RedTrace-v1.0.1-api` artifacts. Pushing a `v*` tag also creates a GitHub Release with both JARs attached.
+GitHub Actions builds both the editor JAR and the API JAR for pull requests, manual runs and `v*` tag pushes, uploading them as the `RedTrace-editor-all` and `RedTrace-api` artifacts. Pushing a `v*` tag also creates a GitHub Release with both JARs attached. Ordinary pushes to `master`/`main` do not start an extra build, avoiding duplicate runs for the same commit.
 
 On Linux/macOS use `./gradlew` and `/` path separators.
 

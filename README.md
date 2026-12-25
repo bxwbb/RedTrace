@@ -33,7 +33,7 @@ java -cp build\libs\RedTrace-1.0.1-cli-all.jar io.github.bxwbb.cli.BatchMain --t
 .\gradlew.bat test
 ```
 
-GitHub Actions 会在 push、PR 和手动触发时同时构建编辑器 jar 与 API jar，并分别上传为构建产物 `RedTrace-v1.0.1-editor-all` 和 `RedTrace-v1.0.1-api`；推送 `v*` 标签时还会自动创建 GitHub Release，并把两个 jar 作为 Release 附件上传。
+GitHub Actions 会在 PR、手动触发和推送 `v*` 标签时同时构建编辑器 jar 与 API jar，并分别上传为构建产物 `RedTrace-editor-all` 和 `RedTrace-api`；推送 `v*` 标签时还会自动创建 GitHub Release，并把两个 jar 作为 Release 附件上传。普通 `master`/`main` push 不会额外构建，避免同一提交重复运行。
 
 Linux / macOS 将 `.\gradlew.bat` 换为 `./gradlew`，路径分隔符换为 `/` 即可。
 
