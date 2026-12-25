@@ -2,7 +2,7 @@
 
 **中文** | [English](README_EN.md)
 
-**当前版本：v1.0.2**
+**当前版本：v1.1.0**
 
 > **模拟目标：Minecraft Java 版 26.3**
 
@@ -23,13 +23,13 @@ RedTrace 是一个用 Java 编写的 **Minecraft Java 版 26.3 `.mcfunction` 函
 # 构建编辑器可执行 fat jar 和轻量 API jar
 .\gradlew.bat shadowJar apiJar
 # 编辑器 jar：包含 JLine、内置编辑器/CLI，可直接 java -jar 运行
-java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.0-cli-all.jar examples\hello.mcfunction
 # API jar：嵌入 NeoForge 模组或 JVM 程序使用，不包含编辑器和 JLine
-# build\libs\RedTrace-1.0.2-api.jar
+# build\libs\RedTrace-1.1.0-api.jar
 
 # 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.0.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.1.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # 运行测试
 .\gradlew.bat test
@@ -57,10 +57,10 @@ Opened E:\...\demo.mcfunction
 
 ```powershell
 # 在真实终端里直接打开文件；省略文件则进入 *scratch* 空缓冲区
-java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.0-cli-all.jar examples\hello.mcfunction
 
 # 帮助和按键列表
-java -jar build\libs\RedTrace-1.0.2-cli-all.jar --help
+java -jar build\libs\RedTrace-1.1.0-cli-all.jar --help
 ```
 
 | 按键 | 功能 |
@@ -104,6 +104,29 @@ java -jar build\libs\RedTrace-1.0.2-cli-all.jar --help
 - `C-x C-f` 的 minibuffer 支持字符输入、`Backspace`、`Delete`、左右移动、`Home/End`、`C-a/C-e/C-b/C-f`；`Enter` 确认，`C-g`/`Esc` 取消。相对路径相对于进程当前工作目录，支持 `~` 展开。
 - Find file 支持 Emacs 风格的 `Tab` 补全：唯一匹配时直接补全；目录会自动在末尾补路径分隔符；多个匹配时先补全公共前缀。到达公共前缀尽头后，第一次 `Tab` 显示 `Complete, but not unique`，再按一次 `Tab` 在 echo area 分页列出候选，继续按 `Tab` 翻页。按候选前缀继续输入可缩小范围；已完成补全时按 `Enter` 打开文件。
 - 文件补全列出当前目录的文件和子目录；以 `.` 开头的隐藏项只有输入以 `.` 开头的前缀后才会显示。Windows 上匹配文件名时忽略大小写，并保留磁盘上的实际大小写。为了不额外弹出 Emacs 的 `*Completions*` 窗口，候选直接显示在 echo area。
+
+### 界面语言与配置文件
+
+编辑器启动时会在 **jar 包同目录**读取或创建 `RedTrace.ini`，并在同目录 `language/` 文件夹加载 JSON 语言文件：
+
+```text
+RedTrace-1.1.0-cli-all.jar
+RedTrace.ini
+language/
+  zh_cn.json
+  en_us.json
+```
+
+默认的 `RedTrace.ini`：
+
+```ini
+# RedTrace editor configuration
+language=zh_cn
+```
+
+`language` 的值是 `language/` 下语言文件的文件名（不带 `.json`）。jar 内置了中文 `zh_cn` 和英文 `en_us`；如果启动时 `language/` 目录不存在，会自动创建并把这两份内置文件写进去，已存在的语言文件不会被覆盖。修改 ini 后重新启动编辑器即可切换语言。选中的语言文件不存在或无效时会回退到中文/内置语言。
+
+想贡献新语言时，只需复制 `zh_cn.json` 或 `en_us.json` 为例如 `ja_jp.json`，翻译其中的 JSON 键值对，并把配置改成 `language=ja_jp`；无需重新构建 jar。JSON 的键是界面文案标识/英文原文，值是当前语言的实际显示文本。
 
 ### 多窗口（Emacs window）框架
 
@@ -232,7 +255,7 @@ java -jar build\libs\RedTrace-1.0.2-cli-all.jar --help
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.2-api.jar"))
+    implementation(files("libs/RedTrace-1.1.0-api.jar"))
 }
 ```
 
@@ -272,7 +295,7 @@ session.stepOver();       // 例如在 Stopped 事件中由编辑器按钮调用
 
 ## 批处理命令行（BatchMain）
 
-原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.0.2-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
+原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.1.0-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
 
 ```text
 io.github.bxwbb.cli.BatchMain [选项] <function-file>
@@ -377,7 +400,7 @@ title @a reset
 ```
 
 - 格式为 `[时:分:秒#刻]`，每秒 20 刻；当前所有命令在同一刻执行，所以默认时钟的当前输出固定为 `[0:0:0#0]`
-- 时间戳是白色粗体文字、醒目红色背景 `#B71C1C`（ANSI 背景 `48;2;183;28;28`），后接一个空格再接实际输出；`title` 事件行的时间戳后仍保留其独立的深紫事件背景
+- 时间戳是粗体文字，按输出级别使用不同背景：**信息**为蓝色 `#1565C0` 底白字，**警告**为黄色 `#F9E2AF` 底深色字，**错误**为红色 `#B71C1C` 底白字；后接一个空格再接实际输出。聊天、标题事件、`[数据]`、`--trace` 归为信息；`[中止]`/取消归为警告；`[错误]`、语法诊断与执行失败归为错误。`title` 事件行的时间戳后仍保留其独立的深紫事件背景
 - 时钟通过 `SimulationClock` 接口和 `MinecraftContext.clock(SimulationClock)` 注入，默认 `SimulationClock.fixedZero()`；可用 `SimulationClock.fromGameTicks(LongSupplier)` 或自定义实现为之后的延迟调度、不同刻执行预留接口
 - 报告标题、帮助/版本、参数用法提示和编辑器界面状态不是模拟输出记录，不添加时间戳
 
@@ -676,12 +699,17 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ## 更新日志
 
+### v1.1.0
+
+- 编辑器界面国际化：新增 `RedTrace.ini`（默认 `language=zh_cn`）与 jar 同目录 `language/` 加载机制，内置并自动释放 `zh_cn.json` / `en_us.json`；主控制台帮助、模式行、按键提示和常见界面消息支持中英文，新增语言只需添加 JSON 文件并修改 ini。
+- 输出时间戳改为按日志级别着色：信息蓝色背景、警告黄色背景、错误红色背景；聊天/标题事件/数据/跟踪为信息，`[中止]`/取消为警告，`[错误]`/诊断/执行失败为错误。
+
 ### v1.0.2
 
 - 扩展 `tellraw` / 文本组件支持：`text`、`translate`/`translatable`（`with`、`fallback`）、`score`、`selector`、`keybind`、`nbt`（storage、`interpret`、`separator`）、`storage` 组件以及 `extra`/`children` 递归子组件。组件 `color`（具名色/`#RRGGBB`）与 `bold`/`italic`/`underlined`/`strikethrough`/`obfuscated` 样式会继承并实际以 ANSI 显示；聊天输出直接显示内容，不再加 `[聊天]` 前缀。
 - 调整 `say` 输出为 Java 版默认发送者格式 `[Unknow] 消息`（无执行者模型时固定使用 `Unknow`），消息支持 Java 版 `§` 格式码但不解析 JSON 文本组件。
 - 新增 Java 版 `title` 命令：`title`、`subtitle`、`actionbar`、`times`、`clear`、`reset`，支持文本组件样式与 `§` 格式码；使用深紫背景、黄色粗体 `[事件]` 标记的独立事件行输出标题类型、目标、淡入/停留/淡出/持续时间等参数。
-- 为所有模拟输出记录增加可注入时钟的日志式时间戳 `[0:0:0#0] `：白字粗体、红底 `#B71C1C`，默认固定 tick 0，通过 `SimulationClock` / `MinecraftContext.clock(...)` 预留未来按刻延迟的输出接口。
+- 为所有模拟输出记录增加可注入时钟的日志式时间戳 `[0:0:0#0] `：按级别使用蓝色背景（信息）、黄色背景（警告）、红色背景（错误），默认固定 tick 0，通过 `SimulationClock` / `MinecraftContext.clock(...)` 预留未来按刻延迟的输出接口。
 - 支持 Minecraft Java 版 `§` 格式化代码（颜色、RGB、粗体、斜体、下划线、删除线、混淆和重置），遵循 Java 版“颜色码清除此前格式”的语义（需写成 `§c§l` 才能得到红色粗体），聊天输出在批量 CLI 与编辑器右侧输出窗口显示为 ANSI 样式；不把基岩版独有代码当作格式码。
 - 中英文 README 顶部醒目标注模拟目标为 Minecraft Java 版 26.3。
 - GitHub Actions 发版去重：普通 `master`/`main` push 不再触发构建；推送 `v*` 标签时只构建一次，并自动创建带编辑器 jar 和 API jar 的 GitHub Release。

@@ -1,16 +1,16 @@
 # RedTrace 嵌入式调试器 API
 
-面向 **NeoForge 模组 / 其他 JVM 应用**的调试 API。它不依赖 Minecraft、NeoForge 或任何 UI 框架，只要求 Java 21；把构建好的轻量 `RedTrace-1.0.2-api.jar` 加到模组的依赖里即可直接使用。
+面向 **NeoForge 模组 / 其他 JVM 应用**的调试 API。它不依赖 Minecraft、NeoForge 或任何 UI 框架，只要求 Java 21；把构建好的轻量 `RedTrace-1.1.0-api.jar` 加到模组的依赖里即可直接使用。
 
 API 的全部入口在 `io.github.bxwbb.debug` 包，入口类是 [`DebugSession`](../src/main/java/io/github/bxwbb/debug/DebugSession.java)。原来的 `FunctionSimulator` 仍保留，适合不需要暂停和交互的批处理调用；需要断点、单步和检查状态时使用 `DebugSession`。
 
 ## 1. 在 NeoForge 模组中添加依赖
 
-把 [`build/libs/RedTrace-1.0.2-api.jar`](../build/libs/RedTrace-1.0.2-api.jar) 放进模组项目的 `libs/`，然后让项目依赖它：
+把 [`build/libs/RedTrace-1.1.0-api.jar`](../build/libs/RedTrace-1.1.0-api.jar) 放进模组项目的 `libs/`，然后让项目依赖它：
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.2-api.jar"))
+    implementation(files("libs/RedTrace-1.1.0-api.jar"))
 }
 ```
 

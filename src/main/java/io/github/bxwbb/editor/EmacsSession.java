@@ -1,5 +1,7 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.i18n.EditorLocalization;
+
 import io.github.bxwbb.debug.Breakpoint;
 import io.github.bxwbb.debug.DebugEvent;
 import io.github.bxwbb.debug.DebugSession;
@@ -14,6 +16,7 @@ import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.simulate.SimulationClock;
+import io.github.bxwbb.simulate.SimulationOutputLevel;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -217,7 +220,7 @@ public final class EmacsSession {
         if (plan == null) {
             windowTree = new WindowLayout.Leaf(selected);
             plan = WindowLayout.plan(windowTree, availableRows, screenColumns);
-            message = "Window layout collapsed: terminal too small";
+            message = EditorLocalization.t("Window layout collapsed: terminal too small");
         }
         if (plan == null) {
             windowPlan = new WindowLayout.Plan(List.of(), List.of());
@@ -273,23 +276,23 @@ public final class EmacsSession {
         EditorWindow created = selected.copyForSplit();
         WindowLayout.Node newTree = WindowLayout.insertSplit(windowTree, selected, created, orientation);
         if (newTree == null) {
-            message = "Selected window is not in the layout";
+            message = EditorLocalization.t("Selected window is not in the layout");
             return false;
         }
         WindowLayout.Plan plan =
                 WindowLayout.plan(newTree, Math.max(1, screenRows - 1), screenColumns);
         if (plan == null) {
             message = orientation == WindowLayout.Orientation.STACKED
-                    ? "Window is too small to split below"
-                    : "Window is too small to split right";
+                    ? EditorLocalization.t("Window is too small to split below")
+                    : EditorLocalization.t("Window is too small to split right");
             return false;
         }
         windowTree = newTree;
         selected = created;
         applyWindowGeometry();
         message = orientation == WindowLayout.Orientation.STACKED
-                ? "Split below: new window selected"
-                : "Split right: new window selected";
+                ? EditorLocalization.t("Split below: new window selected")
+                : EditorLocalization.t("Split right: new window selected");
         return true;
     }
 
@@ -297,32 +300,32 @@ public final class EmacsSession {
     public boolean otherWindow() {
         List<EditorWindow> all = windows();
         if (all.size() < 2) {
-            message = "Only one window";
+            message = EditorLocalization.t("Only one window");
             return false;
         }
         int index = all.indexOf(selected);
         int next = (index + 1) % all.size();
         selected = all.get(next);
         ensureCursorVisible(selected);
-        message = "Window " + (next + 1) + "/" + all.size();
+        message = EditorLocalization.t("Window %d/%d", next + 1, all.size());
         return true;
     }
 
     /** C-x 0：删除选中窗口；只剩一个窗口时不删除。 */
     public boolean deleteSelectedWindow() {
         if (debugSessionActive()) {
-            message = "Cannot delete windows while debugging; finish or press C-c C-q";
+            message = EditorLocalization.t("Cannot delete windows while debugging; finish or press C-c C-q");
             return false;
         }
         List<EditorWindow> all = windows();
         if (all.size() < 2) {
-            message = "Only one window";
+            message = EditorLocalization.t("Only one window");
             return false;
         }
         boolean bufferShownElsewhere = all.stream()
                 .anyMatch(window -> window != selected && window.buffer == selected.buffer);
         if (selected.buffer.isModified() && !bufferShownElsewhere) {
-            message = "Unsaved changes; save before deleting the only window showing this buffer";
+            message = EditorLocalization.t("Unsaved changes; save before deleting the only window showing this buffer");
             return false;
         }
         int index = all.indexOf(selected);
@@ -330,7 +333,7 @@ public final class EmacsSession {
         windowTree = WindowLayout.remove(windowTree, selected);
         selected = next;
         applyWindowGeometry();
-        message = "Deleted window";
+        message = EditorLocalization.t("Deleted window");
         return true;
     }
 
@@ -340,12 +343,12 @@ public final class EmacsSession {
      */
     public boolean deleteOtherWindows() {
         if (debugSessionActive()) {
-            message = "Cannot delete windows while debugging; finish or press C-c C-q";
+            message = EditorLocalization.t("Cannot delete windows while debugging; finish or press C-c C-q");
             return false;
         }
         List<EditorWindow> all = windows();
         if (all.size() < 2) {
-            message = "Only one window";
+            message = EditorLocalization.t("Only one window");
             return false;
         }
         for (EditorWindow window : all) {
@@ -353,13 +356,13 @@ public final class EmacsSession {
                 continue;
             }
             if (window.buffer.isModified() && window.buffer != selected.buffer) {
-                message = "Unsaved changes in another window; save before deleting other windows";
+                message = EditorLocalization.t("Unsaved changes in another window; save before deleting other windows");
                 return false;
             }
         }
         windowTree = new WindowLayout.Leaf(selected);
         applyWindowGeometry();
-        message = "Deleted other windows";
+        message = EditorLocalization.t("Deleted other windows");
         return true;
     }
 
@@ -391,32 +394,34 @@ public final class EmacsSession {
                 windowTree, selected, vertical, delta, availableRows, screenColumns);
         if (resized == null) {
             message = WindowLayout.hasSplitFor(windowTree, selected, orientation)
-                    ? "Cannot resize further: window is at minimum size"
-                    : "No split window to resize in that direction";
+                    ? EditorLocalization.t("Cannot resize further: window is at minimum size")
+                    : EditorLocalization.t("No split window to resize in that direction");
             return false;
         }
         windowTree = resized;
         applyWindowGeometry();
         message = vertical
-                ? (delta > 0 ? "Enlarged window height" : "Shrank window height")
-                : (delta > 0 ? "Enlarged window width" : "Shrank window width");
+                ? (delta > 0 ? EditorLocalization.t("Enlarged window height")
+                        : EditorLocalization.t("Shrank window height"))
+                : (delta > 0 ? EditorLocalization.t("Enlarged window width")
+                        : EditorLocalization.t("Shrank window width"));
         return true;
     }
 
     /** C-x +：把当前所有窗口的分割比例恢复为均匀分配。 */
     public boolean balanceWindows() {
         if (windowCount() < 2) {
-            message = "Only one window";
+            message = EditorLocalization.t("Only one window");
             return false;
         }
         WindowLayout.Node balanced = WindowLayout.balance(windowTree);
         if (WindowLayout.plan(balanced, Math.max(1, screenRows - 1), screenColumns) == null) {
-            message = "Cannot balance windows at current terminal size";
+            message = EditorLocalization.t("Cannot balance windows at current terminal size");
             return false;
         }
         windowTree = balanced;
         applyWindowGeometry();
-        message = "Balanced windows";
+        message = EditorLocalization.t("Balanced windows");
         return true;
     }
 
@@ -428,11 +433,11 @@ public final class EmacsSession {
         Objects.requireNonNull(window, "window");
         Objects.requireNonNull(newBuffer, "newBuffer");
         if (debugSessionActive()) {
-            message = "Cannot replace window buffers while debugging; finish or press C-c C-q";
+            message = EditorLocalization.t("Cannot replace window buffers while debugging; finish or press C-c C-q");
             return false;
         }
         if (!WindowLayout.contains(windowTree, window)) {
-            message = "Window is not part of this session layout";
+            message = EditorLocalization.t("Window is not part of this session layout");
             return false;
         }
         if (window.buffer == newBuffer) {
@@ -441,7 +446,7 @@ public final class EmacsSession {
         boolean oldBufferStillVisible = windows().stream()
                 .anyMatch(other -> other != window && other.buffer == window.buffer);
         if (window.buffer.isModified() && !oldBufferStillVisible) {
-            message = "Unsaved changes; save before replacing this window's buffer";
+            message = EditorLocalization.t("Unsaved changes; save before replacing this window's buffer");
             return false;
         }
         window.buffer = newBuffer;
@@ -451,7 +456,7 @@ public final class EmacsSession {
         window.leftColumn = 0;
         window.goalColumn = -1;
         applyWindowGeometry();
-        message = "Showing " + newBuffer.displayName();
+        message = EditorLocalization.t("Showing %s", newBuffer.displayName());
         return true;
     }
 
@@ -572,20 +577,20 @@ public final class EmacsSession {
             if (codePoint == '^') {
                 openParentDirectory();
             } else {
-                message = READ_ONLY_MESSAGE;
+                message = EditorLocalization.t(READ_ONLY_MESSAGE);
             }
             return;
         }
         if (codePoint == '\t' || codePoint >= 32) {
             insertCharacter(codePoint);
         } else {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
         }
     }
 
     private void insertCharacter(int codePoint) {
         if (!selected.buffer.isEditable()) {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
             return;
         }
         if (blockedByDebugSession()) {
@@ -601,7 +606,7 @@ public final class EmacsSession {
 
     private void insertNewline() {
         if (!selected.buffer.isEditable()) {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
             return;
         }
         if (blockedByDebugSession()) {
@@ -619,7 +624,7 @@ public final class EmacsSession {
 
     private void backspacePressed() {
         if (!selected.buffer.isEditable()) {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
             return;
         }
         if (blockedByDebugSession()) {
@@ -639,7 +644,7 @@ public final class EmacsSession {
             selected.lineIndex--;
             selected.charOffset = mergedOffset;
         } else {
-            message = "Beginning of buffer";
+            message = EditorLocalization.t("Beginning of buffer");
             ensureCursorVisible();
             return;
         }
@@ -650,7 +655,7 @@ public final class EmacsSession {
 
     private void deleteForwardChar() {
         if (!selected.buffer.isEditable()) {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
             return;
         }
         if (blockedByDebugSession()) {
@@ -666,7 +671,7 @@ public final class EmacsSession {
             selected.buffer.removeLine(selected.lineIndex + 1);
             breakpoints.removeLine(selected.buffer.path().orElse(null), selected.lineIndex + 2);
         } else {
-            message = "End of buffer";
+            message = EditorLocalization.t("End of buffer");
             ensureCursorVisible();
             return;
         }
@@ -677,7 +682,7 @@ public final class EmacsSession {
 
     private void handlePrefixKey(KeyEvent key) {
         if (key.isCtrl('f')) {
-            beginMinibuffer("Find file: ");
+            beginMinibuffer(EditorLocalization.t("Find file: "));
         } else if (key.kind() == KeyEvent.Kind.CHARACTER && key.codePoint() == ' ') {
             mode = InputMode.NORMAL;
             toggleBreakpointAtCurrentLine();
@@ -692,16 +697,16 @@ public final class EmacsSession {
         } else if (key.isCtrl('c')) {
             mode = InputMode.NORMAL;
             if (selected.buffer.isModified()) {
-                beginMinibuffer("Modified buffer; really quit? (yes or no) ",
+                beginMinibuffer(EditorLocalization.t("Modified buffer; really quit? (yes or no) "),
                         MinibufferAction.CONFIRM_QUIT, "");
             } else {
                 terminateActiveDebugSession(false);
                 quitRequested = true;
-                message = "Quit";
+                message = EditorLocalization.t("Quit");
             }
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             mode = InputMode.NORMAL;
-            message = "Quit";
+            message = EditorLocalization.t("Quit");
         } else if (key.kind() == KeyEvent.Kind.CHARACTER) {
             mode = InputMode.NORMAL;
             switch (key.codePoint()) {
@@ -715,11 +720,11 @@ public final class EmacsSession {
                 case '}' -> enlargeWindowWidth();
                 case '{' -> shrinkWindowWidth();
                 case '+' -> balanceWindows();
-                default -> message = "C-x " + key.describe() + " is undefined";
+                default -> message = EditorLocalization.t("C-x %s is undefined", key.describe());
             }
         } else {
             mode = InputMode.NORMAL;
-            message = "C-x " + key.describe() + " is undefined";
+            message = EditorLocalization.t("C-x %s is undefined", key.describe());
         }
     }
 
@@ -745,9 +750,9 @@ public final class EmacsSession {
         } else if (key.isCtrl('q')) {
             exitDebugMode();
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
-            message = "Quit";
+            message = EditorLocalization.t("Quit");
         } else {
-            message = "C-c " + key.describe() + " is undefined";
+            message = EditorLocalization.t("C-c %s is undefined", key.describe());
         }
     }
 
@@ -757,21 +762,21 @@ public final class EmacsSession {
 
     private void enterDebugMode() {
         if (debugMode) {
-            message = "Already in debug mode";
+            message = EditorLocalization.t("Already in debug mode");
             return;
         }
         debugMode = true;
-        message = "Entered debug mode";
+        message = EditorLocalization.t("Entered debug mode");
     }
 
     private void exitDebugMode() {
         if (!debugMode) {
-            message = "Not in debug mode";
+            message = EditorLocalization.t("Not in debug mode");
             return;
         }
         terminateActiveDebugSession(true);
         debugMode = false;
-        message = "Returned to normal mode";
+        message = EditorLocalization.t("Returned to normal mode");
     }
 
     /**
@@ -780,11 +785,11 @@ public final class EmacsSession {
      */
     private void runSimulationCommand() {
         if (!selected.buffer.isMcFunction()) {
-            message = "Simulation is only supported in .mcfunction files";
+            message = EditorLocalization.t("Simulation is only supported in .mcfunction files");
             return;
         }
         if (selected.buffer.isModified()) {
-            message = "Save buffer before simulation (C-x s)";
+            message = EditorLocalization.t("Save buffer before simulation (C-x s)");
             return;
         }
         Path mainFile = selected.buffer.path().orElseThrow();
@@ -799,14 +804,14 @@ public final class EmacsSession {
         installOutputBuffer(outputTarget, reportBuffer);
 
         if (result.fatalMessage() != null) {
-            message = "Simulation failed: " + result.fatalMessage()
-                    + " (see " + SimulationRunner.OUTPUT_BUFFER_NAME + ")";
+            message = EditorLocalization.t("Simulation failed: %s (see %s)",
+                    result.fatalMessage(), SimulationRunner.OUTPUT_BUFFER_NAME);
         } else if (result.failedCommands() > 0) {
-            message = "Simulation finished with " + result.failedCommands()
-                    + " failed command(s); see " + SimulationRunner.OUTPUT_BUFFER_NAME;
+            message = EditorLocalization.t("Simulation finished with %d failed command(s); see %s",
+                    result.failedCommands(), SimulationRunner.OUTPUT_BUFFER_NAME);
         } else {
-            message = "Simulation finished: commands=" + result.executedCommands()
-                    + "; see " + SimulationRunner.OUTPUT_BUFFER_NAME;
+            message = EditorLocalization.t("Simulation finished: commands=%d; see %s",
+                    result.executedCommands(), SimulationRunner.OUTPUT_BUFFER_NAME);
         }
     }
 
@@ -827,7 +832,7 @@ public final class EmacsSession {
                 WindowLayout.Orientation.SIDE_BY_SIDE);
         if (candidateTree == null
                 || WindowLayout.plan(candidateTree, Math.max(1, screenRows - 1), screenColumns) == null) {
-            message = "Window is too small to open simulation output on the right";
+            message = EditorLocalization.t("Window is too small to open simulation output on the right");
             return null;
         }
         return new OutputTarget(false, candidateTree, candidateWindow);
@@ -837,7 +842,7 @@ public final class EmacsSession {
     private void installOutputBuffer(OutputTarget target, EditorBuffer reportBuffer) {
         if (target.reuseWindow()) {
             if (!showBufferInWindow(outputWindow, reportBuffer)) {
-                message = "Could not display simulation output: " + message;
+                message = EditorLocalization.t("Could not display simulation output: %s", message);
                 return;
             }
         } else {
@@ -858,11 +863,11 @@ public final class EmacsSession {
     /** 调试模式下的 C-c C-r：异步启动 DebugSession，输出仍进入右侧只读结果窗口。 */
     private void runDebugSimulationCommand() {
         if (!selected.buffer.isMcFunction()) {
-            message = "Simulation is only supported in .mcfunction files";
+            message = EditorLocalization.t("Simulation is only supported in .mcfunction files");
             return;
         }
         if (selected.buffer.isModified()) {
-            message = "Save buffer before simulation (C-x s)";
+            message = EditorLocalization.t("Save buffer before simulation (C-x s)");
             return;
         }
         if (debugSession != null) {
@@ -925,7 +930,7 @@ public final class EmacsSession {
                 }
             }
             session.start();
-            message = "Debug simulation started; see *RedTrace Output*";
+            message = EditorLocalization.t("Debug simulation started; see *RedTrace Output*");
         } catch (RuntimeException exception) {
             if (debugSession != null) {
                 debugSession.close();
@@ -941,9 +946,9 @@ public final class EmacsSession {
             debugFatalMessage = detailOf(exception);
             debugPhase = "failed: " + debugFatalMessage;
             addDebugOutputLine(FormattedText.plain("[错误] 调试启动失败：" + debugFatalMessage)
-                    .withTimestamp(debugClock.current()));
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
             refreshDebugReport();
-            message = "Debug simulation failed to start: " + debugFatalMessage;
+            message = EditorLocalization.t("Debug simulation failed to start: %s", debugFatalMessage);
         }
     }
 
@@ -954,18 +959,18 @@ public final class EmacsSession {
 
     private List<FormattedText> buildDebugReportLines() {
         List<FormattedText> lines = new ArrayList<>();
-        lines.add(FormattedText.plain("RedTrace debug simulation"));
-        lines.add(FormattedText.plain("File: "
-                + (debugMainFile == null ? "" : debugMainFile.toAbsolutePath().normalize())));
-        lines.add(FormattedText.plain("Status: " + debugPhase));
+        lines.add(FormattedText.plain(EditorLocalization.t("RedTrace debug simulation")));
+        lines.add(FormattedText.plain(EditorLocalization.t("File: %s",
+                debugMainFile == null ? "" : debugMainFile.toAbsolutePath().normalize())));
+        lines.add(FormattedText.plain(EditorLocalization.t("Status: %s", debugPhase)));
         if (!"running".equals(debugPhase) && !"paused".equals(debugPhase)) {
-            lines.add(FormattedText.plain("Commands: " + debugExecutedCommands
-                    + "  Failed: " + debugFailedCommands));
+            lines.add(FormattedText.plain(EditorLocalization.t("Commands: %d  Failed: %d",
+                    debugExecutedCommands, debugFailedCommands)));
         }
         lines.add(FormattedText.plain(""));
         if (debugOutputLines.isEmpty()) {
             lines.add(FormattedText.plain(("running".equals(debugPhase) || "paused".equals(debugPhase))
-                    ? "(no output yet)" : "(no chat or data output)"));
+                    ? EditorLocalization.t("(no output yet)") : EditorLocalization.t("(no chat or data output)")));
         } else {
             lines.addAll(debugFormattedOutputLines);
         }
@@ -1025,7 +1030,7 @@ public final class EmacsSession {
                 }
                 case DebugEvent.Error error -> {
                     addDebugOutputLine(FormattedText.plain("[错误] " + error.message())
-                            .withTimestamp(debugClock.current()));
+                            .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
                     debugReportDirty = true;
                 }
                 case DebugEvent.Command command -> {
@@ -1060,11 +1065,11 @@ public final class EmacsSession {
         if (returnCommand) {
             if (result.error() == null) {
                 if (!result.hasResult()) {
-                    summary.add("返回完成（无返回值）");
+                    summary.add(EditorLocalization.t("返回完成（无返回值）"));
                 } else if (result.success()) {
-                    summary.add("返回 " + result.result());
+                    summary.add(EditorLocalization.t("返回 %d", result.result()));
                 } else {
-                    summary.add("返回失败（结果 0）");
+                    summary.add(EditorLocalization.t("返回失败（结果 0）"));
                 }
             }
         } else if (functionCall) {
@@ -1072,28 +1077,33 @@ public final class EmacsSession {
                 String[] tokens = command.split("\\s+");
                 String functionId = tokens.length > 1 ? tokens[1] : "?";
                 if (!result.hasResult()) {
-                    summary.add("调用函数 " + functionId + "（无返回值）");
+                    summary.add(EditorLocalization.t("调用函数 %s（无返回值）", functionId));
                 } else if (result.success()) {
-                    summary.add("调用函数 " + functionId + "（返回 " + result.result() + "）");
+                    summary.add(EditorLocalization.t("调用函数 %s（返回 %d）", functionId, result.result()));
                 } else {
-                    summary.add("调用函数 " + functionId + "（失败，结果 " + result.result() + "）");
+                    summary.add(EditorLocalization.t("调用函数 %s（失败，结果 %d）",
+                            functionId, result.result()));
                 }
             }
         } else if (command.startsWith("data modify") || command.startsWith("data remove")) {
             if (!storageChanges.isEmpty()) {
                 summary.addAll(storageChanges);
             } else if (result.error() == null) {
-                summary.add(result.success() ? "数据无变化" : "条件不成立，未执行");
+                summary.add(result.success() ? EditorLocalization.t("数据无变化")
+                        : EditorLocalization.t("条件不成立，未执行"));
             }
         } else if (command.startsWith("execute")) {
             if (!storageChanges.isEmpty()) {
                 summary.addAll(storageChanges);
             }
             if (result.error() == null && !result.success() && summary.isEmpty()) {
-                summary.add(result.conditionFalseResult() ? "条件不成立，未执行" : "执行失败（结果 0）");
+                summary.add(result.conditionFalseResult()
+                        ? EditorLocalization.t("条件不成立，未执行")
+                        : EditorLocalization.t("执行失败（结果 0）"));
             } else if (result.error() == null && result.success() && summary.isEmpty()) {
                 summary.add(result.hasResult()
-                        ? "执行成功（结果 " + result.result() + "）" : "执行完成（无返回值）");
+                        ? EditorLocalization.t("执行成功（结果 %d）", result.result())
+                        : EditorLocalization.t("执行完成（无返回值）"));
             }
         } else {
             if (!storageChanges.isEmpty()) {
@@ -1101,17 +1111,19 @@ public final class EmacsSession {
             }
             if (result.error() == null && summary.isEmpty()) {
                 if (result.conditionFalseResult()) {
-                    summary.add("条件不成立，未执行");
+                    summary.add(EditorLocalization.t("条件不成立，未执行"));
                 } else if (!result.success()) {
-                    summary.add("执行失败（结果 0）");
+                    summary.add(EditorLocalization.t("执行失败（结果 0）"));
                 } else {
-                    summary.add(result.hasResult() ? "执行成功（结果 " + result.result() + "）"
-                            : "执行完成（无返回值）");
+                    summary.add(result.hasResult()
+                            ? EditorLocalization.t("执行成功（结果 %d）", result.result())
+                            : EditorLocalization.t("执行完成（无返回值）"));
                 }
             }
         }
         if (summary.isEmpty()) {
-            summary.add(result.error() != null ? "[错误] " + result.error() : "执行完成");
+            summary.add(result.error() != null ? "[错误] " + result.error()
+                    : EditorLocalization.t("执行完成"));
         }
         Path source = resolveDebugSource(call.location().source());
         if (source != null && call.location().line() > 0) {
@@ -1151,8 +1163,9 @@ public final class EmacsSession {
                 ensureCursorVisible(window);
             }
         }
-        message = (info.atBreakpoint() ? "Paused at breakpoint: " : "Paused: ")
-                + info.location() + " | " + info.command();
+        message = info.atBreakpoint()
+                ? EditorLocalization.t("Paused at breakpoint: %s | %s", info.location(), info.command())
+                : EditorLocalization.t("Paused: %s | %s", info.location(), info.command());
     }
 
     /** 不累计历史摘要：每次暂停只保留当前暂停行刚执行产生的摘要。 */
@@ -1365,7 +1378,7 @@ public final class EmacsSession {
             try {
                 sourceBuffer = EditorBuffer.open(normalized);
             } catch (IOException exception) {
-                message = "Debug source open failed: " + detailOf(exception);
+                message = EditorLocalization.t("Debug source open failed: %s", detailOf(exception));
                 return null;
             }
         }
@@ -1499,12 +1512,13 @@ public final class EmacsSession {
         debugFailedCommands = info.failedCommands();
         if (info.cancelled()) {
             debugPhase = "cancelled";
-            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消").withTimestamp(debugClock.current()));
+            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消")
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.WARNING));
         } else if (info.error() != null) {
             debugFatalMessage = detailOf(info.error());
             debugPhase = "failed: " + debugFatalMessage;
             addDebugOutputLine(FormattedText.plain("[错误] 调试模拟失败：" + debugFatalMessage)
-                    .withTimestamp(debugClock.current()));
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
         } else {
             debugPhase = debugFailedCommands > 0 ? "finished with errors" : "finished";
         }
@@ -1519,15 +1533,15 @@ public final class EmacsSession {
         debugSession = null;
         debugReportDirty = true;
         if ("cancelled".equals(debugPhase)) {
-            message = "Debug simulation cancelled";
+            message = EditorLocalization.t("Debug simulation cancelled");
         } else if (debugFatalMessage != null) {
-            message = "Debug simulation failed: " + debugFatalMessage + " (see *RedTrace Output*)";
+            message = EditorLocalization.t("Debug simulation failed: %s (see *RedTrace Output*)", debugFatalMessage);
         } else if (debugFailedCommands > 0) {
-            message = "Debug simulation finished with " + debugFailedCommands
-                    + " failed command(s); see *RedTrace Output*";
+            message = EditorLocalization.t(
+                    "Debug simulation finished with %d failed command(s); see *RedTrace Output*", debugFailedCommands);
         } else {
-            message = "Debug simulation finished: commands=" + debugExecutedCommands
-                    + "; see *RedTrace Output*";
+            message = EditorLocalization.t(
+                    "Debug simulation finished: commands=%d; see *RedTrace Output*", debugExecutedCommands);
         }
     }
 
@@ -1550,7 +1564,8 @@ public final class EmacsSession {
         debugPackRoot = null;
         if (forExit && outputWindow != null && outputBuffer != null) {
             debugPhase = "cancelled";
-            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消").withTimestamp(debugClock.current()));
+            addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消")
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.WARNING));
             refreshDebugReport();
         }
     }
@@ -1559,7 +1574,7 @@ public final class EmacsSession {
     private void debugStepNextCommand() {
         processDebugEvents();
         if (debugSession == null) {
-            message = "No active debug session";
+            message = EditorLocalization.t("No active debug session");
             return;
         }
         if (debugSession.getState() != DebugState.PAUSED) {
@@ -1580,7 +1595,7 @@ public final class EmacsSession {
         }
         if (nextInvokesFunction) {
             debugCallStepPromptActive = true;
-            message = DEBUG_CALL_STEP_PROMPT_MESSAGE;
+            message = EditorLocalization.t(DEBUG_CALL_STEP_PROMPT_MESSAGE);
             return;
         }
         performDebugStep(false);
@@ -1596,10 +1611,10 @@ public final class EmacsSession {
             debugPhase = "running";
             clearDebugHighlight();
             clearDebugSummaries();
-            message = into ? "Stepping into next line..." : "Stepping to next line...";
+            message = into ? EditorLocalization.t("Stepping into next line...") : EditorLocalization.t("Stepping to next line...");
             refreshDebugReport();
         } catch (RuntimeException exception) {
-            message = "Debug error: " + detailOf(exception);
+            message = EditorLocalization.t("Debug error: %s", detailOf(exception));
         }
     }
 
@@ -1607,7 +1622,7 @@ public final class EmacsSession {
         if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             debugCallStepPromptActive = false;
             restoreDebugPreview();
-            message = "Cancelled";
+            message = EditorLocalization.t("Cancelled");
             return;
         }
         if (key.isCtrl('c')) {
@@ -1630,11 +1645,11 @@ public final class EmacsSession {
         if (isDebugStepPromptNavigationKey(key)) {
             handleNormalKey(key);
             if (debugCallStepPromptActive && mode == InputMode.NORMAL) {
-                message = DEBUG_CALL_STEP_PROMPT_MESSAGE;
+                message = EditorLocalization.t(DEBUG_CALL_STEP_PROMPT_MESSAGE);
             }
             return;
         }
-        message = DEBUG_CALL_STEP_PROMPT_MESSAGE;
+        message = EditorLocalization.t(DEBUG_CALL_STEP_PROMPT_MESSAGE);
     }
 
     private static boolean isDebugStepPromptNavigationKey(KeyEvent key) {
@@ -1669,7 +1684,7 @@ public final class EmacsSession {
         window.leftColumn = 0;
         debugHighlightLine = lineIndex;
         SourceLineKey key = new SourceLineKey(window.buffer.path().orElseThrow(), lineIndex);
-        debugLineSummaries.put(key, List.of("execute 条件预演（只读，尚未执行）"));
+        debugLineSummaries.put(key, List.of(EditorLocalization.t("execute 条件预演（只读，尚未执行）")));
         debugLineExecuteTraces.put(key, traces);
         rebuildDebugStorageTree();
         ensureCursorVisible(window);
@@ -1743,7 +1758,7 @@ public final class EmacsSession {
     private void debugStepIntoCommand() {
         processDebugEvents();
         if (debugSession == null) {
-            message = "No active debug session";
+            message = EditorLocalization.t("No active debug session");
             return;
         }
         if (debugSession.getState() != DebugState.PAUSED) {
@@ -1758,7 +1773,7 @@ public final class EmacsSession {
     private void debugContinueCommand() {
         processDebugEvents();
         if (debugSession == null) {
-            message = "No active debug session";
+            message = EditorLocalization.t("No active debug session");
             return;
         }
         if (debugSession.getState() != DebugState.PAUSED) {
@@ -1771,10 +1786,10 @@ public final class EmacsSession {
             debugPhase = "running";
             clearDebugHighlight();
             clearDebugSummaries();
-            message = "Continuing execution...";
+            message = EditorLocalization.t("Continuing execution...");
             refreshDebugReport();
         } catch (RuntimeException exception) {
-            message = "Debug error: " + detailOf(exception);
+            message = EditorLocalization.t("Debug error: %s", detailOf(exception));
         }
     }
 
@@ -1793,7 +1808,7 @@ public final class EmacsSession {
 
     private boolean blockedByDebugSession() {
         if (debugSessionActive()) {
-            message = "Cannot edit while debugging; continue to completion or press C-c C-q";
+            message = EditorLocalization.t("Cannot edit while debugging; continue to completion or press C-c C-q");
             return true;
         }
         return false;
@@ -1826,15 +1841,16 @@ public final class EmacsSession {
      */
     private void toggleBreakpointAtCurrentLine() {
         if (!selected.buffer.isMcFunction()) {
-            message = "Breakpoints are only supported in .mcfunction files";
+            message = EditorLocalization.t("Breakpoints are only supported in .mcfunction files");
             return;
         }
         Path file = selected.buffer.path().orElseThrow();
         int lineNumber = selected.lineIndex + 1;
         boolean added = breakpoints.toggle(file, lineNumber);
         syncBreakpointWithDebugSession(file, lineNumber, added);
-        message = (added ? "Breakpoint set at " : "Breakpoint cleared at ")
-                + selected.buffer.displayName() + ":" + lineNumber;
+        message = (added
+                ? EditorLocalization.t("Breakpoint set at %s:%d", selected.buffer.displayName(), lineNumber)
+                : EditorLocalization.t("Breakpoint cleared at %s:%d", selected.buffer.displayName(), lineNumber));
     }
 
     private void syncBreakpointWithDebugSession(Path file, int lineNumber, boolean added) {
@@ -1940,7 +1956,7 @@ public final class EmacsSession {
         minibufferCursor = 0;
         minibufferAction = MinibufferAction.FIND_FILE;
         pendingOverwritePath = null;
-        message = "Quit";
+        message = EditorLocalization.t("Quit");
         resetCompletionState();
     }
 
@@ -1956,14 +1972,14 @@ public final class EmacsSession {
         switch (action) {
             case FIND_FILE -> {
                 if (input.isBlank()) {
-                    message = "Quit";
+                    message = EditorLocalization.t("Quit");
                 } else {
                     openFile(input);
                 }
             }
             case WRITE_FILE -> {
                 if (input.isBlank()) {
-                    message = "Quit";
+                    message = EditorLocalization.t("Quit");
                 } else {
                     saveAsFromInput(input);
                 }
@@ -2011,7 +2027,7 @@ public final class EmacsSession {
         List<String> candidates = completion.candidates();
         if (candidates.isEmpty()) {
             resetCompletionState();
-            message = "No match";
+            message = EditorLocalization.t("No match");
             return;
         }
         if (candidates.size() == 1) {
@@ -2040,7 +2056,7 @@ public final class EmacsSession {
             completionCandidates = List.copyOf(candidates);
             completionPage = 0;
             completionListShown = false;
-            message = "Complete, but not unique";
+            message = EditorLocalization.t("Complete, but not unique");
             return;
         }
         if (!completionListShown) {
@@ -2135,16 +2151,16 @@ public final class EmacsSession {
     private boolean openFileInternal(String input) {
         resetCompletionState();
         if (input == null || input.isBlank()) {
-            message = "Quit";
+            message = EditorLocalization.t("Quit");
             return false;
         }
         if (debugSessionActive()) {
-            message = "Debug session active; press C-c C-q to leave debug mode before opening files";
+            message = EditorLocalization.t("Debug session active; press C-c C-q to leave debug mode before opening files");
             return false;
         }
         if (selected.buffer.isModified()) {
             // 只替换选中窗口的缓冲区视图；先防止丢掉这个窗口里未保存的修改。
-            message = "Unsaved changes; save with C-x C-s or C-x C-w first";
+            message = EditorLocalization.t("Unsaved changes; save with C-x C-s or C-x C-w first");
             return false;
         }
         try {
@@ -2165,24 +2181,26 @@ public final class EmacsSession {
             return true;
         } catch (IOException | InvalidPathException exception) {
             String detail = exception.getMessage();
-            message = "find-file: " + (detail == null || detail.isBlank()
+            message = EditorLocalization.t("find-file: %s", detail == null || detail.isBlank()
                     ? exception.getClass().getSimpleName() : detail);
             return false;
         }
     }
 
     private static String openedMessage(EditorBuffer editorBuffer, Path path) {
-        return editorBuffer.isDirectoryListing() ? "Opened directory " + path : "Opened " + path;
+            return editorBuffer.isDirectoryListing()
+                    ? EditorLocalization.t("Opened directory %s", path)
+                    : EditorLocalization.t("Opened %s", path);
     }
 
     private void openCurrentDirectoryEntry() {
         if (!selected.buffer.isDirectoryListing()) {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
             return;
         }
         java.util.Optional<EditorBuffer.Entry> entry = selected.buffer.entryAtLine(selected.lineIndex);
         if (entry.isEmpty()) {
-            message = "No file on this line";
+            message = EditorLocalization.t("No file on this line");
             return;
         }
         openFile(entry.get().path().toString());
@@ -2193,7 +2211,7 @@ public final class EmacsSession {
         Path directory = selected.buffer.path().orElse(null);
         Path parent = directory == null ? null : directory.getParent();
         if (parent == null) {
-            message = "No parent directory";
+            message = EditorLocalization.t("No parent directory");
             return;
         }
         openFile(parent.toString());
@@ -2202,7 +2220,7 @@ public final class EmacsSession {
     /** C-x C-s：保存当前文件；scratch 缓冲区先询问写到哪里。 */
     private void saveCurrentBuffer() {
         if (!selected.buffer.isEditable()) {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
             return;
         }
         if (selected.buffer.path().isEmpty()) {
@@ -2210,30 +2228,30 @@ public final class EmacsSession {
             return;
         }
         if (!selected.buffer.isModified()) {
-            message = "(No changes need to be saved)";
+            message = EditorLocalization.t("(No changes need to be saved)");
             return;
         }
         try {
             selected.buffer.save();
-            message = "Wrote " + selected.buffer.path().orElseThrow();
+            message = EditorLocalization.t("Wrote %s", selected.buffer.path().orElseThrow());
             ensureCursorVisible();
         } catch (IOException exception) {
-            message = "Save failed: " + detailOf(exception);
+            message = EditorLocalization.t("Save failed: %s", detailOf(exception));
         }
     }
 
     /** C-x C-w：写入另一个文件；已有文件的路径预填在 minibuffer 里。 */
     private void beginWriteFilePrompt() {
         if (!selected.buffer.isEditable()) {
-            message = READ_ONLY_MESSAGE;
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
             return;
         }
         if (debugSessionActive()) {
-            message = "Cannot save as while debugging; finish or press C-c C-q";
+            message = EditorLocalization.t("Cannot save as while debugging; finish or press C-c C-q");
             return;
         }
         String initial = selected.buffer.path().map(Path::toString).orElse("");
-        beginMinibuffer("Write file: ", MinibufferAction.WRITE_FILE, initial);
+        beginMinibuffer(EditorLocalization.t("Write file: "), MinibufferAction.WRITE_FILE, initial);
     }
 
     private void saveAsFromInput(String input) {
@@ -2241,7 +2259,7 @@ public final class EmacsSession {
         try {
             target = resolveInputPath(input);
         } catch (InvalidPathException exception) {
-            message = "Save failed: " + detailOf(exception);
+            message = EditorLocalization.t("Save failed: %s", detailOf(exception));
             return;
         }
         Path oldPath = selected.buffer.path().orElse(null);
@@ -2251,11 +2269,11 @@ public final class EmacsSession {
         }
         if (Files.exists(target)) {
             if (Files.isDirectory(target)) {
-                message = "Save failed: 这是一个目录，不是文件：" + target;
+            message = EditorLocalization.t("Save failed: %s", target);
                 return;
             }
             pendingOverwritePath = target;
-            beginMinibuffer("File exists; overwrite? (yes or no) ",
+            beginMinibuffer(EditorLocalization.t("File exists; overwrite? (yes or no) "),
                     MinibufferAction.CONFIRM_OVERWRITE, "");
             return;
         }
@@ -2266,14 +2284,14 @@ public final class EmacsSession {
         Path target = pendingOverwritePath;
         pendingOverwritePath = null;
         if (target == null) {
-            message = "Cancelled";
+            message = EditorLocalization.t("Cancelled");
             return;
         }
         String answer = input.strip().toLowerCase(java.util.Locale.ROOT);
         if (answer.equals("yes") || answer.equals("y")) {
             performSaveAs(target);
         } else {
-            message = "Cancelled";
+            message = EditorLocalization.t("Cancelled");
         }
     }
 
@@ -2282,9 +2300,9 @@ public final class EmacsSession {
         if (answer.equals("yes") || answer.equals("y")) {
             terminateActiveDebugSession(false);
             quitRequested = true;
-            message = "Quit";
+            message = EditorLocalization.t("Quit");
         } else {
-            message = "Cancelled";
+            message = EditorLocalization.t("Cancelled");
         }
     }
 
@@ -2296,9 +2314,9 @@ public final class EmacsSession {
                 breakpoints.renameFile(oldPath, target);
             }
             applyWindowGeometry();
-            message = "Wrote " + selected.buffer.path().orElseThrow();
+            message = EditorLocalization.t("Wrote %s", selected.buffer.path().orElseThrow());
         } catch (IOException exception) {
-            message = "Save failed: " + detailOf(exception);
+            message = EditorLocalization.t("Save failed: %s", detailOf(exception));
         }
     }
 
@@ -2341,7 +2359,7 @@ public final class EmacsSession {
             selected.lineIndex++;
             selected.charOffset = 0;
         } else {
-            message = "End of buffer";
+            message = EditorLocalization.t("End of buffer");
             ensureCursorVisible();
             return;
         }
@@ -2356,7 +2374,7 @@ public final class EmacsSession {
             selected.lineIndex--;
             selected.charOffset = currentLine().length();
         } else {
-            message = "Beginning of buffer";
+            message = EditorLocalization.t("Beginning of buffer");
             ensureCursorVisible();
             return;
         }
@@ -2405,7 +2423,7 @@ public final class EmacsSession {
             position = nextPosition(position);
         }
         if (position.equals(start)) {
-            message = "End of buffer";
+            message = EditorLocalization.t("End of buffer");
             ensureCursorVisible();
             return;
         }
@@ -2422,7 +2440,7 @@ public final class EmacsSession {
             position = previousPosition(position);
         }
         if (position.equals(start)) {
-            message = "Beginning of buffer";
+            message = EditorLocalization.t("Beginning of buffer");
             ensureCursorVisible();
             return;
         }

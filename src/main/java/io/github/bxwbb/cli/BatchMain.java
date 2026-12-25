@@ -11,6 +11,7 @@ import io.github.bxwbb.simulate.SimulationLimitException;
 import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
+import io.github.bxwbb.simulate.SimulationOutputLevel;
 import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.storage.NbtTag;
 
@@ -28,7 +29,7 @@ import java.nio.file.Path;
 /** RedTrace 命令行入口。 */
 public final class BatchMain {
 
-    public static final String VERSION = "1.0.2";
+    public static final String VERSION = "1.1.0";
 
     private BatchMain() {
     }
@@ -78,7 +79,7 @@ public final class BatchMain {
         } catch (FunctionParseException exception) {
             for (Diagnostic diagnostic : exception.getDiagnostics()) {
                 err.println(FormattedText.plain(diagnostic.toString())
-                        .withTimestamp(context.clock().current()).toAnsi());
+                        .withTimestamp(context.clock().current(), SimulationOutputLevel.ERROR).toAnsi());
             }
             return 2;
         } catch (UncheckedIOException exception) {
@@ -86,7 +87,7 @@ public final class BatchMain {
             return 2;
         } catch (SimulationLimitException exception) {
             err.println(FormattedText.plain("[中止] " + exception.getMessage())
-                    .withTimestamp(context.clock().current()).toAnsi());
+                    .withTimestamp(context.clock().current(), SimulationOutputLevel.WARNING).toAnsi());
             return 1;
         }
         return simulator.getFailedCommandCount() > 0 ? 1 : 0;
@@ -208,7 +209,8 @@ public final class BatchMain {
         @Override
         public void afterCommand(CommandCall call, CommandResult result) {
             if (result.error() != null) {
-                err.println(stamped("[错误] " + call.location() + " | " + result.error()).toAnsi());
+                err.println(stamped("[错误] " + call.location() + " | " + result.error(),
+                        SimulationOutputLevel.ERROR).toAnsi());
             }
             if (!trace) {
                 return;
@@ -239,6 +241,10 @@ public final class BatchMain {
 
         private FormattedText stamped(String line) {
             return FormattedText.plain(line).withTimestamp(clock.current());
+        }
+
+        private FormattedText stamped(String line, SimulationOutputLevel level) {
+            return FormattedText.plain(line).withTimestamp(clock.current(), level);
         }
     }
 }

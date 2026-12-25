@@ -1,5 +1,7 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.i18n.EditorLocalization;
+
 import io.github.bxwbb.debug.StorageMutation;
 
 import java.util.ArrayList;
@@ -135,8 +137,8 @@ public final class EmacsRenderer {
             cursorColumn = Math.max(0, Math.min(columns - 1, echo.cursorColumn()));
         } else {
             String echoText = switch (session.mode()) {
-                case PREFIX_C_X -> PREFIX_C_X_HINT;
-                case PREFIX_C_C -> PREFIX_C_C_HINT;
+                case PREFIX_C_X -> EditorLocalization.t(PREFIX_C_X_HINT);
+                case PREFIX_C_C -> EditorLocalization.t(PREFIX_C_C_HINT);
                 default -> DisplayWidth.sanitizeSingleLine(session.message());
             };
             lines.add(DisplayWidth.renderRange(echoText, 0, columns));
@@ -422,8 +424,10 @@ public final class EmacsRenderer {
         if (mutation == null) {
             return row.valueText();
         }
-        String oldText = mutation.oldValue() == null ? "(不存在)" : mutation.oldValue().toSnbt();
-        String newText = mutation.newValue() == null ? "(已删除)" : mutation.newValue().toSnbt();
+            String oldText = mutation.oldValue() == null ? EditorLocalization.t("(missing)")
+                    : mutation.oldValue().toSnbt();
+            String newText = mutation.newValue() == null ? EditorLocalization.t("(deleted)")
+                    : mutation.newValue().toSnbt();
         return oldText + " → " + newText;
     }
 
@@ -432,8 +436,10 @@ public final class EmacsRenderer {
     }
 
     private static String fitTreeChangeText(StorageMutation mutation, int width) {
-        String oldText = mutation.oldValue() == null ? "(不存在)" : mutation.oldValue().toSnbt();
-        String newText = mutation.newValue() == null ? "(已删除)" : mutation.newValue().toSnbt();
+            String oldText = mutation.oldValue() == null ? EditorLocalization.t("(missing)")
+                    : mutation.oldValue().toSnbt();
+            String newText = mutation.newValue() == null ? EditorLocalization.t("(deleted)")
+                    : mutation.newValue().toSnbt();
         String full = oldText + " → " + newText;
         if (DisplayWidth.widthOf(full) <= width) {
             return DisplayWidth.fitWidth(full, width);
@@ -684,11 +690,11 @@ public final class EmacsRenderer {
         int lineCount = buffer.lineCount();
         String position;
         if (lineCount <= textRows) {
-            position = "All";
+            position = EditorLocalization.t("All");
         } else if (window.topLine == 0) {
-            position = "Top";
+            position = EditorLocalization.t("Top");
         } else if (window.topLine + textRows >= lineCount) {
-            position = "Bot";
+            position = EditorLocalization.t("Bot");
         } else {
             int percent = (int) Math.round((window.lineIndex + 1) * 100.0 / lineCount);
             position = percent + "%";
@@ -698,7 +704,8 @@ public final class EmacsRenderer {
         String left = session.modeBadge(window) + "  " + statePrefix + "  " + buffer.displayName() + "  ";
         String access = buffer.isEditable() ? "[RW]" : "[RO]";
         int visualColumn = DisplayWidth.columnAt(buffer.line(window.lineIndex), window.charOffset);
-        String right = position + " L" + (window.lineIndex + 1) + " C" + visualColumn + "  " + access;
+        String right = EditorLocalization.t("%s L%d C%d", position, window.lineIndex + 1, visualColumn)
+                + "  " + access;
         int leftWidth = DisplayWidth.widthOf(left);
         int rightWidth = DisplayWidth.widthOf(right);
         if (leftWidth + rightWidth <= columns) {

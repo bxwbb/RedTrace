@@ -14,8 +14,16 @@ class FormattedTextTest {
         assertEquals("1:2:3#4", new SimulationTimestamp(1, 2, 3, 4).toString());
         FormattedText stamped = FormattedText.plain("hello").withTimestamp(new SimulationTimestamp(1, 2, 3, 4));
         assertEquals("[1:2:3#4] hello", stamped.plain());
-        assertEquals(0xB71C1C, stamped.styleAt(0).bgRgb());
-        assertTrue(stamped.toAnsi().contains("48;2;183;28;28"));
+        assertEquals(0x1565C0, stamped.styleAt(0).bgRgb());
+        assertTrue(stamped.toAnsi().contains("48;2;21;101;192"));
+        FormattedText warning = FormattedText.plain("hello").withTimestamp(
+                new SimulationTimestamp(1, 2, 3, 4), SimulationOutputLevel.WARNING);
+        assertEquals(0xF9E2AF, warning.styleAt(0).bgRgb());
+        assertTrue(warning.toAnsi().contains("48;2;249;226;175"));
+        FormattedText error = FormattedText.plain("hello").withTimestamp(
+                new SimulationTimestamp(1, 2, 3, 4), SimulationOutputLevel.ERROR);
+        assertEquals(0xB71C1C, error.styleAt(0).bgRgb());
+        assertTrue(error.toAnsi().contains("48;2;183;28;28"));
     }
 
     @Test

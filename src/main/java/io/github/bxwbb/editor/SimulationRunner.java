@@ -10,6 +10,8 @@ import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.SimulationLimitException;
 import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
+import io.github.bxwbb.simulate.SimulationOutputLevel;
+import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.storage.NbtTag;
 
 import java.io.UncheckedIOException;
@@ -41,7 +43,7 @@ final class SimulationRunner {
                         if (result.error() != null) {
                             String line = "[错误] " + call.location() + " | " + result.error();
                             outputLines.add(line);
-                            styledOutputLines.add(timestamped(context, line));
+                            styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.ERROR));
                         }
                     }
 
@@ -71,39 +73,39 @@ final class SimulationRunner {
             for (Diagnostic diagnostic : exception.getDiagnostics()) {
                 String line = "[错误] " + diagnostic;
                 outputLines.add(line);
-                styledOutputLines.add(timestamped(context, line));
+                styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.ERROR));
             }
         } catch (SimulationLimitException exception) {
             fatalMessage = detailOf(exception);
             String line = "[中止] " + fatalMessage;
             outputLines.add(line);
-            styledOutputLines.add(timestamped(context, line));
+            styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.WARNING));
         } catch (UncheckedIOException exception) {
             fatalMessage = detailOf(exception);
             String line = "[错误] " + fatalMessage;
             outputLines.add(line);
-            styledOutputLines.add(timestamped(context, line));
+            styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.ERROR));
         } catch (RuntimeException exception) {
             fatalMessage = detailOf(exception);
             String line = "[错误] 模拟运行失败：" + fatalMessage;
             outputLines.add(line);
-            styledOutputLines.add(timestamped(context, line));
+            styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.ERROR));
         }
 
         long executed = simulator.getExecutedCommandCount();
         long failed = simulator.getFailedCommandCount();
         boolean success = fatalMessage == null && failed == 0;
-        String status = fatalMessage != null ? "aborted: " + fatalMessage
-                : failed > 0 ? "completed with errors" : "OK";
+        String status = fatalMessage != null ? EditorLocalization.t("aborted: %s", fatalMessage)
+                : failed > 0 ? EditorLocalization.t("completed with errors") : EditorLocalization.t("OK");
 
         List<FormattedText> reportLines = new ArrayList<>();
-        reportLines.add(FormattedText.plain("RedTrace simulation run"));
-        reportLines.add(FormattedText.plain("File: " + mainFile.toAbsolutePath().normalize()));
-        reportLines.add(FormattedText.plain("Status: " + status));
-        reportLines.add(FormattedText.plain("Commands: " + executed + "  Failed: " + failed));
+        reportLines.add(FormattedText.plain(EditorLocalization.t("RedTrace simulation run")));
+        reportLines.add(FormattedText.plain(EditorLocalization.t("File: %s", mainFile.toAbsolutePath().normalize())));
+        reportLines.add(FormattedText.plain(EditorLocalization.t("Status: %s", status)));
+        reportLines.add(FormattedText.plain(EditorLocalization.t("Commands: %d  Failed: %d", executed, failed)));
         reportLines.add(FormattedText.plain(""));
         if (outputLines.isEmpty()) {
-            reportLines.add(FormattedText.plain("(no chat or data output)"));
+            reportLines.add(FormattedText.plain(EditorLocalization.t("(no chat or data output)")));
         } else {
             reportLines.addAll(styledOutputLines);
         }
@@ -119,5 +121,9 @@ final class SimulationRunner {
 
     private static FormattedText timestamped(MinecraftContext context, String line) {
         return FormattedText.plain(line).withTimestamp(context.clock().current());
+    }
+
+    private static FormattedText timestamped(MinecraftContext context, String line, SimulationOutputLevel level) {
+        return FormattedText.plain(line).withTimestamp(context.clock().current(), level);
     }
 }

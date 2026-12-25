@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.0.2**
+**Current version: v1.1.0**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -27,13 +27,13 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.0-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.0.2-api.jar
+# build\libs\RedTrace-1.1.0-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.0.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.1.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
@@ -52,9 +52,32 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.0.2-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.0.2-cli-all.jar --help
+java -jar build\libs\RedTrace-1.1.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.0-cli-all.jar --help
 ```
+
+### UI language and configuration
+
+On startup the editor reads or creates `RedTrace.ini` **next to the jar** and loads JSON language files from the sibling `language/` directory:
+
+```text
+RedTrace-1.1.0-cli-all.jar
+RedTrace.ini
+language/
+  zh_cn.json
+  en_us.json
+```
+
+Default `RedTrace.ini`:
+
+```ini
+# RedTrace editor configuration
+language=zh_cn
+```
+
+The `language` value is a language filename under `language/` without `.json`. The jar bundles Chinese (`zh_cn`) and English (`en_us`). If the `language/` directory is missing on startup, it is created and both bundled files are written there; existing language files are never overwritten. Restart the editor after changing the ini. A missing or invalid selected language falls back to Chinese/bundled language data.
+
+To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.json`, translate its JSON key/value pairs, and set `language=ja_jp` in the ini — no jar rebuild is required. Keys are UI message identifiers/English source text; values are the displayed text for that language.
 
 ### Key bindings
 
@@ -197,7 +220,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.2-api.jar"))
+    implementation(files("libs/RedTrace-1.1.0-api.jar"))
 }
 ```
 
@@ -316,7 +339,7 @@ Every simulation output record (`say`/`tellraw` chat, `title` events, `[数据]`
 ```
 
 - Format: `[hour:minute:second#tick]`, with 20 ticks per second. All commands currently run in the same tick, so the default clock always outputs `[0:0:0#0]`.
-- The timestamp is bold white text on a prominent red background `#B71C1C` (ANSI background `48;2;183;28;28`), followed by one space and the actual output. A `title` event keeps its separate dark purple event background after the timestamp.
+- The timestamp is bold text with a level-specific background: **info** uses blue `#1565C0` with white text, **warning** uses yellow `#F9E2AF` with dark text, and **error** uses red `#B71C1C` with white text. One space follows before the actual output. Chat, title events, `[数据]` and `--trace` are info; `[中止]`/cancellations are warnings; `[错误]`, syntax diagnostics and execution failures are errors. A `title` event keeps its separate dark purple event background after the timestamp.
 - The clock is injectable through the `SimulationClock` interface and `MinecraftContext.clock(SimulationClock)`. By default it is `SimulationClock.fixedZero()`; `SimulationClock.fromGameTicks(LongSupplier)` or a custom implementation provides the hook for later delayed scheduling at different ticks.
 - Report headers, help/version output, usage errors and editor UI status are not simulation output records and do not get timestamps.
 
@@ -535,12 +558,17 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ## Changelog
 
+### v1.1.0
+
+- Editor UI localization: added `RedTrace.ini` (`language=zh_cn` by default) and a sibling `language/` loader, bundling and auto-extracting `zh_cn.json` / `en_us.json`. Console help, mode line, prefix hints and common UI messages support Chinese and English; adding a language requires only a JSON file and an ini change.
+- Output timestamp badges are now colored by log severity: blue background for info, yellow for warnings and red for errors. Chat/title events/data/trace lines are info; `[中止]`/cancellations are warnings; `[错误]`/diagnostics/execution failures are errors.
+
 ### v1.0.2
 
 - Expanded `tellraw` / text component support: `text`, `translate`/`translatable` (`with`, `fallback`), `score`, `selector`, `keybind`, `nbt` (storage, `interpret`, `separator`), `storage` components, and recursive `extra`/`children` children. Component `color` (named/`#RRGGBB`) and `bold`/`italic`/`underlined`/`strikethrough`/`obfuscated` styles inherit and render as ANSI styles; chat output is shown directly without the `[聊天]` prefix.
 - Updated `say` to use the Java Edition default sender format `[Unknow] message` (fixed `Unknow` placeholder without a command-source model). The message supports Java Edition `§` formatting codes but does not parse JSON text components.
 - Added Java Edition `title` commands (`title`, `subtitle`, `actionbar`, `times`, `clear`, `reset`) with text-component and `§` styling. Events render on a dark purple background with a bold yellow `[事件]` marker and include title type, target, fade-in/stay/fade-out and total duration metadata.
-- Added an injectable log-style timestamp `[0:0:0#0] ` before every simulation output record: bold white text on red `#B71C1C`. The default clock is fixed at tick 0; `SimulationClock` / `MinecraftContext.clock(...)` is the extension point for future per-tick delayed output.
+- Added an injectable log-style timestamp `[0:0:0#0] ` before every simulation output record, colored by severity: blue background for info, yellow for warnings and red for errors. The default clock is fixed at tick 0; `SimulationClock` / `MinecraftContext.clock(...)` is the extension point for future per-tick delayed output.
 - Added Minecraft: Java Edition `§` formatting codes (colors, RGB, bold, italic, underline, strikethrough, obfuscated and reset). Java semantics are followed: color codes clear previously active formatting, so bold red requires `§c§l`. Chat output renders ANSI styles in the batch CLI and the editor's right-hand output window; Bedrock-only codes are not treated as formatting codes.
 - Prominently noted Minecraft: Java Edition 26.3 as the simulation target in both READMEs.
 - Deduplicated GitHub Actions releases: ordinary `master`/`main` pushes no longer build; pushing a `v*` tag builds once and automatically creates a GitHub Release with both the editor JAR and the API JAR.

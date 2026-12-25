@@ -1,5 +1,6 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.storage.NbtArray;
 import io.github.bxwbb.storage.NbtByte;
 import io.github.bxwbb.storage.NbtByteArray;
@@ -26,11 +27,10 @@ import java.util.Set;
 final class DebugStorageTree {
 
     static final String ROOT_PATH = "$";
-    static final String ROOT_LABEL = "存储";
     static final String SCOREBOARD_PATH = ROOT_PATH + "/__scoreboard__";
 
     private static final DebugStorageTree EMPTY = new DebugStorageTree(new Node(
-            ROOT_PATH, ROOT_LABEL, TagType.COMPOUND, null, List.of()));
+            ROOT_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null, List.of()));
 
     /** NBT 标签类型；界面根据它绘制带颜色和类型字符的小徽标。 */
     enum TagType {
@@ -89,10 +89,10 @@ final class DebugStorageTree {
                         ? objective : objective + " [" + criteria + "]";
                 objectives.add(new Node(objectivePath, label, TagType.COMPOUND, null, List.copyOf(scores)));
             }
-            rootChildren.add(new Node(SCOREBOARD_PATH, "计分板", TagType.COMPOUND, null,
+        rootChildren.add(new Node(SCOREBOARD_PATH, EditorLocalization.t("Scoreboard"), TagType.COMPOUND, null,
                     List.copyOf(objectives)));
         }
-        return new DebugStorageTree(new Node(ROOT_PATH, ROOT_LABEL, TagType.COMPOUND, null,
+        return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null,
                 List.copyOf(rootChildren)));
     }
 

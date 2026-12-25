@@ -168,10 +168,16 @@ public record FormattedText(String plain, List<StyleSpan> spans) {
         return new FormattedText(plain, backgrounds);
     }
 
-    /** 在输出前加日志式时间戳“[时:分:秒#刻] ”，白色粗体字、醒目红色背景，后接一个空格。 */
+    /** 在输出前加信息级日志时间戳“[时:分:秒#刻] ”，后接一个空格。 */
     public FormattedText withTimestamp(SimulationTimestamp timestamp) {
+        return withTimestamp(timestamp, SimulationOutputLevel.INFO);
+    }
+
+    /** 在输出前加日志式时间戳“[时:分:秒#刻] ”，背景色和文字色由级别决定。 */
+    public FormattedText withTimestamp(SimulationTimestamp timestamp, SimulationOutputLevel level) {
+        SimulationOutputLevel effective = level == null ? SimulationOutputLevel.INFO : level;
         FormattedText.Style stampStyle = new FormattedText.Style(
-                0xFFFFFF, 0xB71C1C, true, false, false, false, false);
+                effective.foregroundColor(), effective.backgroundColor(), true, false, false, false, false);
         return FormattedText.fromLegacy("[" + timestamp + "]", stampStyle)
                 .concat(FormattedText.plain(" "))
                 .concat(this);

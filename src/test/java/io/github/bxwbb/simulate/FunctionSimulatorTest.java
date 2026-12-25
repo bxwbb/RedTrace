@@ -1403,7 +1403,7 @@ class FunctionSimulatorTest {
         assertEquals(ts + "[事件] 发送标题（类型=title，目标=@a，淡入=10，停留=70，淡出=20，持续时间=100 tick） true",
                 events.get(7).plain());
         FormattedText title = events.get(1);
-        assertEquals(0xB71C1C, title.styleAt(0).bgRgb());
+        assertEquals(0x1565C0, title.styleAt(0).bgRgb());
         assertTrue(title.styleAt(0).bold());
         int eventStart = title.plain().indexOf("[事件]");
         assertEquals(0x3B2E5A, title.styleAt(eventStart).bgRgb());
@@ -1414,7 +1414,7 @@ class FunctionSimulatorTest {
         assertTrue(title.styleAt(title.plain().indexOf("World")).italic());
         assertEquals(0x3B2E5A, title.styleAt(title.plain().indexOf("World")).bgRgb());
         String ansi = title.toAnsi();
-        assertTrue(ansi.contains("48;2;183;28;28"), ansi);
+        assertTrue(ansi.contains("48;2;21;101;192"), ansi);
         assertTrue(ansi.contains("48;2;59;46;90"), ansi);
         assertTrue(ansi.contains("38;2;251;189;255"), ansi);
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
