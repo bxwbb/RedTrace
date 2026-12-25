@@ -321,6 +321,18 @@ tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 
 `tellraw` 的语法是目标选择器加一个 JSON 文本组件；RedTrace 只模拟发送消息的可见纯文本，不处理任何真实接收者。目标选择器（`@a`、`@p`、`@s`、`@r`、玩家名等）会被接受但不影响输出；组件中的 `text`、`extra`（递归）会被拼接，没有 `text` 时用 `translate` 的键名，根组件可以是对象、数组或字符串。忽略 `color`、`hoverEvent`、`clickEvent`、字体、记分板/NBT 等展示或交互字段，也不做语言本地化。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。`tellraw` 与 `say` 的输出都通过 `[聊天]` 标签展示（批处理 CLI 和 `C-c C-r` 结果窗口均如此）。
 
+当前支持的文本组件（同时接受传统字段形式和带 `type` 的写法）：
+
+- `text`：字符串、数字、布尔值或嵌套组件；`extra` / `children` 在主体后按顺序递归拼接。根组件可以是字符串、数字、布尔值、数组或对象。
+- `translate` / `translatable`：支持 `with` 参数列表、`fallback`，以及 `%s`、`%1$s`、`%2$s`、`%%` 格式化；内置少量常见聊天翻译键（如 `chat.type.text`、`multiplayer.player.joined`），找不到翻译时回退到 `fallback` 或键名本身。未提供 `with` 时保留键名，便于查看原始翻译键。
+- `score`：`{"score":{"name":"Alice","objective":"points"}}` 从当前调试/模拟记分板读取；分数不存在时输出空字符串。`score` 的 `name` 按字面持有者处理，不做实体选择器解析。
+- `selector`：接受选择器字符串（如 `@s`、`@a`）；没有实体/世界模型，因此保留选择器字面文本作为可见输出，`separator` 等选择器显示规则不模拟。
+- `keybind`：接受按键绑定 id（如 `key.jump`）；没有客户端按键布局，因此输出按键绑定 id 本身。
+- `nbt`：支持 storage 来源，如 `{"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "}`（也支持 `path` 字段和带 `type:"nbt"` 的写法）。`interpret:true` 会把选中的字符串当作文本组件递归求值；`interpret:false` 时字符串输出原始文本，其他 NBT 标签输出 SNBT。多选结果用 `separator` 连接（默认 `, `）；不带命名空间的 storage id 默认补 `minecraft:`。
+- `storage`：`{"type":"storage","storage":"demo:data","path":"message","interpret":true}` 等价于 storage 来源的 NBT 文本组件。
+
+`color`、`bold`、`italic`、`underlined`、`strikethrough`、`obfuscated`、`font`、`insertion`、`clickEvent`/`click_event`、`hoverEvent`/`hover_event` 等只影响视觉效果或交互的字段会被解析接受但忽略；RedTrace 仍只输出纯文本。未知组件类型会产生命令错误。组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法。`tellraw` 与 `say` 的输出都通过 `[聊天]` 标签展示（批处理 CLI 和 `C-c C-r` 结果窗口均如此）。
+
 ### `data`
 
 ```mcfunction

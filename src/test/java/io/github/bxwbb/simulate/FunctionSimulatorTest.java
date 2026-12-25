@@ -1305,4 +1305,33 @@ class FunctionSimulatorTest {
             assertTrue(labels.contains(expected), "缺少节点：" + expected + "；实际=" + labels);
         }
     }
+
+    @Test
+    void tellrawEvaluatesTextComponentsTranslationScoresAndStorageNbt() throws IOException {
+        Run run = run("""
+                data modify storage demo:data name set value "Steve"
+                data modify storage demo:data message set value '{"text":"Hello","color":"green"}'
+                data modify storage demo:data nums set value [1,2]
+                scoreboard objectives add points dummy
+                scoreboard players set Alice points 42
+                tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world","bold":true}]}
+                tellraw @s {"translate":"chat.type.text","with":[{"text":"Steve"},{"text":"Hi"}]}
+                tellraw @s {"translate":"demo.greeting","fallback":"Hello %2$s, %1$s!","with":[3,5]}
+                tellraw @s {"score":{"name":"Alice","objective":"points"}}
+                tellraw @s ["/",{"nbt":"name","storage":"demo:data"},"/",{"selector":"@s"},"/",{"keybind":"key.jump"}]
+                tellraw @s {"nbt":"message","storage":"demo:data","interpret":true}
+                tellraw @s {"type":"translatable","translate":"custom.key","fallback":"[%s]","with":["typed"]}
+                tellraw @s {"nbt":"nums[]","storage":"demo:data","separator":" | "}
+                """);
+        assertEquals(List.of(
+                "Hello world",
+                "<Steve> Hi",
+                "Hello 5, 3!",
+                "42",
+                "/Steve/@s/key.jump",
+                "Hello",
+                "[typed]",
+                "1 | 2"), run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
 }

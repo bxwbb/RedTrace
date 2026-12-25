@@ -581,43 +581,10 @@ public final class FunctionSimulator {
         } catch (IllegalArgumentException exception) {
             throw new CommandExecutionException("tellraw 的 JSON 文本组件无效：" + messageOf(exception));
         }
-        listener.onTellraw(targets, tellrawText(component), call.location());
+        listener.onTellraw(targets,
+                TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard()),
+                call.location());
         return CommandResult.success(1);
-    }
-
-    private static String tellrawText(NbtTag tag) {
-        if (tag instanceof NbtString string) {
-            return string.value();
-        }
-        if (tag instanceof NbtList list) {
-            StringBuilder builder = new StringBuilder();
-            for (int i = 0; i < list.size(); i++) {
-                builder.append(tellrawText(list.get(i)));
-            }
-            return builder.toString();
-        }
-        if (tag instanceof NbtCompound compound) {
-            StringBuilder builder = new StringBuilder();
-            boolean recognized = false;
-            NbtTag text = compound.get("text");
-            if (text != null) {
-                builder.append(tellrawText(text));
-                recognized = true;
-            } else {
-                NbtTag translate = compound.get("translate");
-                if (translate instanceof NbtString string) {
-                    builder.append(string.value());
-                    recognized = true;
-                }
-            }
-            NbtTag extra = compound.get("extra");
-            if (extra != null) {
-                builder.append(tellrawText(extra));
-                recognized = true;
-            }
-            return recognized ? builder.toString() : compound.toSnbt();
-        }
-        return tag.toSnbt();
     }
 
     private CommandResult executeData(McFunctionParser.Com_dataContext data, CommandCall call) {

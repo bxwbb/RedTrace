@@ -261,7 +261,17 @@ The rest of the line after `say` is the message; leading message separator white
 tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
 ```
 
-The target selector is accepted but ignored. RedTrace extracts visible plain text by recursively joining `text` and `extra`; when `text` is absent it uses the `translate` key without localization. Roots may be objects, arrays, strings. Styling/click/hover/font/score/NBT display fields are ignored. Invalid JSON is reported as a command error. `say` and `tellraw` both appear as `[聊天]`.
+The target selector is accepted but ignored. RedTrace extracts visible plain text from text components. Both legacy field style and typed components (`type: "text"`, `"translatable"`, `"score"`, `"selector"`, `"keybind"`, `"nbt"`, `"storage"`) are accepted:
+
+- `text`: strings, numbers, booleans or nested components; `extra` / `children` append child components recursively. Roots may be objects, arrays, strings or primitive scalars.
+- `translate` / `translatable`: supports a `with` argument list, `fallback`, and `%s`, `%1$s`, `%2$s`, `%%` formatting. A small set of common chat keys (such as `chat.type.text` and `multiplayer.player.joined`) is built in; otherwise the fallback, or the key itself, is used. With no `with` arguments the key is kept so the raw translation key remains visible.
+- `score`: `{"score":{"name":"Alice","objective":"points"}}` reads the current simulated/debug scoreboard. Missing scores render as an empty string; `name` is treated as a literal holder, not a resolved selector.
+- `selector`: accepts selector text such as `@s` or `@a`; there is no entity/world model, so the selector literal is emitted and selector formatting fields such as `separator` are not simulated.
+- `keybind`: accepts a key binding id such as `key.jump`; without a client key layout the id itself is emitted.
+- `nbt`: storage sources are supported, for example `{"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "}` (the `path` field and typed `type:"nbt"` form are also accepted). With `interpret:true`, selected strings are recursively parsed as text components; with `interpret:false`, strings emit their raw value and other tags emit SNBT. Multiple results are joined by `separator` (default `, `). Unnamespaced storage IDs default to `minecraft:`.
+- `storage`: `{"type":"storage","storage":"demo:data","path":"message","interpret":true}` is equivalent to an NBT text component with a storage source.
+
+Visual/interaction fields such as `color`, `bold`, `italic`, `underlined`, `strikethrough`, `obfuscated`, `font`, `insertion`, `clickEvent`/`click_event` and `hoverEvent`/`hover_event` are parsed but ignored; RedTrace still outputs plain text only. Unknown component types produce a command error. Components use the same parser as SNBT, so single-quoted/unquoted keys are also accepted. `say` and `tellraw` both appear as `[聊天]`.
 
 ### `data`
 
