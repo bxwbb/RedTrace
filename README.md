@@ -18,9 +18,12 @@ RedTrace 是一个用 Java 编写的 **Minecraft Java 版 `.mcfunction` 函数�
 # 打开 Emacs 风格全屏编辑器（在真实交互式终端中运行）
 .\gradlew.bat run --args="examples/hello.mcfunction"
 
-# 构建可直接运行的 fat jar
-.\gradlew.bat shadowJar
+# 构建编辑器可执行 fat jar 和轻量 API jar
+.\gradlew.bat shadowJar apiJar
+# 编辑器 jar：包含 JLine、内置编辑器/CLI，可直接 java -jar 运行
 java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+# API jar：嵌入 NeoForge 模组或 JVM 程序使用，不包含编辑器和 JLine
+# build\libs\RedTrace-1.0.0-api.jar
 
 # 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
@@ -29,6 +32,8 @@ java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain --t
 # 运行测试
 .\gradlew.bat test
 ```
+
+GitHub Actions 会在 push、PR 和手动触发时同时构建编辑器 jar 与 API jar，并分别上传为构建产物 `RedTrace-v1.0.0-editor-all` 和 `RedTrace-v1.0.0-api`。
 
 Linux / macOS 将 `.\gradlew.bat` 换为 `./gradlew`，路径分隔符换为 `/` 即可。
 
@@ -221,11 +226,11 @@ java -jar build\libs\RedTrace-1.0.0-cli-all.jar --help
 
 ## 嵌入编辑器的调试器 API
 
-`io.github.bxwbb.debug.DebugSession` 是面向 Minecraft 函数编辑器的可嵌入调试器内核，不依赖任何 Minecraft / NeoForge / UI 类。构建出的 fat jar 可以直接作为模组依赖：
+`io.github.bxwbb.debug.DebugSession` 是面向 Minecraft 函数编辑器的可嵌入调试器内核，不依赖任何 Minecraft / NeoForge / UI 类。轻量 API jar（不含编辑器与 JLine）可以直接作为模组依赖：
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.0-cli-all.jar"))
+    implementation(files("libs/RedTrace-1.0.0-api.jar"))
 }
 ```
 

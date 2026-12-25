@@ -28,12 +28,19 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      - name: Build fat JAR
-        run: ./gradlew --no-daemon shadowJar -x test --console=plain
+      - name: Build editor and API JARs
+        run: ./gradlew --no-daemon shadowJar apiJar -x test --console=plain
 
-      - name: Upload JAR artifact
+      - name: Upload editor JAR
         uses: actions/upload-artifact@v4
         with:
-          name: RedTrace-v1.0.0-cli-all
+          name: RedTrace-v1.0.0-editor-all
           path: build/libs/RedTrace-1.0.0-cli-all.jar
+          if-no-files-found: error
+
+      - name: Upload API JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: RedTrace-v1.0.0-api
+          path: build/libs/RedTrace-1.0.0-api.jar
           if-no-files-found: error

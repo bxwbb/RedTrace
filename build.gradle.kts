@@ -57,6 +57,29 @@ tasks.shadowJar {
     }
 }
 
+// 轻量 API jar：给 NeoForge 模组或其他 JVM 项目嵌入调试器内核使用。
+// 不包含 Emacs 编辑器、CLI 入口以及 JLine 依赖。
+val apiJar by tasks.registering(Jar::class) {
+    group = "build"
+    description = "构建可嵌入的轻量调试器 API jar（不含编辑器和 JLine）"
+    archiveClassifier.set("api")
+    from(sourceSets.main.get().output) {
+        exclude("io/github/bxwbb/editor/**")
+        exclude("io/github/bxwbb/cli/**")
+    }
+    val apiRuntime = configurations.runtimeClasspath.get().filter { !it.name.startsWith("jline-") }
+    from(apiRuntime.map { dependency ->
+        if (dependency.isDirectory) dependency else project.zipTree(dependency)
+    }) {
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    }
+    duplicatesStrategy = org.gradle.api.file.DuplicatesStrategy.EXCLUDE
+}
+
+tasks.named("build") {
+    dependsOn(apiJar)
+}
+
 tasks.test {
     useJUnitPlatform()
     testLogging {

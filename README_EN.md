@@ -22,9 +22,12 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Open the Emacs-style full-screen editor in a real interactive terminal
 .\gradlew.bat run --args="examples/hello.mcfunction"
 
-# Build the runnable fat jar
-.\gradlew.bat shadowJar
+# Build the runnable editor fat jar and the lightweight API jar
+.\gradlew.bat shadowJar apiJar
+# Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
 java -jar build\libs\RedTrace-1.0.0-cli-all.jar examples\hello.mcfunction
+# API JAR: embeddable debugger core without the editor or JLine
+# build\libs\RedTrace-1.0.0-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
@@ -33,6 +36,8 @@ java -cp build\libs\RedTrace-1.0.0-cli-all.jar io.github.bxwbb.cli.BatchMain --t
 # Tests
 .\gradlew.bat test
 ```
+
+GitHub Actions builds both the editor JAR and the API JAR on pushes, pull requests and manual runs, uploading them as the `RedTrace-v1.0.0-editor-all` and `RedTrace-v1.0.0-api` artifacts.
 
 On Linux/macOS use `./gradlew` and `/` path separators.
 
@@ -190,7 +195,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.0.0-cli-all.jar"))
+    implementation(files("libs/RedTrace-1.0.0-api.jar"))
 }
 ```
 
