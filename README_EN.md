@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.2.0-alpha**
+**Current version: v1.2.1**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -27,13 +27,13 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.2.1-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.2.0-alpha-api.jar
+# build\libs\RedTrace-1.2.1-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.2.0-alpha-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.2.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
@@ -50,8 +50,8 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
+java -jar build\libs\RedTrace-1.2.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.2.1-cli-all.jar --help
 ```
 
 Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a tall enough terminal the top shows the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt), otherwise it falls back to a concise `RedTrace` text title. The version, divider and character buttons are centered in a column with `[ Open file… ]`, `[ New empty *scratch* buffer ]`, `[ Settings… ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. “Settings…” contains “Language: …”; the language page offers `简体中文`, `English` and `← Back`, and confirming immediately rebuilds the menu and writes `language=` into `RedTrace.ini` while preserving other config lines. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
@@ -84,7 +84,7 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 On startup the editor reads or creates `RedTrace.ini` **next to the jar** and loads JSON language files from the sibling `language/` directory:
 
 ```text
-RedTrace-1.2.0-alpha-cli-all.jar
+RedTrace-1.2.1-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -262,7 +262,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.2.0-alpha-api.jar"))
+    implementation(files("libs/RedTrace-1.2.1-api.jar"))
 }
 ```
 
@@ -675,6 +675,10 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 ## Changelog
 
 ### Unreleased
+
+- (No new changes yet.)
+
+### v1.2.1
 
 - On first launch with no `language=` in `RedTrace.ini`, detect the system locale automatically: `zh*` selects `zh_cn`, `en*` selects `en_us`, and other languages fall back to `zh_cn`, writing the detected value to the initial config. Once the user saves a choice through “Settings”→“Language”, that configuration wins on subsequent launches and is no longer overridden by the system locale.
 - Added “Settings…” → “Language” to the start menu: the language page offers `简体中文` / `English` with the current language marked and a Back item. Confirming immediately retranslates and rebuilds the menus, writes `language=` back to `RedTrace.ini` while preserving other config lines, and reports a save failure if switching fails. Settings and language pages reuse the `ChoiceMenu` character-button menu.
