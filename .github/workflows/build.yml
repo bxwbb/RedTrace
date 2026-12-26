@@ -77,5 +77,6 @@ jobs:
           name: RedTrace ${{ github.ref_name }}
           body_path: release-notes.md
           generate_release_notes: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             release/*.jar

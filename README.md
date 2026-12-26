@@ -2,7 +2,7 @@
 
 **中文** | [English](README_EN.md)
 
-**当前版本：v1.1.2**
+**当前版本：v1.2.0-alpha**
 
 > **模拟目标：Minecraft Java 版 26.3**
 
@@ -23,13 +23,13 @@ RedTrace 是一个用 Java 编写的 **Minecraft Java 版 26.3 `.mcfunction` 函
 # 构建编辑器可执行 fat jar 和轻量 API jar
 .\gradlew.bat shadowJar apiJar
 # 编辑器 jar：包含 JLine、内置编辑器/CLI，可直接 java -jar 运行
-java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 # API jar：嵌入 NeoForge 模组或 JVM 程序使用，不包含编辑器和 JLine
-# build\libs\RedTrace-1.1.2-api.jar
+# build\libs\RedTrace-1.2.0-alpha-api.jar
 
 # 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.1.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.2.0-alpha-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # 运行测试
 .\gradlew.bat test
@@ -55,10 +55,10 @@ Opened E:\...\demo.mcfunction
 
 ```powershell
 # 在真实终端里直接打开文件；省略文件则进入 *scratch* 空缓冲区
-java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 
 # 帮助和按键列表
-java -jar build\libs\RedTrace-1.1.2-cli-all.jar --help
+java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
 ```
 
 | 按键 | 功能 |
@@ -139,7 +139,7 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 编辑器启动时会在 **jar 包同目录**读取或创建 `RedTrace.ini`，并在同目录 `language/` 文件夹加载 JSON 语言文件：
 
 ```text
-RedTrace-1.1.2-cli-all.jar
+RedTrace-1.2.0-alpha-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -296,7 +296,7 @@ language=zh_cn
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.1.2-api.jar"))
+    implementation(files("libs/RedTrace-1.2.0-alpha-api.jar"))
 }
 ```
 
@@ -336,7 +336,7 @@ session.stepOver();       // 例如在 Stopped 事件中由编辑器按钮调用
 
 ## 批处理命令行（BatchMain）
 
-原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.1.2-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
+原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.2.0-alpha-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
 
 ```text
 io.github.bxwbb.cli.BatchMain [选项] <function-file>
@@ -828,6 +828,10 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 ## 更新日志
 
 ### 未发布
+
+- （暂无新改动）
+
+### v1.2.0-alpha
 
 - GitHub Release 正文改为从更新日志生成用户可读的“更新摘要”：按 tag 精确提取 `README.md` 的 `### vX.Y.Z` 段落作为中文摘要，并把 `README_EN.md` 的对应段落折叠为 English summary；关闭 `generate_release_notes`，不再只显示 `Full Changelog` 或文件/提交列表；若 tag 对应的日志段落缺失，release job 直接失败。
 - 新增 Emacs `goto-line`：`M-g g`（也接受 `M-g M-g`）打开“跳转到行”minibuffer，输入 1 起始行号回车后移到行首并滚动可见；空输入用当前行作默认，非法/非正数保留原位并报错，越界夹到最后一行；`C-g`/`Esc` 取消，支持源文件与只读输出缓冲区。

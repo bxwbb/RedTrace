@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.1.2**
+**Current version: v1.2.0-alpha**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -27,13 +27,13 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.1.2-api.jar
+# build\libs\RedTrace-1.2.0-alpha-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.1.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.2.0-alpha-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
@@ -50,8 +50,8 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.1.2-cli-all.jar --help
+java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
 ```
 
 ### Game context
@@ -82,7 +82,7 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 On startup the editor reads or creates `RedTrace.ini` **next to the jar** and loads JSON language files from the sibling `language/` directory:
 
 ```text
-RedTrace-1.1.2-cli-all.jar
+RedTrace-1.2.0-alpha-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -260,7 +260,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.1.2-api.jar"))
+    implementation(files("libs/RedTrace-1.2.0-alpha-api.jar"))
 }
 ```
 
@@ -673,6 +673,10 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 ## Changelog
 
 ### Unreleased
+
+- (No new changes yet.)
+
+### v1.2.0-alpha
 
 - GitHub Release bodies now come from a user-facing update summary generated from the changelog: the exact `README.md` `### vX.Y.Z` section becomes the Chinese summary, the matching `README_EN.md` section is folded under `English summary`, and `generate_release_notes` is disabled so the Release no longer contains only `Full Changelog` or a file/commit list. If the tag's changelog section is missing, the release job fails instead of publishing an empty summary.
 - Added Emacs `goto-line`: `M-g g` (also `M-g M-g`) opens the "Goto line" minibuffer; Enter moves point to the start of the requested 1-based line and scrolls it into view. Empty input defaults to the current line, invalid/non-positive input keeps the position and reports an error, out-of-range input clamps to the last buffer line, and `C-g`/`Esc` cancels; works in source and read-only output buffers.
