@@ -91,14 +91,14 @@ language/
   en_us.json
 ```
 
-Default `RedTrace.ini`:
+Initial `RedTrace.ini` created on a Chinese-language system:
 
 ```ini
 # RedTrace editor configuration
 language=zh_cn
 ```
 
-The `language` value is a language filename under `language/` without `.json`. The jar bundles Chinese (`zh_cn`) and English (`en_us`). If the `language/` directory is missing on startup, it is created and both bundled files are written there; existing language files are never overwritten. Restart the editor after changing the ini. A missing or invalid selected language falls back to Chinese/bundled language data.
+The `language` value is a language filename under `language/` without `.json`. The jar bundles Chinese (`zh_cn`) and English (`en_us`). If the `language/` directory is missing on startup, it is created and both bundled files are written there; existing language files are never overwritten. On first launch when the config has no `language=`, RedTrace reads the JVM system locale: `zh*` → `zh_cn`, `en*` → `en_us`, other languages fall back to Chinese, and the result is written to `RedTrace.ini`. Afterwards the startup menu’s “Settings…” → “Language” can switch it; once a `language=` config exists, later launches always honour that saved choice instead of the system language. Editing the ini and restarting also works; missing/invalid selected language files fall back to Chinese/bundled resources.
 
 To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.json`, translate its JSON key/value pairs, and set `language=ja_jp` in the ini — no jar rebuild is required. Keys are UI message identifiers/English source text; values are the displayed text for that language.
 
@@ -676,6 +676,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- On first launch with no `language=` in `RedTrace.ini`, detect the system locale automatically: `zh*` selects `zh_cn`, `en*` selects `en_us`, and other languages fall back to `zh_cn`, writing the detected value to the initial config. Once the user saves a choice through “Settings”→“Language”, that configuration wins on subsequent launches and is no longer overridden by the system locale.
 - Added “Settings…” → “Language” to the start menu: the language page offers `简体中文` / `English` with the current language marked and a Back item. Confirming immediately retranslates and rebuilds the menus, writes `language=` back to `RedTrace.ini` while preserving other config lines, and reports a save failure if switching fails. Settings and language pages reuse the `ChoiceMenu` character-button menu.
 - Added reusable character-button menu `ChoiceMenu` (one centered column, cyclic Up/Down or `C-p`/`C-n` selection, reverse-video selection with a `>` marker, `Enter` confirmation and automatic scrolling for long lists). The no-file startup page is now `*RedTrace Menu*`, with the character-art RedTrace logo from `title.txt` above the version and buttons on tall terminals (falling back to a text title when space is short); buttons are open file… / new empty scratch buffer / quit RedTrace. The earlier `title.txt` welcome component remains but is no longer the startup page.
 

@@ -148,14 +148,14 @@ language/
   en_us.json
 ```
 
-默认的 `RedTrace.ini`：
+首次启动检测到中文系统时生成的 `RedTrace.ini`：
 
 ```ini
 # RedTrace editor configuration
 language=zh_cn
 ```
 
-`language` 的值是 `language/` 下语言文件的文件名（不带 `.json`）。jar 内置了中文 `zh_cn` 和英文 `en_us`；如果启动时 `language/` 目录不存在，会自动创建并把这两份内置文件写进去，已存在的语言文件不会被覆盖。修改 ini 后重新启动编辑器即可切换语言。选中的语言文件不存在或无效时会回退到中文/内置语言。
+`language` 的值是 `language/` 下语言文件的文件名（不带 `.json`）。jar 内置了中文 `zh_cn` 和英文 `en_us`；如果启动时 `language/` 目录不存在，会自动创建并把这两份内置文件写进去，已存在的语言文件不会被覆盖。首次启动且配置里没有 `language=` 时，会读取 JVM 的系统语言自动选择：`zh*` → `zh_cn`，`en*` → `en_us`，其他语言回退中文，并把结果写入 `RedTrace.ini`。之后可在启动菜单的“设置…”→“语言”中切换；已有 `language=` 配置时，后续启动始终优先使用该配置，不会被系统语言覆盖。修改 ini 后重新启动编辑器也可切换语言。选中的语言文件不存在或无效时会回退到中文/内置语言。
 
 想贡献新语言时，只需复制 `zh_cn.json` 或 `en_us.json` 为例如 `ja_jp.json`，翻译其中的 JSON 键值对，并把配置改成 `language=ja_jp`；无需重新构建 jar。JSON 的键是界面文案标识/英文原文，值是当前语言的实际显示文本。
 
@@ -831,6 +831,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 首次启动且 `RedTrace.ini` 没有 `language=` 时自动读取系统语言：`zh*` 选择 `zh_cn`、`en*` 选择 `en_us`，其余语言回退 `zh_cn`，并把检测结果写入初始配置；一旦用户通过“设置”→“语言”保存过选择，之后启动以配置为优先，不再被系统语言覆盖。
 - 启动菜单新增“设置…”→“语言”：语言页支持 `简体中文` / `English`（当前项标注、可返回），选择后立即重译并重建菜单，同时把 `language=` 写回 `RedTrace.ini` 且保留其他配置行；语言切换失败会提示保存失败。设置和语言页同样复用 `ChoiceMenu` 的字符按钮菜单。
 - 新增可复用的字符按钮菜单 `ChoiceMenu`（一列居中、上下方向键/`C-p`/`C-n` 循环选择、当前项反显带 `>`、`Enter` 确认、选项过多自动滚动）；无文件启动页改为 `*RedTrace Menu*`，顶部在终端足够高时显示 `title.txt` 字符拼 RedTrace 标志（空间不足回退文字标题），按钮为打开文件… / 新建空白缓冲区 / 退出 RedTrace。之前的 `title.txt` 字符欢迎页组件保留但当前不再作为启动页。
 

@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -19,10 +20,10 @@ class EditorLocalizationTest {
     Path tempDir;
 
     @Test
-    void firstLaunchCreatesLanguageFilesAndDefaultChineseConfig() throws IOException {
+    void firstLaunchCreatesLanguageFilesAndUsesChineseForChineseSystemLocale() throws IOException {
         EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
         try {
-            EditorLocalization.initialize(tempDir);
+            EditorLocalization.initialize(tempDir, Locale.SIMPLIFIED_CHINESE);
             Path languageDir = tempDir.resolve("language");
             assertTrue(Files.isDirectory(languageDir));
             assertTrue(Files.isRegularFile(languageDir.resolve("zh_cn.json")));
@@ -131,6 +132,50 @@ class EditorLocalizationTest {
 
             assertFalse(EditorLocalization.setLanguage("not_present"));
             assertEquals("en_us", EditorLocalization.currentLanguage());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void firstLaunchDetectsEnglishOrChineseSystemLocaleAndWritesInitialConfig() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            Path englishDir = tempDir.resolve("english-system");
+            EditorLocalization.initialize(englishDir, Locale.US);
+            assertEquals("en_us", EditorLocalization.currentLanguage());
+            assertEquals("Only one window", EditorLocalization.t("Only one window"));
+            assertTrue(Files.readString(englishDir.resolve("RedTrace.ini"), StandardCharsets.UTF_8)
+                    .contains("language=en_us"));
+
+            Path chineseDir = tempDir.resolve("chinese-system");
+            EditorLocalization.initialize(chineseDir, Locale.SIMPLIFIED_CHINESE);
+            assertEquals("zh_cn", EditorLocalization.currentLanguage());
+            assertEquals("只有一个窗口", EditorLocalization.t("Only one window"));
+            assertTrue(Files.readString(chineseDir.resolve("RedTrace.ini"), StandardCharsets.UTF_8)
+                    .contains("language=zh_cn"));
+
+            assertEquals("zh_cn", EditorLocalization.detectSystemLanguage(Locale.JAPAN),
+                    "没有对应内置语言时回退默认中文");
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void explicitLanguageSavedBySettingsWinsOverSystemLocaleOnNextLaunch() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            Path dir = tempDir.resolve("override-system");
+            EditorLocalization.initialize(dir, Locale.US);
+            assertEquals("en_us", EditorLocalization.currentLanguage());
+            assertTrue(EditorLocalization.setLanguage("zh_cn"));
+            assertEquals("zh_cn", EditorLocalization.currentLanguage());
+
+            EditorLocalization.initialize(dir, Locale.US);
+            assertEquals("zh_cn", EditorLocalization.currentLanguage(),
+                    "已有 language= 配置时不能被系统语言覆盖");
+            assertEquals("只有一个窗口", EditorLocalization.t("Only one window"));
         } finally {
             EditorLocalization.restore(previous);
         }

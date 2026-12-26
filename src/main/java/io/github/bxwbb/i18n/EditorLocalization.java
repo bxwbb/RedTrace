@@ -44,12 +44,17 @@ public final class EditorLocalization {
 
     /** 读取/创建 jar 同目录的 RedTrace.ini 与 language 目录，并加载配置指定的语言。 */
     public static void initialize(Path applicationDir) {
+        initialize(applicationDir, Locale.getDefault());
+    }
+
+    /** 同 initialize(Path)，但使用指定的系统 locale（便于测试和启动参数覆盖）。 */
+    public static void initialize(Path applicationDir, Locale systemLocale) {
         Path directory = applicationDir.toAbsolutePath().normalize();
         applicationDirectory = directory;
         try {
             ensureLanguageDirectory(directory);
             refreshEnglishFallback(directory);
-            String language = readOrCreateConfig(directory);
+            String language = readOrCreateConfig(directory, systemLocale);
             if (!loadFromDirectory(directory, language, true)) {
                 loadFromDirectory(directory, DEFAULT_LANGUAGE, true);
             }
@@ -218,10 +223,16 @@ public final class EditorLocalization {
     }
 
     private static String readOrCreateConfig(Path applicationDir) throws IOException {
+        return readOrCreateConfig(applicationDir, Locale.getDefault());
+    }
+
+    private static String readOrCreateConfig(Path applicationDir, Locale systemLocale) throws IOException {
         Path config = applicationDir.resolve(CONFIG_FILE);
         if (!Files.exists(config)) {
-            Files.writeString(config, "# RedTrace editor configuration\nlanguage=zh_cn\n", StandardCharsets.UTF_8);
-            return DEFAULT_LANGUAGE;
+            String detected = detectSystemLanguage(systemLocale);
+            Files.writeString(config, "# RedTrace editor configuration\nlanguage=" + detected + "\n",
+                    StandardCharsets.UTF_8);
+            return detected;
         }
         String language = null;
         for (String rawLine : Files.readAllLines(config, StandardCharsets.UTF_8)) {
@@ -236,9 +247,21 @@ public final class EditorLocalization {
             if (comment >= 0) value = value.substring(0, comment).strip();
             language = value;
         }
-        if (language == null || language.isBlank()) language = DEFAULT_LANGUAGE;
+        if (language == null || language.isBlank()) {
+            language = detectSystemLanguage(systemLocale);
+            writeLanguageSetting(applicationDir, language);
+        }
         if (!SAFE_LANGUAGE.matcher(language).matches()) language = DEFAULT_LANGUAGE;
         return language;
+    }
+
+    /** 首次启动（没有 language 配置）时根据系统 locale 选择内置语言。 */
+    public static String detectSystemLanguage(Locale systemLocale) {
+        if (systemLocale == null) return DEFAULT_LANGUAGE;
+        String language = systemLocale.getLanguage().toLowerCase(Locale.ROOT);
+        if (language.startsWith("zh")) return "zh_cn";
+        if (language.startsWith("en")) return "en_us";
+        return DEFAULT_LANGUAGE;
     }
 
     private static boolean loadFromDirectory(Path applicationDir, String language, boolean allowBundledFallback) {
