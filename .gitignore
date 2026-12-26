@@ -44,3 +44,6 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+
+### Local debugging data packs (downloaded separately, not part of the source tree)
+/debug-packs/
