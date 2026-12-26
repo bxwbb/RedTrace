@@ -48,6 +48,7 @@ public final class EmacsSession {
         NORMAL,
         PREFIX_C_X,
         PREFIX_C_C,
+        PREFIX_M_G,
         MINIBUFFER
     }
 
@@ -55,7 +56,7 @@ public final class EmacsSession {
             "Buffer is read-only";
 
     private enum MinibufferAction {
-        FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT
+        FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE
     }
 
     private EditorWindow selected;
@@ -502,6 +503,7 @@ public final class EmacsSession {
             case MINIBUFFER -> handleMinibufferKey(key);
             case PREFIX_C_X -> handlePrefixKey(key);
             case PREFIX_C_C -> handlePrefixCtrlCKey(key);
+            case PREFIX_M_G -> handlePrefixMetaGKey(key);
             case NORMAL -> handleNormalKey(key);
         }
     }
@@ -573,6 +575,9 @@ public final class EmacsSession {
                     moveVertical(-Math.max(1, selected.viewportRows));
                 } else if (key.isMeta('w')) {
                     copyRegion();
+                } else if (key.isMeta('g')) {
+                    mode = InputMode.PREFIX_M_G;
+                    message = EditorLocalization.t("M-g g Goto line");
                 } else {
                     message = key.describe() + " is undefined";
                 }
@@ -949,6 +954,50 @@ public final class EmacsSession {
         } else {
             message = EditorLocalization.t("C-c %s is undefined", key.describe());
         }
+    }
+
+    /** M-g 前缀：再按 g（或 M-g）打开 goto-line minibuffer。 */
+    private void handlePrefixMetaGKey(KeyEvent key) {
+        boolean confirm = (key.kind() == KeyEvent.Kind.CHARACTER && key.codePoint() == 'g')
+                || key.isMeta('g');
+        mode = InputMode.NORMAL;
+        if (confirm) {
+            beginMinibuffer(EditorLocalization.t("Goto line: "), MinibufferAction.GOTO_LINE, "");
+        } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
+            message = EditorLocalization.t("Quit");
+        } else {
+            message = EditorLocalization.t("M-g %s is undefined", key.describe());
+        }
+    }
+
+    private void gotoLine(String input) {
+        if (input.isBlank()) {
+            selected.charOffset = 0;
+            selected.goalColumn = -1;
+            ensureCursorVisible();
+            message = EditorLocalization.t("Line %d", selected.lineIndex + 1);
+            return;
+        }
+        int requested;
+        try {
+            requested = Integer.parseInt(input.trim());
+        } catch (NumberFormatException exception) {
+            message = EditorLocalization.t("Invalid line number: %s", input);
+            return;
+        }
+        if (requested < 1) {
+            message = EditorLocalization.t("Line number must be positive: %d", requested);
+            return;
+        }
+        int lineCount = selected.buffer.lineCount();
+        int targetLine = Math.min(requested, lineCount) - 1;
+        selected.lineIndex = targetLine;
+        selected.charOffset = 0;
+        selected.goalColumn = -1;
+        ensureCursorVisible();
+        message = requested > lineCount
+                ? EditorLocalization.t("Line %d beyond end; moved to line %d", requested, lineCount)
+                : EditorLocalization.t("Line %d", requested);
     }
 
     private static boolean isPlainCharacter(KeyEvent key, char expected) {
@@ -2352,6 +2401,7 @@ public final class EmacsSession {
             case CONFIRM_QUIT -> confirmQuit(input);
             case LOAD_CONTEXT -> loadContextFromInput(input);
             case SAVE_CONTEXT -> saveContextToInput(input);
+            case GOTO_LINE -> gotoLine(input);
         }
     }
 

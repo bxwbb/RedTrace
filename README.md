@@ -77,6 +77,7 @@ java -jar build\libs\RedTrace-1.1.2-cli-all.jar --help
 | `C-x }` / `C-x {` | 把选中窗口加宽 / 变窄 1 列 |
 | `C-x +` | 均匀平衡所有窗口（`balance-windows`） |
 | `C-SPC` | 在当前光标处设置 mark，之后移动光标形成 Emacs region；选区在实际文本上显示深灰蓝背景高亮（支持多行、软换行续行和只读输出窗口，保留语法前景色），mode line 同时显示 `[MARK]` |
+| `M-g g` / `M-g M-g` | 跳转到行（`goto-line`）：在 minibuffer 输入 1 起始行号并回车，光标移到该行行首并滚动到可见；空输入回到当前行行首，非数字/非正数提示错误，超出范围夹到缓冲区最后一行；`C-g`/`Esc` 取消 |
 | `C-x h` | mark 缓冲区开头并把点移到末尾，选中整个缓冲区 |
 | `M-w` | 复制当前 region 到内部 kill ring 并同步到系统剪贴板（AWT 带 owner/重试/回读确认，失败时自动回退 Windows PowerShell `Set-Clipboard` 或 `pbcopy`/`wl-copy`/`xclip`/`xsel`）；复制的是缓冲区逻辑纯文本，不含 ANSI 颜色码或终端换行，只读输出窗口也可用 |
 | `C-w` | 剪切当前 region（仅可编辑缓冲区）；只读缓冲区只提示 `Buffer is read-only`，不会修改内容 |
@@ -828,6 +829,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 新增 Emacs `goto-line`：`M-g g`（也接受 `M-g M-g`）打开“跳转到行”minibuffer，输入 1 起始行号回车后移到行首并滚动可见；空输入用当前行作默认，非法/非正数保留原位并报错，越界夹到最后一行；`C-g`/`Esc` 取消，支持源文件与只读输出缓冲区。
 - 修复记分板隐藏虚拟玩家名 `#name`（如 `#leafdecay_hook`）被 lexer 当非法字符的问题：新增 `HASH_HOLDER` token 并加入 `name`，支持 `scoreboard players` 全部现有子命令中的持有者以及 `execute if/unless score`、`execute store result/success score`；保持行首 `#` 注释优先。
 - 修复 `M-w` 的文本只进入编辑器内部剪贴板、系统剪贴板没有更新的问题：系统剪贴板桥现在保留 AWT owner、对占用重试并回读确认，AWT 不可用时自动回退 Windows PowerShell `Set-Clipboard`（UTF-8）或 `pbcopy`/`wl-copy`/`xclip`/`xsel`；全部失败时命令明确提示仅进入内部剪贴板；`C-y` 的内部剪贴板为空时也会尝试系统剪贴板（含原生回读）。
 - 修复旧版同目录 `language/*.json` 缺少新增键（如 `Mark set`）时回退英文的问题：启动/切换语言时把内置语言的新键合并进已有外部文件（保留已有同名自定义翻译，不覆盖用户文件），并按当前内置语言优先回退，因此旧配置下也会显示“已设置标记”等中文。

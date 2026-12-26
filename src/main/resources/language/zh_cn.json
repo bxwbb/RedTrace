@@ -150,5 +150,12 @@
     "Region killed: %d characters":  "已剪切 %d 个字符",
     "Yanked %d characters":  "已粘贴 %d 个字符",
     "Clipboard is empty":  "剪贴板为空",
-    "System clipboard unavailable":  "系统剪贴板不可用，仅已放入编辑器内部剪贴板"
+    "System clipboard unavailable":  "系统剪贴板不可用，仅已放入编辑器内部剪贴板",
+    "Goto line: ":  "跳转到行：",
+    "M-g g Goto line":  "M-g g 跳转到行",
+    "M-g %s is undefined":  "M-g %s 未定义",
+    "Invalid line number: %s":  "无效的行号：%s",
+    "Line number must be positive: %d":  "行号必须为正整数：%d",
+    "Line %d":  "第 %d 行",
+    "Line %d beyond end; moved to line %d":  "%d 超出缓冲区末尾，已移到第 %d 行"
 }

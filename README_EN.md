@@ -128,6 +128,7 @@ To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.j
 | `C-x }` / `C-x {` | Widen / narrow the selected window |
 | `C-x +` | Balance all windows |
 | `C-SPC` | Set the mark at point; moving the cursor forms an Emacs region highlighted with a dark slate background on the actual text (multi-line, soft-wrapped continuation rows and read-only output included, syntax foreground colors preserved), plus `[MARK]` in the mode line |
+| `M-g g` / `M-g M-g` | `goto-line`: enter a 1-based line number in the minibuffer and press Enter; point moves to that line start and scrolls it into view. Empty input uses the current line; invalid/non-positive input reports an error, out-of-range lines clamp to the last buffer line, and `C-g`/`Esc` cancels |
 | `C-x h` | Put mark at buffer start and point at buffer end, marking the whole buffer |
 | `M-w` | Copy the region to the internal kill ring and the system clipboard (AWT with a retained owner, retries and read-back confirmation; if AWT fails, falls back to Windows PowerShell `Set-Clipboard`, or `pbcopy`/`wl-copy`/`xclip`/`xsel`); copies logical plain buffer text without ANSI colors or terminal wrapping, and works in read-only output buffers |
 | `C-w` | Kill the region (editable buffers only); read-only buffers report `Buffer is read-only` and stay unchanged |
@@ -673,6 +674,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added Emacs `goto-line`: `M-g g` (also `M-g M-g`) opens the "Goto line" minibuffer; Enter moves point to the start of the requested 1-based line and scrolls it into view. Empty input defaults to the current line, invalid/non-positive input keeps the position and reports an error, out-of-range input clamps to the last buffer line, and `C-g`/`Esc` cancels; works in source and read-only output buffers.
 - Fixed hash-prefixed hidden fake-player names such as `#leafdecay_hook` being rejected by the lexer: added a `HASH_HOLDER` token to `name`, enabling holders in all existing `scoreboard players` subcommands as well as `execute if/unless score` and `execute store result/success score`, while line-start `#` comments keep priority.
 - Fixed `M-w` only updating the editor's internal clipboard without changing the system clipboard: the system clipboard bridge now retains the AWT owner, retries when busy and confirms by reading back; when AWT is unavailable it falls back to Windows PowerShell `Set-Clipboard` (UTF-8) or `pbcopy`/`wl-copy`/`xclip`/`xsel`. If every backend fails the command explicitly warns that only the internal clipboard contains the text; `C-y` with an empty kill ring also reads the system clipboard, including native fallback.
 - Fixed stale external `language/*.json` files missing newly added keys (such as `Mark set`) falling back to English: startup/language switching now merges new bundled keys into existing external files (preserving existing custom translations and never overwriting user values), and fallback prefers the current bundled language, so older installations show the localized `已设置标记`.
