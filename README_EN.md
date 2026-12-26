@@ -127,7 +127,7 @@ To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.j
 | `C-x ^` / `C-x -` | Grow / shrink the selected window vertically |
 | `C-x }` / `C-x {` | Widen / narrow the selected window |
 | `C-x +` | Balance all windows |
-| `C-SPC` | Set the mark at point; moving the cursor forms an Emacs region, shown as `[MARK]` in the mode line while active |
+| `C-SPC` | Set the mark at point; moving the cursor forms an Emacs region highlighted with a dark slate background on the actual text (multi-line, soft-wrapped continuation rows and read-only output included, syntax foreground colors preserved), plus `[MARK]` in the mode line |
 | `C-x h` | Put mark at buffer start and point at buffer end, marking the whole buffer |
 | `M-w` | Copy the region to the internal kill ring and best-effort system clipboard; copies logical plain buffer text without ANSI colors or terminal wrapping, and works in read-only output buffers |
 | `C-w` | Kill the region (editable buffers only); read-only buffers report `Buffer is read-only` and stay unchanged |
@@ -673,7 +673,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 ### Unreleased
 
 - Normalized localization keys to English source keys: converted 13 Chinese keys used by debug summaries (e.g. `返回完成（无返回值）`, `条件不成立，未执行`) to their English keys and updated every call site; both language files now share the same key set, and the Chinese phrase mixed into the English `Save failed: %s` value was corrected.
-- Added Emacs-style mark/clipboard commands: `C-SPC` sets mark, `C-x h` marks the whole buffer, `M-w` copies the region, `C-w` kills an editable region and `C-y` yanks multi-line text. Copy from read-only output buffers yields logical plain text rather than terminal ANSI content and best-effort mirrors the system clipboard; an active mark shows `[MARK]` in the mode line and `C-g` cancels it.
+- Added Emacs-style mark/clipboard commands: `C-SPC` sets mark, `C-x h` marks the whole buffer, `M-w` copies the region, `C-w` kills an editable region and `C-y` yanks multi-line text. Copy from read-only output buffers yields logical plain text rather than terminal ANSI content and best-effort mirrors the system clipboard; the actual selected region is highlighted with a dark slate background (multi-line, soft-wrapped continuation rows and read-only output included while preserving syntax foreground colors), `[MARK]` appears in the mode line and `C-g` cancels it.
 - Refined score-holder semantics: plural `<targets>` on `set`/`add`/`remove`/`reset` accepts multiple selector targets and `*` (all tracked holders), while singular `<target>` commands `get`/`operation` accept exactly one holder and reject `*`.
 - `scoreboard players set <targets> <objective> <score>`: selectors may match multiple entities and set every selected target, dotted objective names and 32-bit score validation are supported, and dedicated highlighting colors target/objective/score so `run` inside an objective name is not misclassified.
 - Fixed `scoreboard objectives add vmr.run dummy` highlighting treating `run` as an execute subcommand keyword: `scoreboard objectives add` now has dedicated highlighting with a sky-blue `<objective>`, peach `<criteria>` and JSON-colored optional `<displayName>`.

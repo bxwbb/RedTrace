@@ -94,7 +94,7 @@ public final class EmacsSession {
     private int markLineIndex = -1;
     private int markCharOffset = -1;
 
-    private record Region(int startLine, int startOffset, int endLine, int endOffset) {
+    record Region(int startLine, int startOffset, int endLine, int endOffset) {
     }
     private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
 
@@ -756,7 +756,7 @@ public final class EmacsSession {
         return markWindow == window && markBuffer == window.buffer && markLineIndex >= 0;
     }
 
-    private Region activeRegion() {
+    Region activeRegion() {
         if (markWindow != selected || markBuffer != selected.buffer
                 || markLineIndex < 0 || markCharOffset < 0
                 || markLineIndex >= selected.buffer.lineCount()) {

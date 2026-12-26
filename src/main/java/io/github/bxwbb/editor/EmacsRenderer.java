@@ -44,6 +44,8 @@ public final class EmacsRenderer {
     private static final String HOVER_POPUP_TEXT_STYLE =
             HOVER_POPUP_BG_STYLE + "\u001b[38;2;205;214;244m";
     private static final String WHITE_TEXT = "\u001b[38;2;255;255;255m";
+    static final String REGION_SELECTION_BG = "\u001b[48;2;88;91;112m";
+    private static final String REGION_RESET_BG = "\u001b[49m";
     private static final String TAG_ORANGE_STYLE = "\u001b[48;2;230;126;34m" + WHITE_TEXT;
     private static final String TAG_MAGENTA_STYLE = "\u001b[48;2;194;24;150m" + WHITE_TEXT;
     private static final String TAG_DEEP_PURPLE_STYLE = "\u001b[48;2;94;53;177m" + WHITE_TEXT;
@@ -165,10 +167,165 @@ public final class EmacsRenderer {
             int absoluteColumn = selectedPlacement.column() + gutterWidth + wrapColumn;
             cursorColumn = Math.max(selectedPlacement.column(),
                     Math.min(selectedPlacement.column() + selectedPlacement.columns() - 1, absoluteColumn));
+            int selectedTextColumns = Math.max(1, selectedPlacement.columns() - gutterWidth);
+            applyRegionHighlight(session, lines, selectedPlacement, gutterWidth, contentRows,
+                    selectedTextColumns, rows, columns);
             applyHoverPreview(session, lines, cursorRow, cursorColumn, rows, columns);
         }
 
         return new Screen(lines, cursorRow, cursorColumn);
+    }
+
+    /**
+     * 给 mark 到光标之间的 region 覆盖选中背景。
+     * 只改渲染后的 ANSI 字符串，不改缓冲区；支持只读输出、软换行和多行 region。
+     */
+    private static void applyRegionHighlight(EmacsSession session, List<String> lines,
+                                             WindowLayout.Placement placement, int gutterWidth,
+                                             int contentRows, int textColumns, int rows, int columns) {
+        EmacsSession.Region region = session.activeRegion();
+        if (region == null) return;
+        EditorWindow window = placement.window();
+        EditorBuffer buffer = window.buffer;
+        int baseColumn = placement.column() + gutterWidth;
+        int maxColumn = Math.min(columns, placement.column() + placement.columns());
+        int localRow = 0;
+        int bufferLine = window.topLine;
+        while (localRow < contentRows && bufferLine < buffer.lineCount()) {
+            String text = buffer.line(bufferLine);
+            List<WrapSegment> segments = wrapSegments(text, textColumns);
+            int visibleSegments = 0;
+            boolean onRegionLine = bufferLine >= region.startLine() && bufferLine <= region.endLine();
+            int selectedStart = onRegionLine
+                    ? (bufferLine == region.startLine() ? region.startOffset() : 0) : 0;
+            int selectedEnd = onRegionLine
+                    ? (bufferLine == region.endLine() ? region.endOffset() : text.length()) : 0;
+            boolean newlineSelected = onRegionLine && bufferLine < region.endLine();
+            for (int segmentIndex = 0; segmentIndex < segments.size() && localRow < contentRows; segmentIndex++) {
+                WrapSegment segment = segments.get(segmentIndex);
+                if (onRegionLine) {
+                    int from = Math.max(selectedStart, segment.start());
+                    int to = Math.min(selectedEnd, segment.end());
+                    String segmentText = text.substring(segment.start(), segment.end());
+                    boolean endsAtLineEndSelected = newlineSelected
+                            && selectedEnd == text.length() && segment.end() == text.length();
+                    int colStart = -1;
+                    int colEnd = -1;
+                    if (from < to) {
+                        colStart = DisplayWidth.columnAt(segmentText, from - segment.start());
+                        colEnd = DisplayWidth.columnAt(segmentText, to - segment.start());
+                    } else if (endsAtLineEndSelected && from == text.length()) {
+                        // 选区只包含行尾换行符时，至少标出文本末尾的一个格子。
+                        colStart = DisplayWidth.columnAt(segmentText, segmentText.length());
+                        colEnd = colStart;
+                    }
+                    if (colStart >= 0) {
+                        if (endsAtLineEndSelected) colEnd = Math.min(textColumns, colEnd + 1);
+                        colStart = Math.max(0, Math.min(textColumns, colStart));
+                        colEnd = Math.max(0, Math.min(textColumns, colEnd));
+                        if (colEnd > colStart) {
+                            int screenRow = placement.row() + localRow;
+                            if (screenRow >= 0 && screenRow < lines.size() - 1) {
+                                int screenStart = Math.max(placement.column(), baseColumn + colStart);
+                                int screenEnd = Math.min(maxColumn, baseColumn + colEnd);
+                                if (screenEnd > screenStart) {
+                                    lines.set(screenRow, highlightScreenColumns(
+                                            lines.get(screenRow), screenStart, screenEnd));
+                                }
+                            }
+                        }
+                    }
+                }
+                localRow++;
+                visibleSegments++;
+            }
+            if (visibleSegments < segments.size() || localRow >= contentRows) {
+                bufferLine++;
+                continue;
+            }
+            // 调试摘要和 storage 树也占视觉行；与 renderWindowBody 的行数保持一致。
+            List<String> summary = session.debugInlineSummaryLines(window, bufferLine);
+            if (!summary.isEmpty()) {
+                if (localRow < contentRows) localRow++;
+                for (int i = 0; i < summary.size(); i++) {
+                    if (localRow < contentRows) localRow++;
+                }
+                if (localRow < contentRows) localRow++;
+            }
+            List<DebugStorageTree.Row> treeRows = session.debugStorageTreeRows(window, bufferLine);
+            if (!treeRows.isEmpty()) {
+                if (localRow < contentRows) localRow++;
+                int treeCount = 0;
+                while (treeCount < treeRows.size() && localRow < contentRows) {
+                    localRow++;
+                    treeCount++;
+                }
+            }
+            bufferLine++;
+        }
+    }
+
+    /**
+     * 在已渲染 ANSI 行上给 [startColumn,endColumn) 显示列叠加选中背景。
+     * 保留原有前景/语法颜色；选区中的 SGR 序列（包括 reset）后重新压入选区背景。
+     */
+    private static String highlightScreenColumns(String ansi, int startColumn, int endColumn) {
+        if (startColumn >= endColumn) return ansi;
+        StringBuilder out = new StringBuilder(ansi.length() + 64);
+        int column = 0;
+        int index = 0;
+        boolean inside = false;
+        while (index < ansi.length()) {
+            char current = ansi.charAt(index);
+            if (current == '\u001b') {
+                int end = index + 1;
+                if (end < ansi.length() && ansi.charAt(end) == '[') {
+                    end++;
+                    while (end < ansi.length()
+                            && !(ansi.charAt(end) >= '@' && ansi.charAt(end) <= '~')) end++;
+                    if (end < ansi.length()) end++;
+                } else if (end < ansi.length() && ansi.charAt(end) == ']') {
+                    end++;
+                    while (end < ansi.length()) {
+                        if (ansi.charAt(end) == '\u0007') {
+                            end++;
+                            break;
+                        }
+                        if (ansi.charAt(end) == '\u001b' && end + 1 < ansi.length()
+                                && ansi.charAt(end + 1) == '\\') {
+                            end += 2;
+                            break;
+                        }
+                        end++;
+                    }
+                } else if (end < ansi.length()) {
+                    end++;
+                }
+                out.append(ansi, index, end);
+                if (inside) out.append(REGION_SELECTION_BG);
+                index = end;
+                continue;
+            }
+            int codePoint = ansi.codePointAt(index);
+            int charCount = Character.charCount(codePoint);
+            String glyph = new String(Character.toChars(codePoint));
+            int width = Math.max(0, DisplayWidth.widthOf(glyph));
+            boolean selected = column >= startColumn && column < endColumn;
+            if (selected) {
+                if (!inside) {
+                    out.append(REGION_SELECTION_BG);
+                    inside = true;
+                }
+            } else if (inside) {
+                out.append(REGION_RESET_BG);
+                inside = false;
+            }
+            out.append(glyph);
+            column += width;
+            index += charCount;
+        }
+        if (inside) out.append(REGION_RESET_BG);
+        return out.toString();
     }
 
     /** 在光标所在行下方覆盖绘制函数目标文件的前几行；预览属于渲染层，不改动实际缓冲区或光标。 */

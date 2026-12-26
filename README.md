@@ -76,7 +76,7 @@ java -jar build\libs\RedTrace-1.1.2-cli-all.jar --help
 | `C-x ^` / `C-x -` | 把选中窗口增高 / 变矮 1 行 |
 | `C-x }` / `C-x {` | 把选中窗口加宽 / 变窄 1 列 |
 | `C-x +` | 均匀平衡所有窗口（`balance-windows`） |
-| `C-SPC` | 在当前光标处设置 mark，之后移动光标形成 Emacs region；选中期间 mode line 显示 `[MARK]` |
+| `C-SPC` | 在当前光标处设置 mark，之后移动光标形成 Emacs region；选区在实际文本上显示深灰蓝背景高亮（支持多行、软换行续行和只读输出窗口，保留语法前景色），mode line 同时显示 `[MARK]` |
 | `C-x h` | mark 缓冲区开头并把点移到末尾，选中整个缓冲区 |
 | `M-w` | 复制当前 region 到内部 kill ring 并尽量同步系统剪贴板；复制的是缓冲区逻辑纯文本，不含 ANSI 颜色码或终端换行，只读输出窗口也可用 |
 | `C-w` | 剪切当前 region（仅可编辑缓冲区）；只读缓冲区只提示 `Buffer is read-only`，不会修改内容 |
@@ -828,7 +828,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 ### 未发布
 
 - 统一本地化键为英文源键：将调试摘要中 13 个中文键（如 `返回完成（无返回值）`、`条件不成立，未执行`）改为对应英文 key，更新全部代码调用点；中英文 JSON 键集合保持一致，并修正英文 `Save failed: %s` 中混入的中文。
-- 新增 Emacs 风格标记/剪贴：`C-SPC` 设置 mark、`C-x h` 选中整个缓冲区、`M-w` 复制 region、`C-w` 剪切可编辑 region、`C-y` 粘贴多行文本；从只读输出窗口复制得到逻辑纯文本而非终端 ANSI 内容，并尽量同步系统剪贴板；激活 mark 时 mode line 显示 `[MARK]`，`C-g` 取消。
+- 新增 Emacs 风格标记/剪贴：`C-SPC` 设置 mark、`C-x h` 选中整个缓冲区、`M-w` 复制 region、`C-w` 剪切可编辑 region、`C-y` 粘贴多行文本；从只读输出窗口复制得到逻辑纯文本而非终端 ANSI 内容，并尽量同步系统剪贴板；激活 mark 时实际选区显示深灰蓝背景高亮（支持多行、软换行续行、只读输出，保留语法前景色），mode line 同时显示 `[MARK]`，`C-g` 取消。
 - 完善记分板持有者语义：`set`/`add`/`remove`/`reset` 的复数 `<targets>` 支持多个选择器目标及 `*`（所有被追踪持有者）；单数 `<target>` 的 `get`/`operation` 只允许 1 个持有者且拒绝 `*`。
 - `scoreboard players set <targets> <objective> <score>`：支持选择器匹配多个实体并逐个设分、带点 objective 名称与 32 位分数校验，并加入专属高亮（目标、objective、分数分色，目标名中的 `run` 不再误判）。
 - 修复 `scoreboard objectives add vmr.run dummy` 中 `run` 被当作 execute 子命令高亮的问题：`scoreboard objectives add` 使用专属高亮，`<objective>` 亮天蓝、`<criteria>` 桃色、可选 `<displayName>` 按 JSON 着色。

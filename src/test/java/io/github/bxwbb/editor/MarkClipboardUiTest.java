@@ -135,4 +135,74 @@ class MarkClipboardUiTest {
         assertEquals(3, session.lineIndex());
         assertEquals(0, session.charOffset());
     }
+
+    @Test
+    void activeRegionHasVisibleBackgroundInSourceAndReadOnlyOutput() throws IOException {
+        Path file = write("visible.mcfunction", "hello world\nsecond line\n");
+        EmacsSession session = session(EditorBuffer.open(file));
+        EditorWindow window = session.selectedWindow();
+        window.lineIndex = 0;
+        window.charOffset = 6;
+        press(session, ModifierKey.MARK);
+        window.lineIndex = 1;
+        window.charOffset = 3;
+        Screen screen = EmacsRenderer.render(session, 16, 100);
+        int firstRow = -1;
+        int secondRow = -1;
+        for (int row = 0; row < screen.lines().size(); row++) {
+            if (screen.plainLine(row).contains("hello world")) firstRow = row;
+            if (screen.plainLine(row).contains("second line")) secondRow = row;
+        }
+        assertTrue(firstRow >= 0 && secondRow >= 0);
+        assertTrue(screen.lines().get(firstRow).contains(
+                EmacsRenderer.REGION_SELECTION_BG + "world"), "第一行选区应有高亮背景");
+        assertTrue(screen.lines().get(secondRow).contains(
+                EmacsRenderer.REGION_SELECTION_BG + "sec"), "跨行选区第二行应有高亮背景");
+        press(session, ModifierKey.QUIT);
+        Screen cleared = EmacsRenderer.render(session, 16, 100);
+        assertTrue(cleared.lines().stream().noneMatch(line -> line.contains(EmacsRenderer.REGION_SELECTION_BG)),
+                "取消 mark 后不应残留选区背景");
+
+        EditorBuffer report = EditorBuffer.outputFormatted("*RedTrace Output*",
+                "Red error\nsecond line\n",
+                List.of(FormattedText.fromLegacy("§cRed error"), FormattedText.fromLegacy("second line")));
+        EmacsSession outputSession = session(report);
+        EditorWindow outputWindow = outputSession.selectedWindow();
+        outputWindow.lineIndex = 0;
+        outputWindow.charOffset = 0;
+        press(outputSession, ModifierKey.MARK);
+        outputWindow.charOffset = 4;
+        Screen outputScreen = EmacsRenderer.render(outputSession, 16, 100);
+        int outputRow = -1;
+        for (int row = 0; row < outputScreen.lines().size(); row++) {
+            if (outputScreen.plainLine(row).contains("Red error")) outputRow = row;
+        }
+        assertTrue(outputRow >= 0);
+        assertTrue(outputScreen.lines().get(outputRow).contains(
+                EmacsRenderer.REGION_SELECTION_BG + "Red"), "只读输出窗口也要显示选区背景");
+    }
+
+    @Test
+    void activeRegionHighlightsSoftWrappedContinuationRow() throws IOException {
+        Path file = write("wrapped.mcfunction", "abcdefghijklmnopqrstuvwxyz\n");
+        EmacsSession session = session(EditorBuffer.open(file));
+        session.resize(12, 20);
+        EditorWindow window = session.selectedWindow();
+        window.lineIndex = 0;
+        window.charOffset = 0;
+        press(session, ModifierKey.MARK);
+        window.charOffset = 20;
+        Screen screen = EmacsRenderer.render(session, 12, 20);
+        int firstRow = -1;
+        int continuationRow = -1;
+        for (int row = 0; row < screen.lines().size(); row++) {
+            if (screen.plainLine(row).contains("abcdefghijklm")) firstRow = row;
+            if (screen.plainLine(row).contains("nopqrstuvwxyz")) continuationRow = row;
+        }
+        assertTrue(firstRow >= 0 && continuationRow >= 0, "长行应被分成两个视觉行");
+        assertTrue(screen.lines().get(firstRow).contains(
+                EmacsRenderer.REGION_SELECTION_BG + "abcdefghijklm"));
+        assertTrue(screen.lines().get(continuationRow).contains(
+                EmacsRenderer.REGION_SELECTION_BG + "nopqrst"), "软换行后的选区应继续高亮");
+    }
 }
