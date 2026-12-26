@@ -127,6 +127,12 @@ To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.j
 | `C-x ^` / `C-x -` | Grow / shrink the selected window vertically |
 | `C-x }` / `C-x {` | Widen / narrow the selected window |
 | `C-x +` | Balance all windows |
+| `C-SPC` | Set the mark at point; moving the cursor forms an Emacs region, shown as `[MARK]` in the mode line while active |
+| `C-x h` | Put mark at buffer start and point at buffer end, marking the whole buffer |
+| `M-w` | Copy the region to the internal kill ring and best-effort system clipboard; copies logical plain buffer text without ANSI colors or terminal wrapping, and works in read-only output buffers |
+| `C-w` | Kill the region (editable buffers only); read-only buffers report `Buffer is read-only` and stay unchanged |
+| `C-y` | Yank the most recently copied/killed text at point, including multi-line text (falls back to system clipboard when the kill ring is empty) |
+| `C-g` | Cancel the mark or leave the current prefix/minibuffer |
 | `C-c C-r` | Run the saved `.mcfunction` and show output on the right; debug mode runs with breakpoints |
 | `C-c s` | Step over while paused |
 | `C-c i` | Step into while paused |
@@ -666,6 +672,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added Emacs-style mark/clipboard commands: `C-SPC` sets mark, `C-x h` marks the whole buffer, `M-w` copies the region, `C-w` kills an editable region and `C-y` yanks multi-line text. Copy from read-only output buffers yields logical plain text rather than terminal ANSI content and best-effort mirrors the system clipboard; an active mark shows `[MARK]` in the mode line and `C-g` cancels it.
 - Refined score-holder semantics: plural `<targets>` on `set`/`add`/`remove`/`reset` accepts multiple selector targets and `*` (all tracked holders), while singular `<target>` commands `get`/`operation` accept exactly one holder and reject `*`.
 - `scoreboard players set <targets> <objective> <score>`: selectors may match multiple entities and set every selected target, dotted objective names and 32-bit score validation are supported, and dedicated highlighting colors target/objective/score so `run` inside an objective name is not misclassified.
 - Fixed `scoreboard objectives add vmr.run dummy` highlighting treating `run` as an execute subcommand keyword: `scoreboard objectives add` now has dedicated highlighting with a sky-blue `<objective>`, peach `<criteria>` and JSON-colored optional `<displayName>`.

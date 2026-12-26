@@ -142,5 +142,12 @@
     "Gamerule %s is currently set to: %s":  "Gamerule %s is currently set to: %s",
     "Gamerule %s is now set to: %s":  "Gamerule %s is now set to: %s",
     "Entities":  "Entities",
-    "(empty)":  "(empty)"
+    "(empty)":  "(empty)",
+    "Mark set":  "Mark set",
+    "No mark set":  "No mark set",
+    "No region selected":  "No region selected",
+    "Region copied: %d characters":  "Region copied: %d characters",
+    "Region killed: %d characters":  "Region killed: %d characters",
+    "Yanked %d characters":  "Yanked %d characters",
+    "Clipboard is empty":  "Clipboard is empty"
 }

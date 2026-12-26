@@ -88,6 +88,14 @@ public final class EmacsSession {
     private String hoverPendingKey;
     private long hoverPendingSinceMillis;
     private HoverPreview hoverPreview;
+    private final List<String> killRing = new ArrayList<>();
+    private EditorWindow markWindow;
+    private EditorBuffer markBuffer;
+    private int markLineIndex = -1;
+    private int markCharOffset = -1;
+
+    private record Region(int startLine, int startOffset, int endLine, int endOffset) {
+    }
     private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
 
     private record FileCursorState(int lineIndex, int charOffset, int topLine, int leftColumn, int goalColumn) {
@@ -472,6 +480,7 @@ public final class EmacsSession {
         rememberFileCursor(window);
         window.buffer = newBuffer;
         restoreFileCursor(window, newBuffer);
+        clearMark();
         applyWindowGeometry();
         message = EditorLocalization.t("Showing %s", newBuffer.displayName());
         return true;
@@ -540,7 +549,13 @@ public final class EmacsSession {
                     case 'v' -> moveVertical(Math.max(1, selected.viewportRows));
                     case 'l' -> recenter();
                     case 'd' -> deleteForwardChar();
-                    case 'g' -> message = "Quit";
+                    case ' ' -> setMark();
+                    case 'w' -> killRegion();
+                    case 'y' -> yankClipboard();
+                    case 'g' -> {
+                        clearMark();
+                        message = EditorLocalization.t("Quit");
+                    }
                     case 's' -> message = "C-s is undefined; save with C-x C-s";
                     default -> message = key.describe() + " is undefined";
                 }
@@ -556,6 +571,8 @@ public final class EmacsSession {
                     moveBufferEnd();
                 } else if (key.isMeta('v')) {
                     moveVertical(-Math.max(1, selected.viewportRows));
+                } else if (key.isMeta('w')) {
+                    copyRegion();
                 } else {
                     message = key.describe() + " is undefined";
                 }
@@ -572,7 +589,10 @@ public final class EmacsSession {
             case CHARACTER -> handleCharacter(key.codePoint());
             case BACKSPACE -> backspacePressed();
             case DELETE -> deleteForwardChar();
-            case ESCAPE -> message = "Quit";
+            case ESCAPE -> {
+                clearMark();
+                message = EditorLocalization.t("Quit");
+            }
             default -> message = key.describe() + " is undefined";
         }
     }
@@ -614,6 +634,7 @@ public final class EmacsSession {
         if (blockedByDebugSession()) {
             return;
         }
+        clearMark();
         String text = new String(Character.toChars(codePoint));
         selected.buffer.insertInLine(selected.lineIndex, selected.charOffset, text);
         selected.charOffset += text.length();
@@ -630,6 +651,7 @@ public final class EmacsSession {
         if (blockedByDebugSession()) {
             return;
         }
+        clearMark();
         int oldLineNumber = selected.lineIndex + 1;
         selected.buffer.splitLine(selected.lineIndex, selected.charOffset);
         breakpoints.insertLineBreak(selected.buffer.path().orElse(null), oldLineNumber);
@@ -648,6 +670,7 @@ public final class EmacsSession {
         if (blockedByDebugSession()) {
             return;
         }
+        clearMark();
         if (selected.charOffset > 0) {
             String line = currentLine();
             int start = line.offsetByCodePoints(selected.charOffset, -1);
@@ -679,6 +702,7 @@ public final class EmacsSession {
         if (blockedByDebugSession()) {
             return;
         }
+        clearMark();
         String line = currentLine();
         if (selected.charOffset < line.length()) {
             int end = line.offsetByCodePoints(selected.charOffset, 1);
@@ -696,6 +720,169 @@ public final class EmacsSession {
         selected.goalColumn = -1;
         message = "";
         ensureCursorVisible();
+    }
+
+    /** C-SPC：在当前点设置 mark；之后移动光标即可形成 Emacs region。 */
+    private void setMark() {
+        markWindow = selected;
+        markBuffer = selected.buffer;
+        markLineIndex = selected.lineIndex;
+        markCharOffset = selected.charOffset;
+        message = EditorLocalization.t("Mark set");
+    }
+
+    /** C-x h：mark 放在缓冲区开头，光标移到缓冲区末尾。 */
+    private void markWholeBuffer() {
+        markWindow = selected;
+        markBuffer = selected.buffer;
+        markLineIndex = 0;
+        markCharOffset = 0;
+        int last = Math.max(0, selected.buffer.lineCount() - 1);
+        selected.lineIndex = last;
+        selected.charOffset = selected.buffer.line(last).length();
+        selected.goalColumn = -1;
+        message = EditorLocalization.t("Mark set");
+        ensureCursorVisible();
+    }
+
+    private void clearMark() {
+        markWindow = null;
+        markBuffer = null;
+        markLineIndex = -1;
+        markCharOffset = -1;
+    }
+
+    boolean markActiveIn(EditorWindow window) {
+        return markWindow == window && markBuffer == window.buffer && markLineIndex >= 0;
+    }
+
+    private Region activeRegion() {
+        if (markWindow != selected || markBuffer != selected.buffer
+                || markLineIndex < 0 || markCharOffset < 0
+                || markLineIndex >= selected.buffer.lineCount()) {
+            return null;
+        }
+        int ml = markLineIndex;
+        int mo = Math.min(markCharOffset, selected.buffer.line(ml).length());
+        int pl = selected.lineIndex;
+        int po = selected.charOffset;
+        if (ml < pl || (ml == pl && mo <= po)) {
+            return new Region(ml, mo, pl, po);
+        }
+        return new Region(pl, po, ml, mo);
+    }
+
+    private String regionText(Region region) {
+        if (region.startLine() == region.endLine()) {
+            return selected.buffer.line(region.startLine())
+                    .substring(region.startOffset(), region.endOffset());
+        }
+        StringBuilder text = new StringBuilder();
+        text.append(selected.buffer.line(region.startLine()).substring(region.startOffset()));
+        for (int line = region.startLine() + 1; line < region.endLine(); line++) {
+            text.append('\n').append(selected.buffer.line(line));
+        }
+        text.append('\n').append(selected.buffer.line(region.endLine()).substring(0, region.endOffset()));
+        return text.toString();
+    }
+
+    private void rememberKilledText(String text) {
+        if (text == null || text.isEmpty()) return;
+        killRing.remove(text);
+        killRing.addFirst(text);
+        if (killRing.size() > 100) killRing.removeLast();
+        copyToSystemClipboard(text);
+    }
+
+    private static void copyToSystemClipboard(String text) {
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new java.awt.datatransfer.StringSelection(text), null);
+        } catch (RuntimeException | java.awt.AWTError ignored) {
+            // 无图形环境时仍然保留编辑器内部 kill ring。
+        }
+    }
+
+    private static String readSystemClipboard() {
+        try {
+            Object data = java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .getData(java.awt.datatransfer.DataFlavor.stringFlavor);
+            return data instanceof String text ? text : null;
+        } catch (Exception | java.awt.AWTError ignored) {
+            return null;
+        }
+    }
+
+    /** M-w：复制当前 region 到 kill ring，不删除文本，也不修改只读缓冲区。 */
+    private void copyRegion() {
+        Region region = activeRegion();
+        if (region == null) {
+            message = EditorLocalization.t("No mark set");
+            return;
+        }
+        String text = regionText(region);
+        if (text.isEmpty()) {
+            message = EditorLocalization.t("No region selected");
+            return;
+        }
+        rememberKilledText(text);
+        message = EditorLocalization.t("Region copied: %d characters", text.length());
+    }
+
+    /** C-w：剪切当前 region；只读输出窗口允许复制但拒绝剪切。 */
+    private void killRegion() {
+        Region region = activeRegion();
+        if (region == null) {
+            message = EditorLocalization.t("No mark set");
+            return;
+        }
+        String text = regionText(region);
+        if (text.isEmpty()) {
+            message = EditorLocalization.t("No region selected");
+            return;
+        }
+        if (!selected.buffer.isEditable()) {
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
+            return;
+        }
+        if (blockedByDebugSession()) return;
+        rememberKilledText(text);
+        selected.buffer.replaceRange(region.startLine(), region.startOffset(),
+                region.endLine(), region.endOffset(), "");
+        selected.lineIndex = region.startLine();
+        selected.charOffset = region.startOffset();
+        selected.goalColumn = -1;
+        clearMark();
+        ensureCursorVisible();
+        message = EditorLocalization.t("Region killed: %d characters", text.length());
+    }
+
+    /** C-y：在光标处粘贴最近复制/剪切的文本，保留换行并支持多行 region。 */
+    private void yankClipboard() {
+        if (!selected.buffer.isEditable()) {
+            message = EditorLocalization.t(READ_ONLY_MESSAGE);
+            return;
+        }
+        if (blockedByDebugSession()) return;
+        String text = killRing.isEmpty() ? readSystemClipboard() : killRing.getFirst();
+        if (text == null || text.isEmpty()) {
+            message = EditorLocalization.t("Clipboard is empty");
+            return;
+        }
+        int line = selected.lineIndex;
+        int offset = selected.charOffset;
+        selected.buffer.replaceRange(line, offset, line, offset, text);
+        String[] parts = text.split("\n", -1);
+        if (parts.length == 1) {
+            selected.charOffset += text.length();
+        } else {
+            selected.lineIndex += parts.length - 1;
+            selected.charOffset = parts[parts.length - 1].length();
+        }
+        selected.goalColumn = -1;
+        clearMark();
+        ensureCursorVisible();
+        message = EditorLocalization.t("Yanked %d characters", text.length());
     }
 
     private void handlePrefixKey(KeyEvent key) {
@@ -738,6 +925,7 @@ public final class EmacsSession {
                 case '}' -> enlargeWindowWidth();
                 case '{' -> shrinkWindowWidth();
                 case '+' -> balanceWindows();
+                case 'h' -> markWholeBuffer();
                 default -> message = EditorLocalization.t("C-x %s is undefined", key.describe());
             }
         } else {
@@ -2366,6 +2554,7 @@ public final class EmacsSession {
             rememberFileCursor(selected);
             selected.buffer = opened;
             restoreFileCursor(selected, opened);
+            clearMark();
             mode = InputMode.NORMAL;
             resetCompletionState();
             applyWindowGeometry();

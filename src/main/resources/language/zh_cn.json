@@ -142,5 +142,12 @@
     "Gamerule %s is currently set to: %s":  "游戏规则 %s 当前值为：%s",
     "Gamerule %s is now set to: %s":  "游戏规则 %s 现在设置为：%s",
     "Entities":  "实体",
-    "(empty)":  "(空文件)"
+    "(empty)":  "(空文件)",
+    "Mark set":  "已设置标记",
+    "No mark set":  "未设置标记",
+    "No region selected":  "未选中文本区域",
+    "Region copied: %d characters":  "已复制 %d 个字符",
+    "Region killed: %d characters":  "已剪切 %d 个字符",
+    "Yanked %d characters":  "已粘贴 %d 个字符",
+    "Clipboard is empty":  "剪贴板为空"
 }

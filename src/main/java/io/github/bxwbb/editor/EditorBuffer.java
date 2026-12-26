@@ -278,6 +278,37 @@ public final class EditorBuffer {
         modified = true;
     }
 
+    /** 用 replacement 替换从 (startLine,startOffset) 到 (endLine,endOffset) 的区域。 */
+    void replaceRange(int startLine, int startOffset, int endLine, int endOffset, String replacement) {
+        requireEditable();
+        if (startLine < 0 || endLine >= lines.size() || endLine < startLine) {
+            throw new IllegalArgumentException("无效的替换范围");
+        }
+        String startText = lines.get(startLine);
+        String endText = lines.get(endLine);
+        if (startOffset < 0 || startOffset > startText.length()
+                || endOffset < 0 || endOffset > endText.length()
+                || (startLine == endLine && endOffset < startOffset)) {
+            throw new IllegalArgumentException("无效的替换偏移");
+        }
+        String prefix = startText.substring(0, startOffset);
+        String suffix = endText.substring(endOffset);
+        String[] parts = replacement.split("\n", -1);
+        List<String> replacementLines = new ArrayList<>(parts.length);
+        replacementLines.add(prefix + parts[0]);
+        for (int i = 1; i < parts.length - 1; i++) {
+            replacementLines.add(parts[i]);
+        }
+        if (parts.length == 1) {
+            replacementLines.set(0, prefix + parts[0] + suffix);
+        } else {
+            replacementLines.add(parts[parts.length - 1] + suffix);
+        }
+        lines.subList(startLine, endLine + 1).clear();
+        lines.addAll(startLine, replacementLines);
+        modified = true;
+    }
+
     private void requireEditable() {
         if (!isEditable()) {
             throw new IllegalStateException("缓冲区是只读的");

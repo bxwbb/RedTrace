@@ -783,7 +783,8 @@ public final class EmacsRenderer {
         }
 
         String statePrefix = buffer.isModified() ? "-:**-" : "-:---";
-        String left = session.modeBadge(window) + "  " + statePrefix + "  " + buffer.displayName() + "  ";
+        String mark = session.markActiveIn(window) ? "  [MARK]" : "";
+        String left = session.modeBadge(window) + "  " + statePrefix + "  " + buffer.displayName() + mark + "  ";
         String access = buffer.isEditable() ? "[RW]" : "[RO]";
         int visualColumn = DisplayWidth.columnAt(buffer.line(window.lineIndex), window.charOffset);
         String right = EditorLocalization.t("%s L%d C%d", position, window.lineIndex + 1, visualColumn)
