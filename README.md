@@ -78,7 +78,7 @@ java -jar build\libs\RedTrace-1.1.2-cli-all.jar --help
 | `C-x +` | 均匀平衡所有窗口（`balance-windows`） |
 | `C-SPC` | 在当前光标处设置 mark，之后移动光标形成 Emacs region；选区在实际文本上显示深灰蓝背景高亮（支持多行、软换行续行和只读输出窗口，保留语法前景色），mode line 同时显示 `[MARK]` |
 | `C-x h` | mark 缓冲区开头并把点移到末尾，选中整个缓冲区 |
-| `M-w` | 复制当前 region 到内部 kill ring 并尽量同步系统剪贴板；复制的是缓冲区逻辑纯文本，不含 ANSI 颜色码或终端换行，只读输出窗口也可用 |
+| `M-w` | 复制当前 region 到内部 kill ring 并同步到系统剪贴板（AWT 带 owner/重试/回读确认，失败时自动回退 Windows PowerShell `Set-Clipboard` 或 `pbcopy`/`wl-copy`/`xclip`/`xsel`）；复制的是缓冲区逻辑纯文本，不含 ANSI 颜色码或终端换行，只读输出窗口也可用 |
 | `C-w` | 剪切当前 region（仅可编辑缓冲区）；只读缓冲区只提示 `Buffer is read-only`，不会修改内容 |
 | `C-y` | 在光标处粘贴最近复制/剪切的文本，支持多行文本（内部 kill ring 为空时尝试读取系统剪贴板） |
 | `C-g` | 取消 mark，或退出当前前缀/minibuffer |
@@ -827,6 +827,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复 `M-w` 的文本只进入编辑器内部剪贴板、系统剪贴板没有更新的问题：系统剪贴板桥现在保留 AWT owner、对占用重试并回读确认，AWT 不可用时自动回退 Windows PowerShell `Set-Clipboard`（UTF-8）或 `pbcopy`/`wl-copy`/`xclip`/`xsel`；全部失败时命令明确提示仅进入内部剪贴板；`C-y` 的内部剪贴板为空时也会尝试系统剪贴板（含原生回读）。
 - 修复旧版同目录 `language/*.json` 缺少新增键（如 `Mark set`）时回退英文的问题：启动/切换语言时把内置语言的新键合并进已有外部文件（保留已有同名自定义翻译，不覆盖用户文件），并按当前内置语言优先回退，因此旧配置下也会显示“已设置标记”等中文。
 - GitHub Actions 的 `Build JAR` 工作流改为任意 `push` 触发构建（不再限定 `v*` 标签），构建后照常上传 CLI 全量 JAR 和 API JAR 两个 artifact；release job 仍只在 `v*` 标签推送时运行并上传 `release/*.jar` 到 GitHub Release，资源不变。
 - 统一本地化键为英文源键：将调试摘要中 13 个中文键（如 `返回完成（无返回值）`、`条件不成立，未执行`）改为对应英文 key，更新全部代码调用点；中英文 JSON 键集合保持一致，并修正英文 `Save failed: %s` 中混入的中文。

@@ -786,31 +786,12 @@ public final class EmacsSession {
         return text.toString();
     }
 
-    private void rememberKilledText(String text) {
-        if (text == null || text.isEmpty()) return;
+    private boolean rememberKilledText(String text) {
+        if (text == null || text.isEmpty()) return false;
         killRing.remove(text);
         killRing.addFirst(text);
         if (killRing.size() > 100) killRing.removeLast();
-        copyToSystemClipboard(text);
-    }
-
-    private static void copyToSystemClipboard(String text) {
-        try {
-            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
-                    .setContents(new java.awt.datatransfer.StringSelection(text), null);
-        } catch (RuntimeException | java.awt.AWTError ignored) {
-            // 无图形环境时仍然保留编辑器内部 kill ring。
-        }
-    }
-
-    private static String readSystemClipboard() {
-        try {
-            Object data = java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
-                    .getData(java.awt.datatransfer.DataFlavor.stringFlavor);
-            return data instanceof String text ? text : null;
-        } catch (Exception | java.awt.AWTError ignored) {
-            return null;
-        }
+        return SystemClipboard.write(text);
     }
 
     /** M-w：复制当前 region 到 kill ring，不删除文本，也不修改只读缓冲区。 */
@@ -825,8 +806,9 @@ public final class EmacsSession {
             message = EditorLocalization.t("No region selected");
             return;
         }
-        rememberKilledText(text);
-        message = EditorLocalization.t("Region copied: %d characters", text.length());
+        boolean systemClipboard = rememberKilledText(text);
+        message = EditorLocalization.t("Region copied: %d characters", text.length())
+                + (systemClipboard ? "" : " (" + EditorLocalization.t("System clipboard unavailable") + ")");
     }
 
     /** C-w：剪切当前 region；只读输出窗口允许复制但拒绝剪切。 */
@@ -846,7 +828,7 @@ public final class EmacsSession {
             return;
         }
         if (blockedByDebugSession()) return;
-        rememberKilledText(text);
+        boolean systemClipboard = rememberKilledText(text);
         selected.buffer.replaceRange(region.startLine(), region.startOffset(),
                 region.endLine(), region.endOffset(), "");
         selected.lineIndex = region.startLine();
@@ -854,7 +836,8 @@ public final class EmacsSession {
         selected.goalColumn = -1;
         clearMark();
         ensureCursorVisible();
-        message = EditorLocalization.t("Region killed: %d characters", text.length());
+        message = EditorLocalization.t("Region killed: %d characters", text.length())
+                + (systemClipboard ? "" : " (" + EditorLocalization.t("System clipboard unavailable") + ")");
     }
 
     /** C-y：在光标处粘贴最近复制/剪切的文本，保留换行并支持多行 region。 */
@@ -864,7 +847,7 @@ public final class EmacsSession {
             return;
         }
         if (blockedByDebugSession()) return;
-        String text = killRing.isEmpty() ? readSystemClipboard() : killRing.getFirst();
+        String text = killRing.isEmpty() ? SystemClipboard.read() : killRing.getFirst();
         if (text == null || text.isEmpty()) {
             message = EditorLocalization.t("Clipboard is empty");
             return;

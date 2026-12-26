@@ -149,5 +149,6 @@
     "Region copied: %d characters":  "Region copied: %d characters",
     "Region killed: %d characters":  "Region killed: %d characters",
     "Yanked %d characters":  "Yanked %d characters",
-    "Clipboard is empty":  "Clipboard is empty"
+    "Clipboard is empty":  "Clipboard is empty",
+    "System clipboard unavailable":  "System clipboard unavailable; copied only to the editor kill ring"
 }
