@@ -29,7 +29,7 @@ public final class EmacsRenderer {
     static final String DEBUG_LINE_HIGHLIGHT_STYLE = "\u001b[48;2;173;216;255m\u001b[38;2;24;34;51m";
     /** 淡蓝暂停行里的函数名：同背景上用更深的青色，保证在浅底上仍清晰可辨。 */
     static final String DEBUG_FUNCTION_NAME_STYLE =
-            "\u001b[1;48;2;173;216;255m\u001b[38;2;0;105;140m";
+            "\u001b[1;4;48;2;173;216;255m\u001b[38;2;0;105;140m";
     /** 存储树中当前选中节点的白色整行背景。 */
     static final String DEBUG_TREE_SELECTED_STYLE = "\u001b[48;2;255;255;255m\u001b[38;2;24;34;51m";
     /** 当前命令改变了该节点：未选中时整行红底白字，选中时保持白底但改为红字。 */

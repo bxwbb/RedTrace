@@ -47,7 +47,7 @@ class SyntaxHighlightingRendererTest {
         assertTrue(raw0.contains(KEYWORD + "run"), raw0);
         assertTrue(raw0.contains(COMMAND + "say"), raw0);
         assertTrue(raw0.contains(STRING + "\"hello\""), raw0);
-        assertTrue(raw0.contains(COMMENT + "# tail"), raw0);
+        assertFalse(raw0.contains(COMMENT + "# tail"), "非行首 # 不应按注释着色：" + raw0);
         assertTrue(raw0.contains("\u001b[0m"), "每个着色文本行应包含样式复位");
         assertEquals(0, screen.cursorRow());
         assertEquals(gutter, screen.cursorColumn());

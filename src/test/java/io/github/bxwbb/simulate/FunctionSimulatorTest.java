@@ -1419,4 +1419,109 @@ class FunctionSimulatorTest {
         assertTrue(ansi.contains("38;2;251;189;255"), ansi);
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
     }
+
+    @Test
+    void maxCommandSequenceLengthLimitsOnlyFunctionExecutionChains() throws IOException {
+        Path pack = Files.createTempDirectory(tempDir, "sequence-limit-");
+        Path main = pack.resolve("data/demo/function/main.mcfunction");
+        Path child = pack.resolve("data/demo/function/lib/child.mcfunction");
+        Files.createDirectories(main.getParent());
+        Files.createDirectories(child.getParent());
+        Files.writeString(main, "say one\nsay two\nfunction demo:lib/child\nsay never\n", StandardCharsets.UTF_8);
+        Files.writeString(child, "say three\nsay four\n", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.load(context.snapshot().withGameRule("max_command_sequence_length", GameRuleValue.of(3)));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, pack, recorder,
+                SimulationOptions.defaults());
+        SimulationLimitException error = org.junit.jupiter.api.Assertions.assertThrows(
+                SimulationLimitException.class, simulator::run);
+        assertTrue(error.getMessage().contains("max_command_sequence_length"), error.getMessage());
+        assertTrue(error.getMessage().contains("仅实现函数执行链"), error.getMessage());
+        assertTrue(error.getMessage().contains("命令方块链未实现"), error.getMessage());
+        assertEquals(3, simulator.getExecutedCommandCount());
+        assertEquals(List.of("one", "two"), recorder.says);
+    }
+
+    @Test
+    void maxCommandForksLimitsMultiTargetFunctionTagContexts() throws IOException {
+        Path pack = Files.createTempDirectory(tempDir, "fork-limit-");
+        Path functionDir = pack.resolve("data/demo/function/lib");
+        Path tagDir = pack.resolve("data/demo/tags/function");
+        Files.createDirectories(functionDir);
+        Files.createDirectories(tagDir);
+        Path main = pack.resolve("data/demo/function/main.mcfunction");
+        Files.writeString(main, "function #demo:many\nsay after\n", StandardCharsets.UTF_8);
+        Files.writeString(functionDir.resolve("a.mcfunction"), "say a\n", StandardCharsets.UTF_8);
+        Files.writeString(functionDir.resolve("b.mcfunction"), "say b\n", StandardCharsets.UTF_8);
+        Files.writeString(functionDir.resolve("c.mcfunction"), "say c\n", StandardCharsets.UTF_8);
+        Files.writeString(tagDir.resolve("many.json"),
+                "{\"values\":[\"demo:lib/a\",\"demo:lib/b\",\"demo:lib/c\"]}", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.load(context.snapshot().withGameRule("max_command_forks", GameRuleValue.of(2)));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, pack, recorder,
+                SimulationOptions.defaults());
+        SimulationLimitException error = org.junit.jupiter.api.Assertions.assertThrows(
+                SimulationLimitException.class, simulator::run);
+        assertTrue(error.getMessage().contains("max_command_forks"), error.getMessage());
+        assertTrue(error.getMessage().contains("函数标签多目标调用"), error.getMessage());
+        assertEquals(List.of("a", "b"), recorder.says);
+        assertEquals(true, context.gameRule("max_command_forks").type() == GameRuleType.INTEGER);
+    }
+
+    @Test
+    void gameruleQueriesAndSetsBooleanAndIntegerRulesWithValidation() throws IOException {
+        Run run = run("""
+                gamerule keep_inventory
+                gamerule keep_inventory true
+                gamerule keep_inventory
+                gamerule random_tick_speed 5
+                gamerule random_tick_speed
+                execute store result storage demo:data rule_result int 1 run gamerule keep_inventory
+                """);
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals(true, run.context().gameRule("keep_inventory").asBoolean());
+        assertEquals(5, run.context().gameRule("random_tick_speed").asInteger());
+        assertEquals(1, ((io.github.bxwbb.storage.NbtInt) run.context().storage()
+                .findRoot("demo:data").get("rule_result")).value());
+        assertEquals(List.of(
+                "Gamerule keep_inventory is currently set to: false",
+                "Gamerule keep_inventory is now set to: true",
+                "Gamerule keep_inventory is currently set to: true",
+                "Gamerule random_tick_speed is now set to: 5",
+                "Gamerule random_tick_speed is currently set to: 5",
+                "Gamerule keep_inventory is currently set to: true"), run.recorder().says);
+        for (CommandResult result : run.recorder().results) {
+            assertTrue(result.success());
+            assertEquals(1, result.result());
+        }
+
+        Run invalid = run("""
+                gamerule keep_inventory maybe
+                gamerule random_tick_speed true
+                gamerule random_tick_speed 2147483648
+                gamerule not_a_rule
+                """);
+        assertEquals(4, invalid.simulator().getFailedCommandCount(), invalid.recorder().errors.toString());
+        assertEquals(false, invalid.context().gameRule("keep_inventory").asBoolean());
+        assertEquals(3, invalid.context().gameRule("random_tick_speed").asInteger());
+        assertTrue(invalid.recorder().errors.get(0).contains("boolean"), invalid.recorder().errors.toString());
+        assertTrue(invalid.recorder().errors.get(1).contains("32-bit integer"), invalid.recorder().errors.toString());
+        assertTrue(invalid.recorder().errors.get(2).contains("32-bit integer"), invalid.recorder().errors.toString());
+        assertTrue(invalid.recorder().errors.get(3).contains("Unknown game rule"), invalid.recorder().errors.toString());
+    }
+
+    @Test
+    void commentsOnlyStartWhenHashIsTheFirstCharacterOfALine() throws IOException {
+        Run comments = run("""
+                # line-start comment
+                #second comment
+                say kept # this is still part of say's message
+                """);
+        assertEquals(0, comments.simulator().getFailedCommandCount(), comments.recorder().errors.toString());
+        assertEquals(List.of("kept # this is still part of say's message"), comments.recorder().says);
+        assertThrows(FunctionParseException.class, () -> run(" # leading whitespace is not a comment\nsay never\n"));
+        assertThrows(FunctionParseException.class, () -> run("data get storage t:d n # trailing hash is not a comment\n"));
+    }
 }

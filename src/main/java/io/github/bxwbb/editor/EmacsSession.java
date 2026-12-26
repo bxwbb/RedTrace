@@ -9,6 +9,10 @@ import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.debug.StopInfo;
 import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.FormattedText;
+import io.github.bxwbb.simulate.GameContext;
+import io.github.bxwbb.simulate.GameContextFiles;
+import io.github.bxwbb.simulate.FunctionLinks;
+import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.CommandInvocationPredictor;
 import io.github.bxwbb.debug.StorageMutation;
 import io.github.bxwbb.debug.TerminationInfo;
@@ -51,7 +55,7 @@ public final class EmacsSession {
             "Buffer is read-only";
 
     private enum MinibufferAction {
-        FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT
+        FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT
     }
 
     private EditorWindow selected;
@@ -75,6 +79,11 @@ public final class EmacsSession {
     private int completionPageCount = 1;
     private boolean completionListShown;
     private final BreakpointRegistry breakpoints;
+    private final MinecraftContext gameContext = new MinecraftContext();
+    private Path currentContextFile;
+    private final List<String> findFileHistory = new ArrayList<>();
+    private int findFileHistoryIndex = -1;
+    private String findFileHistoryDraft = "";
     private MinibufferAction minibufferAction = MinibufferAction.FIND_FILE;
     private Path pendingOverwritePath;
     private boolean debugMode;
@@ -538,6 +547,8 @@ public final class EmacsSession {
                     moveBufferEnd();
                 } else if (key.isMeta('v')) {
                     moveVertical(-Math.max(1, selected.viewportRows));
+                } else if (key.isMeta('.')) {
+                    followFunctionLink();
                 } else {
                     message = key.describe() + " is undefined";
                 }
@@ -682,7 +693,7 @@ public final class EmacsSession {
 
     private void handlePrefixKey(KeyEvent key) {
         if (key.isCtrl('f')) {
-            beginMinibuffer(EditorLocalization.t("Find file: "));
+            beginFindFileMinibuffer();
         } else if (key.kind() == KeyEvent.Kind.CHARACTER && key.codePoint() == ' ') {
             mode = InputMode.NORMAL;
             toggleBreakpointAtCurrentLine();
@@ -749,6 +760,10 @@ public final class EmacsSession {
             debugContinueCommand();
         } else if (key.isCtrl('q')) {
             exitDebugMode();
+        } else if (key.isCtrl('l') || isPlainCharacter(key, 'l')) {
+            beginContextLoad();
+        } else if (key.isCtrl('w') || isPlainCharacter(key, 'w')) {
+            beginContextSave();
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             message = EditorLocalization.t("Quit");
         } else {
@@ -798,7 +813,7 @@ public final class EmacsSession {
         if (outputTarget == null) {
             return;
         }
-        SimulationRunner.Result result = SimulationRunner.run(mainFile);
+        SimulationRunner.Result result = SimulationRunner.run(mainFile, gameContext);
             EditorBuffer reportBuffer = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
                     result.bufferText(), result.styledLines());
         installOutputBuffer(outputTarget, reportBuffer);
@@ -917,6 +932,7 @@ public final class EmacsSession {
                     .stopOnCommandError(false)
                     .traceCommands(true)
                     .pauseAfterCommand(true)
+                    .context(gameContext)
                     .listener(debugEvents::add)
                     .build();
         debugSession = session;
@@ -1202,8 +1218,7 @@ public final class EmacsSession {
     /** 暂停时抓取当前 storage 的只读快照；展开状态和选中路径在同一调试会话中保留。 */
     private void rebuildDebugStorageTree() {
         try {
-            debugStorageTree = DebugStorageTree.from(debugSession.getStorageSnapshot(),
-                    debugSession.getScoreboardSnapshot());
+            debugStorageTree = DebugStorageTree.from(debugSession.getGameContext());
         } catch (RuntimeException exception) {
             debugStorageTree = DebugStorageTree.empty();
         }
@@ -1212,9 +1227,11 @@ public final class EmacsSession {
             SourceLineKey key = new SourceLineKey(debugHighlightWindow.buffer.path().orElseThrow(),
                     debugHighlightLine);
             for (StorageMutation mutation : debugLineStorageMutations.getOrDefault(key, List.of())) {
-                List<String> path = debugStorageTree.pathFromRoot(mutation.path());
+                String treeMutationPath = mutation.path().startsWith("$/")
+                        ? DebugStorageTree.STORAGE_PATH + mutation.path().substring(1) : mutation.path();
+                List<String> path = debugStorageTree.pathFromRoot(treeMutationPath);
                 if (!path.isEmpty()) {
-                    debugTreeMutations.put(mutation.path(), mutation);
+                    debugTreeMutations.put(treeMutationPath, mutation);
                     // 默认展开变化节点及其全部祖先（目标若是容器，也展开它以展示子标签）。
                     debugTreeExpanded.addAll(path);
                 }
@@ -1853,6 +1870,51 @@ public final class EmacsSession {
                 : EditorLocalization.t("Breakpoint cleared at %s:%d", selected.buffer.displayName(), lineNumber));
     }
 
+    /** C-Enter：跟随光标所在的函数名/函数标签链接。 */
+    private void followFunctionLink() {
+        if (debugSessionActive()) {
+            message = EditorLocalization.t("Cannot follow function links while debugging; finish or press C-c C-q");
+            return;
+        }
+        if (selected.buffer.path().isEmpty()) {
+            message = EditorLocalization.t("No function link at cursor");
+            return;
+        }
+        String line = selected.buffer.line(selected.lineIndex);
+        int[] styles = McFunctionHighlighter.highlight(line);
+        int offset = selected.charOffset;
+        if (offset >= styles.length) offset = styles.length - 1;
+        if (offset < 0 || styles[offset] != McFunctionHighlighter.FUNCTION_NAME) {
+            message = EditorLocalization.t("No function link at cursor");
+            return;
+        }
+        int start = offset;
+        int end = offset + 1;
+        while (start > 0 && styles[start - 1] == McFunctionHighlighter.FUNCTION_NAME) start--;
+        while (end < styles.length && styles[end] == McFunctionHighlighter.FUNCTION_NAME) end++;
+        String token = line.substring(start, end);
+        Path source = selected.buffer.path().orElseThrow();
+        var target = FunctionLinks.resolve(source, debugPackRoot, token);
+        if (target.isEmpty()) {
+            message = EditorLocalization.t("Function not found: %s", token);
+            return;
+        }
+        String sourceText = source.toAbsolutePath().normalize().toString();
+        String targetText = target.get().toAbsolutePath().normalize().toString();
+        if (openFile(targetText)) {
+            selected.lineIndex = 0;
+            selected.charOffset = 0;
+            selected.goalColumn = -1;
+            selected.topLine = 0;
+            selected.leftColumn = 0;
+            applyWindowGeometry();
+            ensureCursorVisible(selected);
+            rememberFindFileHistory(sourceText);
+            rememberFindFileHistory(targetText);
+            message = EditorLocalization.t("Jumped to function: %s", token);
+        }
+    }
+
     private void syncBreakpointWithDebugSession(Path file, int lineNumber, boolean added) {
         if (debugSession == null || debugSession.getState() == DebugState.TERMINATED) {
             return;
@@ -1910,6 +1972,12 @@ public final class EmacsSession {
                     case 'e' -> minibufferCursor = minibuffer.length();
                     case 'b' -> moveMinibufferBackward();
                     case 'f' -> moveMinibufferForward();
+                    case 'p' -> {
+                        if (minibufferAction == MinibufferAction.FIND_FILE) navigateFindFileHistory(-1);
+                    }
+                    case 'n' -> {
+                        if (minibufferAction == MinibufferAction.FIND_FILE) navigateFindFileHistory(1);
+                    }
                     default -> {
                     }
                 }
@@ -1938,6 +2006,15 @@ public final class EmacsSession {
         beginMinibuffer(newPrompt, MinibufferAction.FIND_FILE, "");
     }
 
+    /** C-x C-f：默认预填当前文件完整路径（scratch 则预填工作目录），并准备历史浏览。 */
+    private void beginFindFileMinibuffer() {
+        String initial = selected.buffer.path().map(Path::toString)
+                .orElseGet(() -> Path.of("").toAbsolutePath().normalize().toString() + java.io.File.separator);
+        beginMinibuffer(EditorLocalization.t("Find file: "), MinibufferAction.FIND_FILE, initial);
+        findFileHistoryDraft = initial;
+        findFileHistoryIndex = -1;
+    }
+
     private void beginMinibuffer(String newPrompt, MinibufferAction action, String initialText) {
         mode = InputMode.MINIBUFFER;
         prompt = newPrompt;
@@ -1947,6 +2024,35 @@ public final class EmacsSession {
         minibufferCursor = minibuffer.length();
         message = "";
         resetCompletionState();
+        findFileHistoryIndex = -1;
+    }
+
+    /** direction=-1 是 C-p 翻到更旧历史，+1 是 C-n 翻回较新的历史/当前草稿。 */
+    private void navigateFindFileHistory(int direction) {
+        if (findFileHistory.isEmpty()) return;
+        if (findFileHistoryIndex == -1) {
+            if (direction > 0) return;
+            findFileHistoryDraft = minibuffer.toString();
+            findFileHistoryIndex = 0;
+        } else {
+            int next = findFileHistoryIndex - direction;
+            if (next < -1) next = -1;
+            if (next >= findFileHistory.size()) next = findFileHistory.size() - 1;
+            findFileHistoryIndex = next;
+        }
+        String recalled = findFileHistoryIndex == -1
+                ? findFileHistoryDraft : findFileHistory.get(findFileHistoryIndex);
+        minibuffer.setLength(0);
+        minibuffer.append(recalled == null ? "" : recalled);
+        minibufferCursor = minibuffer.length();
+        resetCompletionState();
+    }
+
+    private void rememberFindFileHistory(String input) {
+        if (input == null || input.isBlank()) return;
+        findFileHistory.remove(input);
+        findFileHistory.addFirst(input);
+        if (findFileHistory.size() > 100) findFileHistory.removeLast();
     }
 
     private void cancelMinibuffer() {
@@ -1974,6 +2080,7 @@ public final class EmacsSession {
                 if (input.isBlank()) {
                     message = EditorLocalization.t("Quit");
                 } else {
+                    rememberFindFileHistory(input);
                     openFile(input);
                 }
             }
@@ -1986,6 +2093,8 @@ public final class EmacsSession {
             }
             case CONFIRM_OVERWRITE -> confirmOverwrite(input);
             case CONFIRM_QUIT -> confirmQuit(input);
+            case LOAD_CONTEXT -> loadContextFromInput(input);
+            case SAVE_CONTEXT -> saveContextToInput(input);
         }
     }
 
@@ -2278,6 +2387,85 @@ public final class EmacsSession {
             return;
         }
         performSaveAs(target);
+    }
+
+    /** 当前游戏上下文快照；若正在暂停调试，以调试会话的实时上下文为准。 */
+    public GameContext gameContextSnapshot() {
+        if (debugSession != null && debugSession.getState() == DebugState.PAUSED) {
+            return debugSession.getGameContext();
+        }
+        return gameContext.snapshot();
+    }
+
+    public void loadGameContextFile(Path file) throws IOException {
+        if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
+            throw new IOException(EditorLocalization.t("Cannot load game context while debug program is running"));
+        }
+        GameContext loaded = GameContextFiles.load(file);
+        if (debugSession != null && debugSession.getState() == DebugState.PAUSED) {
+            debugSession.loadGameContext(loaded);
+            rebuildDebugStorageTree();
+            refreshDebugReport();
+        } else {
+            gameContext.load(loaded);
+        }
+        currentContextFile = file.toAbsolutePath().normalize();
+    }
+
+    public void saveGameContextFile(Path file) throws IOException {
+        if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
+            throw new IOException(EditorLocalization.t("Cannot save game context while debug program is running"));
+        }
+        GameContext snapshot = gameContextSnapshot();
+        GameContextFiles.save(file, snapshot);
+        currentContextFile = file.toAbsolutePath().normalize();
+    }
+
+    private void beginContextLoad() {
+        if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
+            message = EditorLocalization.t("Cannot load game context while debug program is running");
+            return;
+        }
+        beginMinibuffer(EditorLocalization.t("Open game context file: "),
+                MinibufferAction.LOAD_CONTEXT, currentContextFile == null ? "" : currentContextFile.toString());
+    }
+
+    private void beginContextSave() {
+        if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
+            message = EditorLocalization.t("Cannot save game context while debug program is running");
+            return;
+        }
+        beginMinibuffer(EditorLocalization.t("Write game context file: "),
+                MinibufferAction.SAVE_CONTEXT, currentContextFile == null
+                        ? GameContextFiles.DEFAULT_FILE_NAME : currentContextFile.toString());
+    }
+
+    private void loadContextFromInput(String input) {
+        if (input == null || input.isBlank()) {
+            message = EditorLocalization.t("Game context file path is empty");
+            return;
+        }
+        try {
+            Path file = resolveInputPath(input);
+            loadGameContextFile(file);
+            message = EditorLocalization.t("Loaded game context: %s", file.toAbsolutePath().normalize());
+        } catch (IOException | RuntimeException exception) {
+            message = EditorLocalization.t("Load game context failed: %s", detailOf(exception));
+        }
+    }
+
+    private void saveContextToInput(String input) {
+        if (input == null || input.isBlank()) {
+            message = EditorLocalization.t("Game context file path is empty");
+            return;
+        }
+        try {
+            Path file = resolveInputPath(input);
+            saveGameContextFile(file);
+            message = EditorLocalization.t("Saved game context: %s", file.toAbsolutePath().normalize());
+        } catch (IOException | RuntimeException exception) {
+            message = EditorLocalization.t("Save game context failed: %s", detailOf(exception));
+        }
     }
 
     private void confirmOverwrite(String input) {

@@ -1,6 +1,7 @@
 package io.github.bxwbb.simulate;
 
 import io.github.bxwbb.antlr.McFunctionParser;
+import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.parser.FunctionParseException;
 import io.github.bxwbb.parser.FunctionParser;
 import io.github.bxwbb.parser.ParsedFunction;
@@ -68,6 +69,9 @@ public final class FunctionSimulator {
     private static final int[] DEFAULT_TITLE_TIMES = {10, 70, 20};
     private static final int TITLE_EVENT_BACKGROUND = 0x3B2E5A;
     private final Map<String, int[]> titleTimes = new HashMap<>();
+    /** 当前命令行可创建的剩余命令上下文数；主要在 function #tag 多目标执行时消耗。 */
+    private int commandForkBudget = Integer.MAX_VALUE;
+    private int commandForkLimit = Integer.MAX_VALUE;
 
     private volatile long executedCommands;
     private volatile long failedCommands;
@@ -221,7 +225,17 @@ public final class FunctionSimulator {
 
     private CommandResult executeParsed(ParsedFunction function, int depth) {
         for (ParsedLine line : function.lines()) {
-            if (executedCommands >= options.maxCommands()) {
+            int gameRuleLimit = options.maxCommands();
+            GameRuleValue ruleValue = context.gameRule("max_command_sequence_length");
+            if (ruleValue != null && ruleValue.type() == GameRuleType.INTEGER) {
+                gameRuleLimit = Math.min(options.maxCommands(), Math.max(0, ruleValue.asInteger()));
+            }
+            if (executedCommands >= gameRuleLimit) {
+                if (gameRuleLimit < options.maxCommands()) {
+                    throw new SimulationLimitException(
+                            "函数执行链超过 max_command_sequence_length 上限 " + gameRuleLimit
+                                    + "（仅实现函数执行链；命令方块链未实现）");
+                }
                 throw new SimulationLimitException(
                         "命令执行数超过上限 " + options.maxCommands() + "，可能出现了无限递归或死循环");
             }
@@ -232,6 +246,16 @@ public final class FunctionSimulator {
             listener.beforeCommand(call);
             List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
             activeTraceNodes = new ArrayList<>();
+            int previousForkBudget = commandForkBudget;
+            int previousForkLimit = commandForkLimit;
+            GameRuleValue forkRule = context.gameRule("max_command_forks");
+            if (forkRule != null && forkRule.type() == GameRuleType.INTEGER) {
+                commandForkLimit = Math.max(0, forkRule.asInteger());
+                commandForkBudget = commandForkLimit;
+            } else {
+                commandForkLimit = Integer.MAX_VALUE;
+                commandForkBudget = Integer.MAX_VALUE;
+            }
             try {
                 CommandResult result;
                 ReturnSignal returned = null;
@@ -258,6 +282,8 @@ public final class FunctionSimulator {
                 }
             } finally {
                 activeTraceNodes = previousTraceNodes;
+                commandForkBudget = previousForkBudget;
+                commandForkLimit = previousForkLimit;
             }
         }
         // 函数正常执行到末尾但没有执行过 return：这是没有 success/result 输出的 Void 结果。
@@ -278,6 +304,9 @@ public final class FunctionSimulator {
         }
         if (command.com_title() != null) {
             return executeTitle(command.com_title(), call);
+        }
+        if (command.com_gamerule() != null) {
+            return executeGamerule(command.com_gamerule(), call);
         }
         if (command.com_data() != null) {
             return executeData(command.com_data(), call);
@@ -708,6 +737,43 @@ public final class FunctionSimulator {
 
     private FormattedText timestamped(FormattedText text) {
         return text.withTimestamp(context.clock().current());
+    }
+
+    /** Java 版 /gamerule <rule> [<value>]：查询或设置当前上下文中的游戏规则值。 */
+    private CommandResult executeGamerule(McFunctionParser.Com_gameruleContext gameRule, CommandCall call) {
+        String name = gameRule.ID(0).getText();
+        GameRules.Definition definition = GameRules.definition(name).orElseThrow(() ->
+                new CommandExecutionException(EditorLocalization.t("Unknown game rule: %s", name)));
+        String rawValue = null;
+        if (gameRule.ID().size() > 1) rawValue = gameRule.ID(1).getText();
+        else if (gameRule.NUMBER() != null) rawValue = gameRule.NUMBER().getText();
+        else if (gameRule.KW_TRUE() != null) rawValue = "true";
+        else if (gameRule.KW_FALSE() != null) rawValue = "false";
+        if (rawValue == null) {
+            GameRuleValue current = context.gameRule(name);
+            String feedback = EditorLocalization.t("Gamerule %s is currently set to: %s", name, current);
+            listener.onFormattedSay(timestamped(FormattedText.fromLegacy(feedback)), call.location());
+            return CommandResult.success(1);
+        }
+        GameRuleValue parsed;
+        if (definition.type() == GameRuleType.BOOLEAN) {
+            if (!rawValue.equals("true") && !rawValue.equals("false")) {
+                throw new CommandExecutionException(EditorLocalization.t(
+                        "Game rule %s expects a boolean value (true or false)", name));
+            }
+            parsed = GameRuleValue.of(rawValue.equals("true"));
+        } else {
+            try {
+                parsed = GameRuleValue.of(Integer.parseInt(rawValue));
+            } catch (NumberFormatException exception) {
+                throw new CommandExecutionException(EditorLocalization.t(
+                        "Game rule %s expects a 32-bit integer value", name));
+            }
+        }
+        context.setGameRule(name, parsed);
+        String feedback = EditorLocalization.t("Gamerule %s is now set to: %s", name, parsed);
+        listener.onFormattedSay(timestamped(FormattedText.fromLegacy(feedback)), call.location());
+        return CommandResult.success(1);
     }
 
     private CommandResult executeData(McFunctionParser.Com_dataContext data, CommandCall call) {
@@ -1149,12 +1215,14 @@ public final class FunctionSimulator {
             return CommandResult.voidResult();
         }
         if (targets.size() == 1) {
+            consumeCommandFork();
             return invokeFunction(targets.getFirst(), macroArguments, call);
         }
         boolean anyResult = false;
         int sum = 0;
         String lastError = null;
         for (String functionId : targets) {
+            consumeCommandFork();
             CommandResult result = invokeFunction(functionId, macroArguments, call);
             if (!result.hasResult()) {
                 continue;
@@ -1172,6 +1240,19 @@ public final class FunctionSimulator {
             return CommandResult.voidResult();
         }
         return lastError == null ? CommandResult.success(sum) : CommandResult.failure(lastError);
+    }
+
+    /**
+     * RedTrace 目前只把“函数标签多目标调用”建模为一条命令创建多个命令上下文；
+     * execute as/at 等实体/位置上下文分叉尚未实现。
+     */
+    private void consumeCommandFork() {
+        if (commandForkBudget <= 0) {
+            throw new SimulationLimitException(
+                    "命令上下文数量超过 max_command_forks 上限 " + commandForkLimit
+                            + "（当前仅在函数标签多目标调用中建模；execute as 等实体上下文分叉未实现）");
+        }
+        commandForkBudget--;
     }
 
     /** 加载并执行单个函数；宏函数按运行时传入的复合标签替换占位符后再解析。 */

@@ -3,21 +3,9 @@ lexer grammar McFunctionLexer;
 // 本文法描述 RedTrace 模拟的 .mcfunction 子集，并不追求覆盖原版全部命令。
 
 @members {
-    /** Minecraft 的函数注释只允许作为行首（可带前导空白）的整行注释。 */
+    /** 注释只在行首第一个字符就是 # 时生效；前导空白后的 # 不算注释。 */
     private boolean atLineStartComment() {
-        int column = getCharPositionInLine();
-        if (column == 0) {
-            return true;
-        }
-        int start = _tokenStartCharIndex - column;
-        String prefix = _input.getText(org.antlr.v4.runtime.misc.Interval.of(start, _tokenStartCharIndex - 1));
-        for (int i = 0; i < prefix.length(); i++) {
-            char c = prefix.charAt(i);
-            if (c != ' ' && c != '\t') {
-                return false;
-            }
-        }
-        return true;
+        return getCharPositionInLine() == 0;
     }
 }
 
@@ -60,6 +48,7 @@ KW_MATCHES    : 'matches' ;
 COM_SAY       : 'say' -> pushMode(MESSAGE_MODE) ;
 COM_TELLRAW   : 'tellraw' -> pushMode(MESSAGE_MODE) ;
 COM_TITLE     : 'title' -> pushMode(MESSAGE_MODE) ;
+COM_GAMERULE  : 'gamerule' ;
 CH_MODIFY     : 'modify' ;
 CH_REMOVE     : 'remove' ;
 CH_GET        : 'get' ;

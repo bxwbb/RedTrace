@@ -51,6 +51,12 @@ class KeyDecoderTest {
     }
 
     @Test
+    void decodesCtrlEnterFromKittyAndXtermModifiedKeySequences() throws IOException {
+        assertEquals(KeyEvent.ctrlEnter(), decode(27, '[', '1', '3', ';', '5', 'u'));
+        assertEquals(KeyEvent.ctrlEnter(), decode(27, '[', '2', '7', ';', '5', ';', '1', '3', '~'));
+    }
+
+    @Test
     void decodesSurrogatePairAsOneCodePoint() throws IOException {
         char[] pair = Character.toChars(0x1F600);
         KeyEvent event = decode(pair[0], pair[1]);

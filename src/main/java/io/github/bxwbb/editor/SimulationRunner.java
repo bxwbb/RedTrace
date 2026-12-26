@@ -32,9 +32,12 @@ final class SimulationRunner {
     }
 
     static Result run(Path mainFile) {
+        return run(mainFile, new MinecraftContext());
+    }
+
+    static Result run(Path mainFile, MinecraftContext context) {
         List<String> outputLines = new ArrayList<>();
         List<FormattedText> styledOutputLines = new ArrayList<>();
-        MinecraftContext context = new MinecraftContext();
         FunctionSimulator simulator = new FunctionSimulator(
                 context, mainFile, null,
                 new SimulationListener() {

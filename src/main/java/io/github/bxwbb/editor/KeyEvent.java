@@ -5,7 +5,7 @@ public record KeyEvent(Kind kind, int codePoint) {
 
     public enum Kind {
         CHARACTER, CTRL, META, UP, DOWN, LEFT, RIGHT, HOME, END, PAGE_UP, PAGE_DOWN,
-        ENTER, BACKSPACE, DELETE, ESCAPE, EOF, UNKNOWN
+        ENTER, CTRL_ENTER, BACKSPACE, DELETE, ESCAPE, EOF, UNKNOWN
     }
 
     public static KeyEvent character(int codePoint) {
@@ -22,6 +22,10 @@ public record KeyEvent(Kind kind, int codePoint) {
 
     public static KeyEvent special(Kind kind) {
         return new KeyEvent(kind, 0);
+    }
+
+    public static KeyEvent ctrlEnter() {
+        return new KeyEvent(Kind.CTRL_ENTER, 0);
     }
 
     public boolean isCtrl(char key) {
@@ -46,6 +50,7 @@ public record KeyEvent(Kind kind, int codePoint) {
             case PAGE_UP -> "<prior>";
             case PAGE_DOWN -> "<next>";
             case ENTER -> "RET";
+            case CTRL_ENTER -> "C-RET";
             case BACKSPACE -> "DEL";
             case DELETE -> "<delete>";
             case ESCAPE -> "ESC";

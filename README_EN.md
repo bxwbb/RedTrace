@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.1.0**
+**Current version: v1.1.1**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -27,13 +27,13 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.1.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.1-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.1.0-api.jar
+# build\libs\RedTrace-1.1.1-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.1.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.1.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
@@ -52,16 +52,38 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.1.0-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.1.0-cli-all.jar --help
+java -jar build\libs\RedTrace-1.1.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.1-cli-all.jar --help
 ```
+
+### Game context
+
+The editor uses a `GameContext` record for the game state while functions run:
+
+```java
+public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTicks,
+                          Map<String, GameRuleValue> gameRules, List<NbtCompound> entities)
+```
+
+- Every editor launch starts with a fresh blank context (empty storage/scoreboard/entity list, tick 0).
+- Normal and debug simulations share the editor's current game context, so storage/scoreboard changes persist in that context.
+- `C-c C-l`: load a game context file through the minibuffer with `Tab` path completion.
+- `C-c C-w`: save the current context. If debugging is paused, this saves storage, scoreboard and simulation time at that pause point.
+- While paused in debug mode, the inline tree control starts with `Game context`, with children `Storage`, `Scoreboard`, `Game Rules` (all 59 rules with current values) and `Entities` (each entity's NBT field hierarchy). Future game-context sections will join this root; expansion, selection and scrolling still use the original storage-tree widget.
+- Loading/saving is refused while debug code is running; failures are reported in the echo area.
+- Context files are JSON with `format`/`version`; each storage root is stored as an SNBT string to preserve NBT types, scoreboard objectives/holders are saved, `gameTicks` records simulation time, and `entities` stores the entity data list. Suggested default filename: `game_context.json`.
+- API access: `MinecraftContext.snapshot()` / `load(GameContext)`, `DebugSession.getGameContext()` / `loadGameContext(GameContext)`, and `GameContextFiles.save/load`.
+- The entity list is pure data `List<NbtCompound>`: each element is an unnamed NBT compound following Minecraft Java Edition entity data format (`id` namespaced ID, `Pos` as 3 doubles, `Motion` as 3 doubles, `Rotation` as 2 floats yaw/pitch, `UUID` as a 4-int array; optional fields include `OnGround`, `Tags`, `Passengers`, `data`, etc.). NBT types are preserved and nested tags/lists such as `Passengers` keep their original structure.
+- In context JSON, `entities` is an array of SNBT strings (one entity compound each). Read with `GameContext.entities()` or replace via `GameContext.withEntities(List<NbtCompound>)` / `MinecraftContext.entities(List<NbtCompound>)`. Entities are stored/displayed only; target selection, movement, collision, AI and all other entity behavior are not simulated.
+- Built-in `GameRules` default table: 59 Java Edition 26.3 game rules with name, category, Bool/Int type and default value. New contexts contain all defaults; context files save/restore the `gameRules` map. Use `gameRule(name)` and `withGameRule(name, GameRuleValue)` to read or derive a modified context. **Only `max_command_sequence_length` is implemented, and only for function execution chains (default 65536; command-block chains are not implemented).** The other 58 rules remain unimplemented; source comments state each entry's status.
+- `max_command_sequence_length` limits the total executed commands of the main function plus all nested calls in one run. The effective limit also respects `SimulationOptions.maxCommands` (the smaller value wins). Exceeding it throws `SimulationLimitException`; the message explicitly says only function chains are implemented and command-block chains are not.
 
 ### UI language and configuration
 
 On startup the editor reads or creates `RedTrace.ini` **next to the jar** and loads JSON language files from the sibling `language/` directory:
 
 ```text
-RedTrace-1.1.0-cli-all.jar
+RedTrace-1.1.1-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -79,11 +101,20 @@ The `language` value is a language filename under `language/` without `.json`. T
 
 To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.json`, translate its JSON key/value pairs, and set `language=ja_jp` in the ini — no jar rebuild is required. Keys are UI message identifiers/English source text; values are the displayed text for that language.
 
+### Function hyperlinks
+
+- Jumpable function names in `.mcfunction` files (direct `function`, `execute ... run function`, `return run function`, `if/unless function`, and `#tags`) are bright cyan and underlined; function names on paused debug lines are underlined too.
+- Put the cursor on a function name and press `M-.` (`Esc` then `.`, Emacs' standard `xref-find-definitions` key): RedTrace infers the data-pack root from the current file's `data/...` location and opens `data/<ns>/function/<path>.mcfunction` (legacy `functions` directories are also supported) with the cursor at the first line.
+- A `#namespace:path` function tag opens `data/<namespace>/tags/function/<path>.json`.
+- Successful jumps add both source and target paths to Find file history (target newest), so `C-p`/`C-n` in `C-x C-f` can switch back and forth between the files.
+- A missing target or a cursor outside a function name reports in the echo area; jumps are refused while a debug session is active.
+- `M-.` uses the existing `Esc` prefix plus `.` decoding, so it does not depend on terminal Ctrl+Enter modifier-key support and never conflicts with plain Enter.
+
 ### Key bindings
 
 | Key | Action |
 | --- | --- |
-| `C-x C-f` | Find a file or directory; `Tab` completes paths in the minibuffer |
+| `C-x C-f` | Find file/directory: prefilled with the current file path (current directory for scratch); `Tab` completes, `C-p`/`C-n` browse session path history |
 | `C-x C-s` / `C-x s` | Save the current file (plain `C-s` is not save) |
 | `C-x C-w` | Write to another file |
 | `C-x C-c` | Quit; asks `yes` / `no` if there are unsaved changes |
@@ -220,7 +251,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.1.0-api.jar"))
+    implementation(files("libs/RedTrace-1.1.1-api.jar"))
 }
 ```
 
@@ -271,6 +302,8 @@ io.github.bxwbb.cli.BatchMain [options] <function-file>
 Chat text from `say`/`tellraw` is printed directly with no `[聊天]` prefix; `say` uses the `[Unknow] message` sender format. `[数据]` marks `data get`; errors go to stderr.
 
 ## Supported commands
+
+Comments start only when the very first character of a line is `#`. A `#` after leading whitespace or elsewhere in a line is not a comment (for example `say` keeps it as message text; other commands reject it as a syntax error).
 
 ### `say`
 
@@ -396,6 +429,16 @@ execute store result storage demo:data out int 1 run return run data get storage
 ```
 
 `return <int32>` must be a 32-bit integer literal; `return fail` is an explicit failure with result 0 (no `[错误]`); `return run <command>` runs one inner command and ends the function with its success/result. `return` is itself a command with success/result, so outer `execute store` can capture it. `return run execute ... run ...` always returns and ends the function; an outer `execute ... run return run ...` does not execute `return` if the outer condition fails. `execute if/unless function` treats a value as true only when the function returns a result and it is non-zero.
+
+### `gamerule`
+
+Java syntax: `gamerule <rule> [<value>]`.
+
+- Without a value, queries the current value, reports `Gamerule <rule> is currently set to: <value>`, and succeeds with result 1.
+- With a value, strictly type-checks against the rule table: boolean rules accept only `true`/`false`, and integer rules accept only a 32-bit decimal integer. The value is written to the current `GameContext.gameRules`, reports `Gamerule <rule> is now set to: <value>`, and succeeds with result 1.
+- Unknown rule names (case-sensitive), wrong types and out-of-range integers produce a command error and leave the rule unchanged.
+- Changes take effect immediately for later commands, the debug tree's Game Rules branch, and context snapshots/save files. `execute store result ... run gamerule ...` captures the successful result 1.
+- Querying/setting a rule does not mean its behavior is implemented. Only `max_command_sequence_length` (function execution chains) and `max_command_forks` (multi-target function tags, limited modeling) currently affect behavior; the other rules remain stored data only.
 
 ### `random`
 
@@ -557,6 +600,19 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
 ## Changelog
+
+### v1.1.1
+
+- Added the pure-data entity list `entities` (`List<NbtCompound>`, following Minecraft entity NBT format) to `GameContext`: deep copies, `withEntities`, context JSON `entities` SNBT array save/load, and a `Game context → Entities` debug-tree branch showing each entity's field hierarchy. No entity behavior or entity commands are implemented yet.
+- Tightened comment syntax: only a `#` that is the first character of a line starts a comment. Hashes after leading whitespace or elsewhere are no longer comments; highlighting was updated accordingly.
+- Added the `/gamerule <rule> [<value>]` command: queries/sets Bool/Int game rules in the current context, strictly validates unknown rules, types and 32-bit integer ranges, returns result 1 on success and prints value feedback. Changes immediately affect later commands, the debug tree and context saves.
+- Function hyperlinks: jumpable names/tags are shown in underlined bright cyan; `M-.` (Emacs' standard go-to-definition key) on a name opens the resolved `.mcfunction` (or tag JSON) using the inferred data-pack root. Source and target paths are added to Find file history for `C-x C-f` `C-p`/`C-n` navigation.
+- `C-x C-f` now prefills the current file's full path (or the working directory for scratch) and supports shell-like `C-p`/`C-n` navigation through this session's path history (up to 100 entries, preserving the current draft).
+- `max_command_forks` is currently modeled only for multi-target function-tag calls: each target function consumes one command context and exceeding the rule throws `SimulationLimitException`. Entity-context forks such as `execute as/at` are not implemented and error messages state that scope.
+- Implemented `max_command_sequence_length` only for function execution chains: main and nested functions abort when their cumulative executed command count reaches the rule value (default 65536, capped by `SimulationOptions.maxCommands`). Error messages explicitly state the function-only scope; command-block chains and the other 58 rules remain unimplemented.
+- Debug tree root changed to `Game context`, with fixed `Storage`, `Scoreboard` and `Game Rules` branches. The rules branch lists all 59 names and current values; storage mutation highlighting paths now live under Game context → Storage.
+- Added the Minecraft: Java Edition 26.3 game-rules defaults table (59 rules) and current values to `GameContext`, with category/type/default queries and context JSON persistence. Only `max_command_sequence_length` was later wired to function execution chains; the remaining rules are an unimplemented data table annotated entry-by-entry in source.
+- Added the `GameContext` record combining storage, scoreboard and simulation time. Supports JSON context save/load, shared normal/debug editor context and saving intermediate paused-debug state; added `C-c C-l` load, `C-c C-w` save and minibuffer path completion.
 
 ### v1.1.0
 

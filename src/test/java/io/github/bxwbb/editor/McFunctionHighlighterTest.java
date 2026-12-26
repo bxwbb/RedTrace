@@ -42,16 +42,19 @@ class McFunctionHighlighterTest {
         assertStyle(literalStyles, literal, "\"a#b\"", 0, McFunctionHighlighter.STRING);
         assertStyle(literalStyles, literal, "1.5f", 0, McFunctionHighlighter.NUMBER);
         assertStyle(literalStyles, literal, "true", 0, McFunctionHighlighter.KEYWORD);
-        assertStyle(literalStyles, literal, "# tail", 0, McFunctionHighlighter.COMMENT);
+        assertStyle(literalStyles, literal, "# tail", 0, McFunctionHighlighter.PLAIN);
         assertEquals(McFunctionHighlighter.PLAIN, literalStyles[literal.indexOf("t:d")]);
 
-        String commentLine = "   # execute is only a comment \"string\" 123";
+        String commentLine = "# execute is only a comment \"string\" 123";
         int[] commentStyles = McFunctionHighlighter.highlight(commentLine);
-        for (int i = commentLine.indexOf('#'); i < commentLine.length(); i++) {
+        for (int i = 0; i < commentLine.length(); i++) {
             assertEquals(McFunctionHighlighter.COMMENT, commentStyles[i]);
         }
-        for (int i = 0; i < commentLine.indexOf('#'); i++) {
-            assertEquals(McFunctionHighlighter.PLAIN, commentStyles[i]);
+
+        String leadingWhitespaceHash = "   # execute is only a comment \"string\" 123";
+        int[] notCommentStyles = McFunctionHighlighter.highlight(leadingWhitespaceHash);
+        for (int i = 0; i < leadingWhitespaceHash.length(); i++) {
+            assertEquals(McFunctionHighlighter.PLAIN, notCommentStyles[i]);
         }
     }
 
@@ -143,7 +146,7 @@ class McFunctionHighlighterTest {
         int[] tagStyles = McFunctionHighlighter.highlight(tagCall);
         assertStyle(tagStyles, tagCall, "function", 0, McFunctionHighlighter.COMMAND);
         assertStyle(tagStyles, tagCall, "#demo:test", 0, McFunctionHighlighter.FUNCTION_NAME);
-        assertStyle(tagStyles, tagCall, "# tail", 0, McFunctionHighlighter.COMMENT);
+        assertStyle(tagStyles, tagCall, "# tail", 0, McFunctionHighlighter.PLAIN);
 
         String randomRoll = "random roll 5..10 demo:test";
         int[] randomRollStyles = McFunctionHighlighter.highlight(randomRoll);
@@ -171,6 +174,6 @@ class McFunctionHighlighterTest {
         int[] commentedStyles = McFunctionHighlighter.highlight(commented);
         assertStyle(commentedStyles, commented, "__redscript_tool__:new_class", 0,
                 McFunctionHighlighter.FUNCTION_NAME);
-        assertStyle(commentedStyles, commented, "# tail", 0, McFunctionHighlighter.COMMENT);
+        assertStyle(commentedStyles, commented, "# tail", 0, McFunctionHighlighter.PLAIN);
     }
 }

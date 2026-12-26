@@ -39,6 +39,7 @@ command
     | com_say
     | com_tellraw
     | com_title
+    | com_gamerule
     | com_function
     | com_execute
     | com_return
@@ -186,6 +187,10 @@ com_tellraw
 // title <targets> (title|subtitle|actionbar|times|clear|reset) ...；子命令和参数在模拟器中按原始文本解析。
 com_title
     : COM_TITLE MESSAGE?
+    ;
+
+com_gamerule
+    : COM_GAMERULE ID (ID | KW_TRUE | KW_FALSE | NUMBER)?
     ;
 
 // ==================== 名称 ====================

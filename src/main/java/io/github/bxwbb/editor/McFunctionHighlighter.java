@@ -18,7 +18,7 @@ final class McFunctionHighlighter {
     static final int FUNCTION_NAME = 7;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
-            "scoreboard");
+    "scoreboard", "gamerule");
     private static final Set<String> KEYWORDS = Set.of(
             "modify", "remove", "get", "storage", "append", "prepend", "insert", "set", "merge",
             "from", "value", "compute", "run", "if", "unless", "predicate", "with", "store",
@@ -62,8 +62,10 @@ final class McFunctionHighlighter {
                 atCommandStart = false;
                 continue;
             }
+            // 注释只允许以行首第一个字符的 # 开始；行中/前导空白后的 # 不是注释。
             if (c == '#') {
-                Arrays.fill(styles, index, length, COMMENT);
+                // 注释只允许以行首第一个字符的 # 开始；其余 # 之后按普通文本显示，不吞成注释。
+                Arrays.fill(styles, index, length, index == 0 ? COMMENT : PLAIN);
                 break;
             }
             if (c == '"' || c == '\'') {

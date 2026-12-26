@@ -5,6 +5,7 @@ import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.FormattedText;
+import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.PredicateEvaluator;
@@ -506,6 +507,24 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
     /** 调试上下文使用的模拟时钟；输出时间戳按它取得当前刻。 */
     public io.github.bxwbb.simulate.SimulationClock getSimulationClock() {
         return context.clock();
+    }
+
+    /** 当前完整游戏上下文的深拷贝（storage、记分板、模拟时间）；可在暂停/结束时保存。 */
+    public GameContext getGameContext() {
+        synchronized (lock) {
+            requireReadableLocked();
+            return context.snapshot();
+        }
+    }
+
+    /** 在暂停中替换当前调试会话的游戏上下文，后续命令会使用新状态。 */
+    public void loadGameContext(GameContext gameContext) {
+        synchronized (lock) {
+            if (state != DebugState.PAUSED) {
+                throw new IllegalStateException("只能暂停时加载游戏上下文，当前状态：" + state);
+            }
+            context.load(gameContext.copy());
+        }
     }
 
     /** 指定 storage 根标签的深拷贝；不存在时返回空。 */

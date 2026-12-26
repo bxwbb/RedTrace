@@ -17,6 +17,10 @@ import io.github.bxwbb.storage.NbtStorage;
 import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.simulate.GameContext;
+import io.github.bxwbb.simulate.GameRuleType;
+import io.github.bxwbb.simulate.GameRuleValue;
+import io.github.bxwbb.simulate.GameRules;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,10 +31,13 @@ import java.util.Set;
 final class DebugStorageTree {
 
     static final String ROOT_PATH = "$";
+    static final String STORAGE_PATH = ROOT_PATH + "/__storage__";
     static final String SCOREBOARD_PATH = ROOT_PATH + "/__scoreboard__";
+    static final String GAME_RULES_PATH = ROOT_PATH + "/__game_rules__";
+    static final String ENTITIES_PATH = ROOT_PATH + "/__entities__";
 
     private static final DebugStorageTree EMPTY = new DebugStorageTree(new Node(
-            ROOT_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null, List.of()));
+            ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null, List.of()));
 
     /** NBT 标签类型；界面根据它绘制带颜色和类型字符的小徽标。 */
     enum TagType {
@@ -64,36 +71,76 @@ final class DebugStorageTree {
     }
 
     static DebugStorageTree from(NbtStorage storage, Scoreboard scoreboard) {
+        List<Node> rootChildren = new ArrayList<>(storageNodes(storage, ROOT_PATH));
+        if (scoreboard != null && !scoreboard.objectiveNames().isEmpty()) {
+            rootChildren.add(new Node(SCOREBOARD_PATH, EditorLocalization.t("Scoreboard"), TagType.COMPOUND, null,
+                    scoreboardNodes(scoreboard, SCOREBOARD_PATH)));
+        }
+        return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null,
+                List.copyOf(rootChildren)));
+    }
+
+    /** 调试界面树：游戏上下文 -> 存储 / 计分板 / 游戏规则。 */
+    static DebugStorageTree from(GameContext context) {
+        List<Node> rootChildren = new ArrayList<>();
+        rootChildren.add(new Node(STORAGE_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null,
+                storageNodes(context.storage(), STORAGE_PATH)));
+        rootChildren.add(new Node(SCOREBOARD_PATH, EditorLocalization.t("Scoreboard"), TagType.COMPOUND, null,
+                scoreboardNodes(context.scoreboard(), SCOREBOARD_PATH)));
+        List<Node> rules = new ArrayList<>();
+        for (GameRules.Definition definition : GameRules.definitions()) {
+            GameRuleValue value = context.gameRule(definition.name());
+            if (value == null) value = definition.defaultValue();
+            TagType type = value.type() == GameRuleType.BOOLEAN ? TagType.BYTE : TagType.INT;
+            rules.add(new Node(GAME_RULES_PATH + "/" + escapeKey(definition.name()),
+                    definition.name(), type, value.toString(), List.of()));
+        }
+        rootChildren.add(new Node(GAME_RULES_PATH, EditorLocalization.t("Game Rules"), TagType.COMPOUND, null,
+                List.copyOf(rules)));
+        List<Node> entities = new ArrayList<>();
+        List<NbtCompound> entityList = context.entities();
+        for (int i = 0; i < entityList.size(); i++) {
+            String path = ENTITIES_PATH + "/" + i;
+            NbtCompound entity = entityList.get(i);
+            String label = "[" + i + "]";
+            if (entity.get("id") instanceof NbtString id) label += " " + id.value();
+            entities.add(new Node(path, label, TagType.COMPOUND, null, children(path, entity)));
+        }
+        rootChildren.add(new Node(ENTITIES_PATH, EditorLocalization.t("Entities"), TagType.COMPOUND, null,
+                List.copyOf(entities)));
+        return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null,
+                List.copyOf(rootChildren)));
+    }
+
+    private static List<Node> storageNodes(NbtStorage storage, String parentPath) {
         List<String> ids = new ArrayList<>(storage.ids());
         Collections.sort(ids);
         List<Node> storages = new ArrayList<>(ids.size());
         for (String id : ids) {
-            String path = ROOT_PATH + "/" + escapeKey(id);
+            String path = parentPath + "/" + escapeKey(id);
             NbtCompound value = storage.findRoot(id);
             storages.add(new Node(path, id, TagType.COMPOUND, null, children(path, value)));
         }
-        List<Node> rootChildren = new ArrayList<>(storages);
-        if (scoreboard != null && !scoreboard.objectiveNames().isEmpty()) {
-            List<Node> objectives = new ArrayList<>();
-            for (String objective : scoreboard.objectiveNames()) {
-                String objectivePath = SCOREBOARD_PATH + "/" + escapeKey(objective);
-                List<String> holders = new ArrayList<>(scoreboard.holders(objective));
-                Collections.sort(holders);
-                List<Node> scores = new ArrayList<>(holders.size());
-                for (String holder : holders) {
-                    scores.add(new Node(objectivePath + "/" + escapeKey(holder), holder,
-                            TagType.INT, String.valueOf(scoreboard.get(holder, objective)), List.of()));
-                }
-                String criteria = scoreboard.criteria(objective);
-                String label = criteria == null || criteria.isBlank()
-                        ? objective : objective + " [" + criteria + "]";
-                objectives.add(new Node(objectivePath, label, TagType.COMPOUND, null, List.copyOf(scores)));
+        return List.copyOf(storages);
+    }
+
+    private static List<Node> scoreboardNodes(Scoreboard scoreboard, String parentPath) {
+        List<Node> objectives = new ArrayList<>();
+        for (String objective : scoreboard.objectiveNames()) {
+            String objectivePath = parentPath + "/" + escapeKey(objective);
+            List<String> holders = new ArrayList<>(scoreboard.holders(objective));
+            Collections.sort(holders);
+            List<Node> scores = new ArrayList<>(holders.size());
+            for (String holder : holders) {
+                scores.add(new Node(objectivePath + "/" + escapeKey(holder), holder,
+                        TagType.INT, String.valueOf(scoreboard.get(holder, objective)), List.of()));
             }
-        rootChildren.add(new Node(SCOREBOARD_PATH, EditorLocalization.t("Scoreboard"), TagType.COMPOUND, null,
-                    List.copyOf(objectives)));
+            String criteria = scoreboard.criteria(objective);
+            String label = criteria == null || criteria.isBlank()
+                    ? objective : objective + " [" + criteria + "]";
+            objectives.add(new Node(objectivePath, label, TagType.COMPOUND, null, List.copyOf(scores)));
         }
-        return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null,
-                List.copyOf(rootChildren)));
+        return List.copyOf(objectives);
     }
 
     /** 按当前展开集合展开为前序可见行，折叠节点的整棵子树不会出现。 */

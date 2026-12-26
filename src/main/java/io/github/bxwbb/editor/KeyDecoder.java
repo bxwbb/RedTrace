@@ -140,11 +140,35 @@ public final class KeyDecoder {
             case 'H' -> KeyEvent.special(KeyEvent.Kind.HOME);
             case 'F' -> KeyEvent.special(KeyEvent.Kind.END);
             case '~' -> decodeTilde(parameters.toString());
+            case 'u' -> decodeCsiU(parameters.toString());
             default -> KeyEvent.special(KeyEvent.Kind.UNKNOWN);
         };
     }
 
+    /** Kitty/xterm 扩展键：Ctrl+Enter 常见编码为 CSI 13;5u。 */
+    private static KeyEvent decodeCsiU(String parameters) {
+        String[] parts = parameters.split(";");
+        try {
+            int key = Integer.parseInt(parts[0]);
+            int modifier = parts.length > 1 ? Integer.parseInt(parts[1]) : 1;
+            if (key == 13 && (modifier & 4) != 0) return KeyEvent.ctrlEnter();
+        } catch (NumberFormatException ignored) {
+            // fall through to unknown
+        }
+        return KeyEvent.special(KeyEvent.Kind.UNKNOWN);
+    }
+
     private static KeyEvent decodeTilde(String parameters) {
+        String[] parts = parameters.split(";");
+        if (parts.length >= 3) {
+            try {
+                int key = Integer.parseInt(parts[2]);
+                int modifier = Integer.parseInt(parts[1]);
+                if (key == 13 && (modifier & 4) != 0) return KeyEvent.ctrlEnter();
+            } catch (NumberFormatException ignored) {
+                // fall through to legacy mapping
+            }
+        }
         int separator = parameters.indexOf(';');
         String primary = separator >= 0 ? parameters.substring(0, separator) : parameters;
         int number;
