@@ -507,6 +507,13 @@ RedTrace provides an in-memory scoreboard subset:
 
 `scoreboard players` accepts literal fake-player holders and target selectors (resolved to entity holders); teams, display/enable/disable and reading objectives as NBT/data are not.
 
+`scoreboard objectives add <objective> <criteria> [<displayName>]` validates:
+
+- `<objective>` is one whitespace-free token using `- + . _ A-Z a-z 0-9`
+- `<criteria>` accepts `dummy`, `trigger`, `deathCount`, `playerKillCount`, `totalKillCount`, `health`, `xp`, `level`, `food`, `air`, `armor`, and statistics compounds such as `minecraft.mined:minecraft.oak_log` / `minecraft.killed_by:minecraft.zombie`. `teamkill.<color>` and `killedByTeam.<color>` are syntax-checked with TODO markers; team-event scoring is not simulated
+- optional `<displayName>` is a text component (JSON/SNBT object, array or string), stored as raw component text and persisted in context JSON under `scoreboard.displayNames`; display slots such as sidebars are still not simulated
+- duplicate objectives, invalid names/criteria/display components fail with command errors; non-dummy criteria are validated/stored only and do not auto-update from game events
+
 ### `compute`
 
 `compute default integer|float <provider> [scale]` evaluates a numeric provider and returns its integer result. Float results are scaled when provided, floored and clamped to the 32-bit integer range. Integer values reject a scale.
@@ -648,6 +655,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Completed `scoreboard objectives add <objective> <criteria> [<displayName>]`: objective names accept `-+._A-Za-z0-9`, simple/statistics/team criteria are validated, and an optional text-component display name is parsed and persisted; non-dummy and team criteria behavior is not simulated yet.
 - Added `/tag <targets> add|remove|list [<name>]`: directly edits the current game context entities' NBT `Tags` list, supporting multiple targets, duplicate-free add, the 1024-tag per-entity limit, removing empty `Tags` fields and listing tags; changes are visible to selectors, context saves and the debug tree.
 
 ### v1.1.2

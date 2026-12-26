@@ -104,6 +104,14 @@ public final class GameContextFiles {
                         scoreboard.addObjective(name, string.value());
                     }
                 }
+                NbtTag displayNamesValue = scoreboardCompound.get("displayNames");
+                if (displayNamesValue instanceof NbtCompound displayNames) {
+                    for (String name : displayNames.keys()) {
+                        if (displayNames.get(name) instanceof NbtString string && scoreboard.hasObjective(name)) {
+                            scoreboard.setDisplayName(name, string.value());
+                        }
+                    }
+                }
                 NbtTag scoresValue = scoreboardCompound.get("scores");
                 if (scoresValue instanceof NbtList scores) {
                     for (int i = 0; i < scores.size(); i++) {
@@ -190,6 +198,17 @@ public final class GameContextFiles {
                     .append(quote(String.valueOf(context.scoreboard().criteria(objective))));
         }
         if (!objectives.isEmpty()) json.append("\n    ");
+        json.append("},\n");
+        json.append("    \"displayNames\": {");
+        boolean firstDisplayName = true;
+        for (String objective : objectives) {
+            String displayName = context.scoreboard().displayName(objective);
+            if (displayName == null) continue;
+            json.append(firstDisplayName ? "\n" : ",\n");
+            firstDisplayName = false;
+            json.append("      ").append(quote(objective)).append(": ").append(quote(displayName));
+        }
+        if (!firstDisplayName) json.append("\n    ");
         json.append("},\n");
         json.append("    \"scores\": [");
         boolean first = true;

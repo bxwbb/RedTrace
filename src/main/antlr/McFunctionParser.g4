@@ -16,6 +16,13 @@ options { tokenVocab = McFunctionLexer; }
             return false;
         }
     }
+
+    /** 相邻 token 之间不能有空白；用于 foo.bar、name:path 这类单个记分项参数。 */
+    private boolean adjacentTokens() {
+        org.antlr.v4.runtime.Token previous = _input.LT(-1);
+        org.antlr.v4.runtime.Token next = _input.LT(1);
+        return previous != null && next != null && previous.getStopIndex() + 1 == next.getStartIndex();
+    }
 }
 
 // ==================== 顶层 ====================
@@ -180,11 +187,26 @@ com_scoreboard
     ;
 
 scoreArg
-    : name | NUMBER | STRING
+    : compoundName
+    | dotName
+    | snbt
+    | name | NUMBER | STRING
     | SELECTOR
     | OP_SET | OP_LT | OP_LE | OP_GT | OP_GE
     | OP_ADD_ASSIGN | OP_SUB_ASSIGN | OP_MUL_ASSIGN | OP_DIV_ASSIGN | OP_MOD_ASSIGN | OP_SWAP
     | STAR
+    ;
+
+// 记分项名称/统计准则/资源位置：foo.bar、minecraft.mined:minecraft.oak_log...
+compoundName
+    : (name | NUMBER)
+      ( {adjacentTokens()}? (DOT | COLON | SLASH) {adjacentTokens()}? (name | NUMBER) )*
+    ;
+
+// 允许 . 开头的记分项名称（Minecraft 准则/记分项名允许的字符集包含前导点）
+dotName
+    : DOT {adjacentTokens()}? (name | NUMBER)
+      ( {adjacentTokens()}? (DOT | COLON | SLASH) {adjacentTokens()}? (name | NUMBER) )*
     ;
 
 condition

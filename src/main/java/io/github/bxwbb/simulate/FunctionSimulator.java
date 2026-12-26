@@ -51,6 +51,14 @@ import java.util.regex.Pattern;
 public final class FunctionSimulator {
 
     private static final Pattern MACRO_PLACEHOLDER = Pattern.compile("\\$\\(([A-Za-z0-9_]+)\\)");
+    private static final Pattern OBJECTIVE_NAME_PATTERN = Pattern.compile("[-+._A-Za-z0-9]+");
+    private static final Pattern STATS_CRITERIA_PATTERN = Pattern.compile(
+            "[A-Za-z0-9_+-]+(?:\\.[A-Za-z0-9_+-]+)+:[A-Za-z0-9_./-]+");
+    private static final Pattern TEAM_CRITERIA_PATTERN = Pattern.compile(
+            "(?:teamkill|killedByTeam)\\.(?:black|dark_blue|dark_green|dark_aqua|dark_red|dark_purple|gold|gray|dark_gray|blue|green|aqua|red|light_purple|yellow|white)");
+    private static final Set<String> SIMPLE_CRITERIA = Set.of(
+            "dummy", "trigger", "deathCount", "playerKillCount", "totalKillCount",
+            "health", "xp", "level", "food", "air", "armor");
     /** RedTrace 没有真实世界种子，用一个固定的模拟世界种子让 includeWorldSeed 参数有可重复的效果。 */
     private static final long SIMULATED_WORLD_SEED = 0x5245445452414345L;
 
@@ -1221,10 +1229,24 @@ public final class FunctionSimulator {
             String action = args.get(0);
             if (action.equals("add")) {
                 if (args.size() < 3 || args.size() > 4) {
-                    throw new CommandExecutionException("scoreboard objectives add 需要名称和准则");
+                    throw new CommandExecutionException(
+                            "scoreboard objectives add 需要 <objective> <criteria> [<displayName>]");
                 }
                 String name = args.get(1);
-                if (!board.addObjective(name, args.get(2))) {
+                if (!OBJECTIVE_NAME_PATTERN.matcher(name).matches()) {
+                    throw new CommandExecutionException("记分项名称只能包含 -、+、.、_、A-Z、a-z、0-9：" + name);
+                }
+                String criteria = args.get(2);
+                validateObjectiveCriteria(criteria);
+                String displayName = args.size() == 4 ? args.get(3) : null;
+                if (displayName != null) {
+                    try {
+                        SnbtParser.parse(displayName);
+                    } catch (RuntimeException exception) {
+                        throw new CommandExecutionException("记分项显示名不是有效的文本组件：" + displayName);
+                    }
+                }
+                if (!board.addObjective(name, criteria, displayName)) {
                     throw new CommandExecutionException("记分项 " + name + " 已存在");
                 }
                 return CommandResult.success(1);
@@ -1322,8 +1344,22 @@ public final class FunctionSimulator {
                 listener.onData("scoreboard " + holder + " " + objective, new NbtInt(score), call.location());
                 return CommandResult.success(score);
             }
-            default -> throw new CommandExecutionException("不支持的 scoreboard players 子命令：" + action);
+        default -> throw new CommandExecutionException("不支持的 scoreboard players 子命令：" + action);
         }
+    }
+
+    /** 校验 Java 版记分项准则：简单准则、统计复合准则；队伍准则先接受合法颜色并标 TODO。 */
+    private static void validateObjectiveCriteria(String criteria) {
+        if (SIMPLE_CRITERIA.contains(criteria)) return;
+        if (TEAM_CRITERIA_PATTERN.matcher(criteria).matches()) {
+            // TODO: 队伍颜色击杀/被杀事件的自动计分行为尚未模拟，目前只保存准则并接受合法语法。
+            return;
+        }
+        if (STATS_CRITERIA_PATTERN.matcher(criteria).matches()) {
+            // TODO: 统计信息事件（挖掘/击杀/合成等）的自动同步尚未模拟，目前只保存准则。
+            return;
+        }
+        throw new CommandExecutionException("无效的记分板准则：" + criteria);
     }
 
     private List<String> resolveScoreHolders(String raw, CommandCall call) {

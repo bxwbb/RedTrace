@@ -569,6 +569,17 @@ Java 版语法 `tag <targets> add|remove|list [<name>]`：
 - `list`：逐实体输出 `"<实体名或 @e[下标]> has the following tags: <标签列表>"`，返回所有选中实体的标签总数；没有任何标签时失败并返回 0
 - 标签名必须是单个不含空白的字符串；`add <name>` 不会重复添加同名标签
 
+### `scoreboard objectives add`
+
+```text
+scoreboard objectives add <objective> <criteria> [<displayName>]
+```
+
+- `<objective>`：单个不含空白的词，允许字符 `-`、`+`、`.`、`_`、`A-Z`、`a-z`、`0-9`
+- `<criteria>`：接受简单准则 `dummy`、`trigger`、`deathCount`、`playerKillCount`、`totalKillCount`、`health`、`xp`、`level`、`food`、`air`、`armor`，以及统计复合准则（如 `minecraft.mined:minecraft.oak_log`、`minecraft.killed_by:minecraft.zombie`）；`teamkill.<颜色>` 与 `killedByTeam.<颜色>` 仅做语法校验并标 TODO，队伍事件计分尚未模拟
+- `[<displayName>]`：可选文本组件（JSON/SNBT 对象、数组或字符串）；保存原始组件文本并随游戏上下文 JSON 的 `scoreboard.displayNames` 持久化。记分板侧边栏等显示槽位仍不模拟
+- 记分项名称重复、名称字符非法、准则无效或显示名组件无效会产生命令错误；`health`/`xp`/统计准则等目前只校验并保存，不会自动随游戏事件更新分数
+
 ### `gamerule`
 
 ```mcfunction
@@ -795,6 +806,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- `scoreboard objectives add <objective> <criteria> [<displayName>]` 完整化：目标名支持 `-+._A-Za-z0-9`，校验简单/统计/队伍准则，解析并持久化可选文本组件显示名；非 dummy 准则与队伍准则行为暂不模拟。
 - 新增 `/tag <targets> add|remove|list [<name>]` 命令：直接修改当前游戏上下文实体 NBT 的 `Tags` 列表，支持多目标、去重新增、每实体 1024 标签上限、移除空列表字段和标签列表输出，修改会反映到选择器、上下文保存和调试树。
 
 ### v1.1.2

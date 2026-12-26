@@ -8,6 +8,7 @@ import java.util.Map;
 /** 纯内存记分板：仅模拟 dummy 风格的分数读写、关系判断和 operation。 */
 public final class Scoreboard {
     private final Map<String, String> objectives = new LinkedHashMap<>();
+    private final Map<String, String> displayNames = new LinkedHashMap<>();
     private final Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
 
     public boolean hasObjective(String objective) {
@@ -15,17 +16,37 @@ public final class Scoreboard {
     }
 
     public boolean addObjective(String name, String criteria) {
-        return objectives.putIfAbsent(name, criteria) == null;
+        return addObjective(name, criteria, null);
+    }
+
+    public boolean addObjective(String name, String criteria, String displayName) {
+        if (objectives.putIfAbsent(name, criteria) != null) return false;
+        if (displayName != null) displayNames.put(name, displayName);
+        return true;
     }
 
     public boolean removeObjective(String name) {
         if (objectives.remove(name) == null) return false;
+        displayNames.remove(name);
         for (Map<String, Integer> holder : scores.values()) holder.remove(name);
         return true;
     }
 
     public String criteria(String objective) {
         return objectives.get(objective);
+    }
+
+    /** 可选文本组件显示名（保存原始组件文本）；未设置时为 null。 */
+    public String displayName(String objective) {
+        return displayNames.get(objective);
+    }
+
+    public void setDisplayName(String objective, String displayName) {
+        if (!objectives.containsKey(objective)) {
+            throw new CommandExecutionException("记分项 " + objective + " 不存在");
+        }
+        if (displayName == null) displayNames.remove(objective);
+        else displayNames.put(objective, displayName);
     }
 
     public List<String> objectiveNames() {
@@ -62,6 +83,7 @@ public final class Scoreboard {
     public Scoreboard copy() {
         Scoreboard copy = new Scoreboard();
         copy.objectives.putAll(objectives);
+        copy.displayNames.putAll(displayNames);
         for (Map.Entry<String, Map<String, Integer>> entry : scores.entrySet()) {
             copy.scores.put(entry.getKey(), new LinkedHashMap<>(entry.getValue()));
         }
