@@ -1278,11 +1278,11 @@ public final class EmacsSession {
         if (returnCommand) {
             if (result.error() == null) {
                 if (!result.hasResult()) {
-                    summary.add(EditorLocalization.t("返回完成（无返回值）"));
+                    summary.add(EditorLocalization.t("Return completed (no value)"));
                 } else if (result.success()) {
-                    summary.add(EditorLocalization.t("返回 %d", result.result()));
+                    summary.add(EditorLocalization.t("Return %d", result.result()));
                 } else {
-                    summary.add(EditorLocalization.t("返回失败（结果 0）"));
+                    summary.add(EditorLocalization.t("Return failed (result 0)"));
                 }
             }
         } else if (functionCall) {
@@ -1290,11 +1290,11 @@ public final class EmacsSession {
                 String[] tokens = command.split("\\s+");
                 String functionId = tokens.length > 1 ? tokens[1] : "?";
                 if (!result.hasResult()) {
-                    summary.add(EditorLocalization.t("调用函数 %s（无返回值）", functionId));
+                    summary.add(EditorLocalization.t("Call function %s (no return value)", functionId));
                 } else if (result.success()) {
-                    summary.add(EditorLocalization.t("调用函数 %s（返回 %d）", functionId, result.result()));
+                    summary.add(EditorLocalization.t("Call function %s (returned %d)", functionId, result.result()));
                 } else {
-                    summary.add(EditorLocalization.t("调用函数 %s（失败，结果 %d）",
+                    summary.add(EditorLocalization.t("Call function %s (failed, result %d)",
                             functionId, result.result()));
                 }
             }
@@ -1302,8 +1302,8 @@ public final class EmacsSession {
             if (!storageChanges.isEmpty()) {
                 summary.addAll(storageChanges);
             } else if (result.error() == null) {
-                summary.add(result.success() ? EditorLocalization.t("数据无变化")
-                        : EditorLocalization.t("条件不成立，未执行"));
+                summary.add(result.success() ? EditorLocalization.t("No data changes")
+                        : EditorLocalization.t("Condition not met; not executed"));
             }
         } else if (command.startsWith("execute")) {
             if (!storageChanges.isEmpty()) {
@@ -1311,12 +1311,12 @@ public final class EmacsSession {
             }
             if (result.error() == null && !result.success() && summary.isEmpty()) {
                 summary.add(result.conditionFalseResult()
-                        ? EditorLocalization.t("条件不成立，未执行")
-                        : EditorLocalization.t("执行失败（结果 0）"));
+                        ? EditorLocalization.t("Condition not met; not executed")
+                        : EditorLocalization.t("Execution failed (result 0)"));
             } else if (result.error() == null && result.success() && summary.isEmpty()) {
                 summary.add(result.hasResult()
-                        ? EditorLocalization.t("执行成功（结果 %d）", result.result())
-                        : EditorLocalization.t("执行完成（无返回值）"));
+                        ? EditorLocalization.t("Execution succeeded (result %d)", result.result())
+                        : EditorLocalization.t("Execution completed (Void)"));
             }
         } else {
             if (!storageChanges.isEmpty()) {
@@ -1324,19 +1324,19 @@ public final class EmacsSession {
             }
             if (result.error() == null && summary.isEmpty()) {
                 if (result.conditionFalseResult()) {
-                    summary.add(EditorLocalization.t("条件不成立，未执行"));
+                    summary.add(EditorLocalization.t("Condition not met; not executed"));
                 } else if (!result.success()) {
-                    summary.add(EditorLocalization.t("执行失败（结果 0）"));
+                    summary.add(EditorLocalization.t("Execution failed (result 0)"));
                 } else {
                     summary.add(result.hasResult()
-                            ? EditorLocalization.t("执行成功（结果 %d）", result.result())
-                            : EditorLocalization.t("执行完成（无返回值）"));
+                            ? EditorLocalization.t("Execution succeeded (result %d)", result.result())
+                            : EditorLocalization.t("Execution completed (Void)"));
                 }
             }
         }
         if (summary.isEmpty()) {
             summary.add(result.error() != null ? "[错误] " + result.error()
-                    : EditorLocalization.t("执行完成"));
+                    : EditorLocalization.t("Execution completed"));
         }
         Path source = resolveDebugSource(call.location().source());
         if (source != null && call.location().line() > 0) {
@@ -1898,7 +1898,7 @@ public final class EmacsSession {
         window.leftColumn = 0;
         debugHighlightLine = lineIndex;
         SourceLineKey key = new SourceLineKey(window.buffer.path().orElseThrow(), lineIndex);
-        debugLineSummaries.put(key, List.of(EditorLocalization.t("execute 条件预演（只读，尚未执行）")));
+        debugLineSummaries.put(key, List.of(EditorLocalization.t("execute condition preview (read-only, not executed yet)")));
         debugLineExecuteTraces.put(key, traces);
         rebuildDebugStorageTree();
         ensureCursorVisible(window);

@@ -827,6 +827,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 统一本地化键为英文源键：将调试摘要中 13 个中文键（如 `返回完成（无返回值）`、`条件不成立，未执行`）改为对应英文 key，更新全部代码调用点；中英文 JSON 键集合保持一致，并修正英文 `Save failed: %s` 中混入的中文。
 - 新增 Emacs 风格标记/剪贴：`C-SPC` 设置 mark、`C-x h` 选中整个缓冲区、`M-w` 复制 region、`C-w` 剪切可编辑 region、`C-y` 粘贴多行文本；从只读输出窗口复制得到逻辑纯文本而非终端 ANSI 内容，并尽量同步系统剪贴板；激活 mark 时 mode line 显示 `[MARK]`，`C-g` 取消。
 - 完善记分板持有者语义：`set`/`add`/`remove`/`reset` 的复数 `<targets>` 支持多个选择器目标及 `*`（所有被追踪持有者）；单数 `<target>` 的 `get`/`operation` 只允许 1 个持有者且拒绝 `*`。
 - `scoreboard players set <targets> <objective> <score>`：支持选择器匹配多个实体并逐个设分、带点 objective 名称与 32 位分数校验，并加入专属高亮（目标、objective、分数分色，目标名中的 `run` 不再误判）。

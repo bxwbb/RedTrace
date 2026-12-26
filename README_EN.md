@@ -672,6 +672,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Normalized localization keys to English source keys: converted 13 Chinese keys used by debug summaries (e.g. `返回完成（无返回值）`, `条件不成立，未执行`) to their English keys and updated every call site; both language files now share the same key set, and the Chinese phrase mixed into the English `Save failed: %s` value was corrected.
 - Added Emacs-style mark/clipboard commands: `C-SPC` sets mark, `C-x h` marks the whole buffer, `M-w` copies the region, `C-w` kills an editable region and `C-y` yanks multi-line text. Copy from read-only output buffers yields logical plain text rather than terminal ANSI content and best-effort mirrors the system clipboard; an active mark shows `[MARK]` in the mode line and `C-g` cancels it.
 - Refined score-holder semantics: plural `<targets>` on `set`/`add`/`remove`/`reset` accepts multiple selector targets and `*` (all tracked holders), while singular `<target>` commands `get`/`operation` accept exactly one holder and reject `*`.
 - `scoreboard players set <targets> <objective> <score>`: selectors may match multiple entities and set every selected target, dotted objective names and 32-bit score validation are supported, and dedicated highlighting colors target/objective/score so `run` inside an objective name is not misclassified.
