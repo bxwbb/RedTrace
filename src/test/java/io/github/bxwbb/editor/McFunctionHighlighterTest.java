@@ -53,6 +53,23 @@ class McFunctionHighlighterTest {
         assertStyle(styles, line, "\"#FF0000\"", 0, McFunctionHighlighter.STRING);
     }
 
+    @Test
+    void highlightsScoreboardPlayersSetForms() {
+        String line = "scoreboard players set @a[type=player] vmr.run -12";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "players", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "set", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@a[type=player]", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
+        assertEquals(McFunctionHighlighter.OBJECTIVE, styles[line.indexOf("run")],
+                "vmr.run 中的 run 属于 scoreboard objective 名称");
+        assertStyle(styles, line, "-12", 0, McFunctionHighlighter.NUMBER);
+        String literal = "scoreboard players set Alex points 42";
+        assertStyle(McFunctionHighlighter.highlight(literal), literal, "Alex", 0,
+                McFunctionHighlighter.OBJECTIVE);
+    }
+
     private static void assertStyle(int[] styles, String line, String token, int fromIndex, int expected) {
         int start = line.indexOf(token, fromIndex);
         assertTrue(start >= 0, "测试文本中找不到 token: " + token);

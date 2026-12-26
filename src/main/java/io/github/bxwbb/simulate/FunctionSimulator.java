@@ -1315,6 +1315,15 @@ public final class FunctionSimulator {
         if (!board.hasObjective(objective)) {
             throw new CommandExecutionException("记分项 " + objective + " 不存在");
         }
+        if (action.equals("set")) {
+            if (args.size() != 4) {
+                throw new CommandExecutionException("scoreboard players set 需要 <targets> <objective> <score>");
+            }
+            int operand = parseScoreInt(args.get(3));
+            List<String> holders = resolveScoreHolders(args.get(1), call);
+            for (String holder : holders) board.set(holder, objective, operand);
+            return CommandResult.success(1);
+        }
         if (action.equals("reset")) {
             List<String> holders = resolveScoreHolders(args.get(1), call);
             for (String holder : holders) board.reset(holder, objective);
@@ -1322,14 +1331,13 @@ public final class FunctionSimulator {
         }
         String holder = resolveSingleScoreHolder(args.get(1), call);
         switch (action) {
-            case "set", "add", "remove" -> {
+            case "add", "remove" -> {
                 if (args.size() != 4) {
                     throw new CommandExecutionException("scoreboard players " + action + " 需要整数分数");
                 }
                 int operand = parseScoreInt(args.get(3));
                 int current = board.get(holder, objective) == null ? 0 : board.get(holder, objective);
                 int value = switch (action) {
-                    case "set" -> operand;
                     case "add" -> clampScore((long) current + operand);
                     default -> clampScore((long) current - operand);
                 };

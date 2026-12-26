@@ -44,6 +44,7 @@ final class McFunctionHighlighter {
     static int[] highlight(String line) {
         int[] styles = new int[line.length()];
         if (highlightScoreboardObjectiveAdd(line, styles)) return styles;
+        if (highlightScoreboardPlayersSet(line, styles)) return styles;
         int length = line.length();
         int index = 0;
         boolean atCommandStart = true;
@@ -223,6 +224,44 @@ final class McFunctionHighlighter {
     private static int skipSpaces(String line, int index) {
         while (index < line.length() && Character.isWhitespace(line.charAt(index))) index++;
         return index;
+    }
+
+    /** `scoreboard players set <targets> <objective> <score>` 的专属着色。 */
+    private static boolean highlightScoreboardPlayersSet(String line, int[] styles) {
+        int index = skipSpaces(line, 0);
+        int start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("scoreboard")) return false;
+        int commandEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("players")) return false;
+        int playersEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("set")) return false;
+        int setEnd = index;
+        Arrays.fill(styles, 0, commandEnd, COMMAND);
+        Arrays.fill(styles, skipSpaces(line, commandEnd), playersEnd, KEYWORD);
+        Arrays.fill(styles, skipSpaces(line, playersEnd), setEnd, KEYWORD);
+        index = skipSpaces(line, setEnd);
+        int targetStart = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index == targetStart) return false;
+        String target = line.substring(targetStart, index);
+        Arrays.fill(styles, targetStart, index, target.startsWith("@") ? SELECTOR : OBJECTIVE);
+        index = skipSpaces(line, index);
+        int objectiveStart = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index == objectiveStart) return true;
+        Arrays.fill(styles, objectiveStart, index, OBJECTIVE);
+        index = skipSpaces(line, index);
+        int scoreStart = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index > scoreStart) Arrays.fill(styles, scoreStart, index, NUMBER);
+        return true;
     }
 
     private static int scanString(String line, int start, char quote) {

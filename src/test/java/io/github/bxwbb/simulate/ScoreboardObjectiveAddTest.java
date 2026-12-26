@@ -28,9 +28,12 @@ class ScoreboardObjectiveAddTest {
     }
 
     private Run run(String source) throws IOException {
+        return run(new MinecraftContext(), source);
+    }
+
+    private Run run(MinecraftContext context, String source) throws IOException {
         Path file = Files.createTempFile(tempDir, "objective-", ".mcfunction");
         Files.writeString(file, source, StandardCharsets.UTF_8);
-        MinecraftContext context = new MinecraftContext();
         Recorder recorder = new Recorder();
         FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder,
                 SimulationOptions.defaults());
@@ -94,5 +97,55 @@ class ScoreboardObjectiveAddTest {
         assertTrue(run.recorder().errors.get(1).contains("准则"), run.recorder().errors.get(1));
         assertTrue(run.recorder().errors.get(2).contains("准则"), run.recorder().errors.get(2));
         assertTrue(run.recorder().errors.get(3).contains("已存在"), run.recorder().errors.get(3));
+    }
+
+    @Test
+    void playersSetAppliesAllSelectedTargetsAndAcceptsQualifiedObjectiveName() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (io.github.bxwbb.storage.NbtCompound) io.github.bxwbb.parser.SnbtParser.parse(
+                        "{id:\"minecraft:player\",CustomName:\"Alice\",UUID:[I;1,0,0,0]}"),
+                (io.github.bxwbb.storage.NbtCompound) io.github.bxwbb.parser.SnbtParser.parse(
+                        "{id:\"minecraft:player\",CustomName:\"Bob\",UUID:[I;2,0,0,0]}"),
+                (io.github.bxwbb.storage.NbtCompound) io.github.bxwbb.parser.SnbtParser.parse(
+                        "{id:\"minecraft:pig\",UUID:[I;3,0,0,0]}")));
+        Run run = run(context, """
+                scoreboard objectives add points dummy
+                scoreboard objectives add vmr.run dummy
+                scoreboard players set @a points 7
+                scoreboard players set @e[type=pig] vmr.run -12
+                scoreboard players set Alex points 3
+                """);
+        assertEquals(List.of(), run.recorder().errors);
+        Scoreboard board = run.context().scoreboard();
+        for (TargetSelector.Target target : TargetSelector.select("@a", context.entities(),
+                TargetSelector.Source.ORIGIN)) {
+            assertEquals(7, board.get(FunctionSimulator.scoreHolderKey(target), "points"),
+                    "players set @a 应设置所有匹配玩家，而不是只允许一个目标");
+        }
+        for (TargetSelector.Target target : TargetSelector.select("@e[type=pig]", context.entities(),
+                TargetSelector.Source.ORIGIN)) {
+            assertEquals(-12, board.get(FunctionSimulator.scoreHolderKey(target), "vmr.run"));
+        }
+        assertEquals(3, board.get("Alex", "points"));
+        for (int i = 2; i <= 4; i++) {
+            assertTrue(run.recorder().results.get(i).success());
+            assertEquals(1, run.recorder().results.get(i).result());
+        }
+    }
+
+    @Test
+    void playersSetRejectsOutOfRangeScoreAndMissingObjective() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of((io.github.bxwbb.storage.NbtCompound) io.github.bxwbb.parser.SnbtParser.parse(
+                "{id:\"minecraft:player\",UUID:[I;1,0,0,0]}")));
+        Run run = run(context, """
+                scoreboard objectives add points dummy
+                scoreboard players set @a points 2147483648
+                scoreboard players set @a missing 1
+                """);
+        assertEquals(2, run.recorder().errors.size(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(0).contains("32 位整数"), run.recorder().errors.get(0));
+        assertTrue(run.recorder().errors.get(1).contains("不存在"), run.recorder().errors.get(1));
     }
 }
