@@ -827,6 +827,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- GitHub Actions 的 `Build JAR` 工作流改为任意 `push` 触发构建（不再限定 `v*` 标签），构建后照常上传 CLI 全量 JAR 和 API JAR 两个 artifact；release job 仍只在 `v*` 标签推送时运行并上传 `release/*.jar` 到 GitHub Release，资源不变。
 - 统一本地化键为英文源键：将调试摘要中 13 个中文键（如 `返回完成（无返回值）`、`条件不成立，未执行`）改为对应英文 key，更新全部代码调用点；中英文 JSON 键集合保持一致，并修正英文 `Save failed: %s` 中混入的中文。
 - 新增 Emacs 风格标记/剪贴：`C-SPC` 设置 mark、`C-x h` 选中整个缓冲区、`M-w` 复制 region、`C-w` 剪切可编辑 region、`C-y` 粘贴多行文本；从只读输出窗口复制得到逻辑纯文本而非终端 ANSI 内容，并尽量同步系统剪贴板；激活 mark 时实际选区显示深灰蓝背景高亮（支持多行、软换行续行、只读输出，保留语法前景色），mode line 同时显示 `[MARK]`，`C-g` 取消。
 - 完善记分板持有者语义：`set`/`add`/`remove`/`reset` 的复数 `<targets>` 支持多个选择器目标及 `*`（所有被追踪持有者）；单数 `<target>` 的 `get`/`operation` 只允许 1 个持有者且拒绝 `*`。
