@@ -54,14 +54,14 @@ Opened E:\...\demo.mcfunction
 上面第二条分隔线实际显示为反显的 **mode line**，最后一条是 **echo area / minibuffer**。借鉴 Vim，当前模式徽标放在上方白底 mode line 的最左端并单独着色：蓝色 `-- NORMAL --`、绿色 `-- DEBUG --`、淡紫 `-- DIRED --`；徽标右侧是选中窗口的反显白底内容（`-:**-` / `-:---`、文件名、位置 `Top/Bot/百分比 L行 C列` 和 `[RW]` / `[RO]`）。未选中窗口的 mode line 改为暗灰色，配色徽标仍保留以区分选中窗口。echo area 只显示消息、前缀按键提示或 minibuffer 输入，且全终端共享一行。普通文本文件和 `*scratch*` 可以编辑和保存；目录列表仍然只读。支持多窗口，但没有撤销或宏。
 
 ```powershell
-# 在真实终端里直接打开文件；省略文件则显示 *RedTrace Welcome* 欢迎页
+# 在真实终端里直接打开文件；省略文件则显示 *RedTrace Menu* 启动菜单
 java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 
 # 帮助和按键列表
 java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
 ```
 
-不指定文件启动时显示只读的 `*RedTrace Welcome*` 欢迎页：顶部是用 [title.txt](src/main/resources/title.txt) 的字符拼出的 RedTrace 标志（去掉无意义空行、保留原有字符对齐），下面显示欢迎语、版本和常用快捷键。`C-x C-f` 直接打开文件；按 `Enter` 进入可编辑的空 `*scratch*` 缓冲区；`C-x C-c` 退出。欢迎页不显示行号 gutter，窄终端会裁剪字符画而不会软换行破坏图案。
+不指定文件启动时显示只读的 `*RedTrace Menu*` 启动菜单：标题 `RedTrace`、版本和字符按钮组成一列居中显示，按钮为 `[ 打开文件… ]`、`[ 新建空白缓冲区 ]`、`[ 退出 RedTrace ]`；用上下方向键或 `C-p`/`C-n` 循环选择，当前项反显并带 `>` 标记，`Enter` 确认，选项多时自动滚动保持选中项可见。`C-x C-f` 也可以直接打开文件，`C-x C-c` 退出。菜单逻辑封装为可复用的 `ChoiceMenu`，后续首次启动选择语言可以复用同一组件；之前的字符欢迎页 `WelcomeScreen` 保留但当前不再作为启动页。
 
 | 按键 | 功能 |
 | --- | --- |
@@ -831,7 +831,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
-- 无文件启动时新增只读的 `*RedTrace Welcome*` 欢迎页：顶部显示从 `title.txt` 读取的字符拼 RedTrace 标志，下面显示欢迎语、版本和常用快捷键；无行号 gutter，窄终端裁剪字符画而不软换行；`C-x C-f` 打开文件，`Enter` 进入可编辑的空 `*scratch*` 缓冲区。
+- 新增可复用的字符按钮菜单 `ChoiceMenu`（一列居中、上下方向键/`C-p`/`C-n` 循环选择、当前项反显带 `>`、`Enter` 确认、选项过多自动滚动）；无文件启动页改为 `*RedTrace Menu*`：打开文件… / 新建空白缓冲区 / 退出 RedTrace。之前的 `title.txt` 字符欢迎页组件保留但当前不再作为启动页。
 
 ### v1.2.0-alpha
 

@@ -31,6 +31,7 @@ public final class EditorBuffer {
     private final boolean bom;
     private final boolean readOnly;
     private final boolean welcome;
+    private ChoiceMenu menu;
     private boolean modified;
     private List<FormattedText> formattedLines = List.of();
 
@@ -75,6 +76,23 @@ public final class EditorBuffer {
 
     public boolean isWelcome() {
         return welcome;
+    }
+
+    /** 只读按钮菜单缓冲区：line(i) 是对应按钮的文本，真正的布局由渲染器负责。 */
+    public static EditorBuffer menu(ChoiceMenu menu) {
+        List<String> labels = menu.items().stream().map(ChoiceMenu.Item::label).toList();
+        EditorBuffer buffer = new EditorBuffer(null, "*RedTrace Menu*", labels, false, List.of(),
+                "\n", false, true);
+        buffer.menu = menu;
+        return buffer;
+    }
+
+    public boolean isMenu() {
+        return menu != null;
+    }
+
+    public ChoiceMenu menu() {
+        return menu;
     }
 
     /** 创建一个不绑定文件的只读文本缓冲区，用于模拟运行结果等程序生成的输出。 */

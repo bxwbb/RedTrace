@@ -46,6 +46,10 @@ public final class EmacsRenderer {
     private static final String WHITE_TEXT = "\u001b[38;2;255;255;255m";
     static final String REGION_SELECTION_BG = "\u001b[48;2;88;91;112m";
     private static final String REGION_RESET_BG = "\u001b[49m";
+    private static final String MENU_TITLE_STYLE = "\u001b[1;38;2;137;180;250m";
+    private static final String MENU_TEXT_STYLE = "\u001b[38;2;205;214;244m";
+    private static final String MENU_DIM_STYLE = "\u001b[38;2;127;132;156m";
+    private static final String MENU_SELECTED_STYLE = "\u001b[1;7;38;2;255;255;255m";
     private static final String TAG_ORANGE_STYLE = "\u001b[48;2;230;126;34m" + WHITE_TEXT;
     private static final String TAG_MAGENTA_STYLE = "\u001b[48;2;194;24;150m" + WHITE_TEXT;
     private static final String TAG_DEEP_PURPLE_STYLE = "\u001b[48;2;94;53;177m" + WHITE_TEXT;
@@ -163,7 +167,9 @@ public final class EmacsRenderer {
             cursorRow = selectedPlacement.row()
                     + Math.max(0, Math.min(contentRows - 1, displayRowOffset));
             String selectedLine = selected.buffer.line(selected.lineIndex);
-            int wrapColumn = selected.buffer.isWelcome()
+            int wrapColumn = selected.buffer.isMenu()
+                    ? menuCursorColumn(selected.buffer.menu(), selectedPlacement.columns())
+                    : selected.buffer.isWelcome()
                     ? DisplayWidth.columnAt(selectedLine, selected.charOffset)
                     : wrappedCursorColumn(selectedLine, selected.charOffset,
                             Math.max(1, selectedPlacement.columns() - gutterWidth));
@@ -405,7 +411,7 @@ public final class EmacsRenderer {
     }
 
 private static int lineNumberFieldWidth(EditorWindow window) {
-        if (window.buffer.isDirectoryListing() || window.buffer.isWelcome()) {
+        if (window.buffer.isDirectoryListing() || window.buffer.isWelcome() || window.buffer.isMenu()) {
             return 0;
         }
         int digits = Integer.toString(Math.max(1, window.buffer.lineCount())).length();
@@ -422,15 +428,68 @@ private static int lineNumberFieldWidth(EditorWindow window) {
 
     /** 某逻辑源码行在软换行后占用的基础视觉行数（不含调试摘要/树）。 */
     static int wrappedRowCount(EditorWindow window, int lineIndex) {
-        if (window.buffer.isWelcome()) return 1;
+        if (window.buffer.isWelcome() || window.buffer.isMenu()) return 1;
         int textColumns = Math.max(1, window.viewportColumns - totalGutterWidth(window));
         return wrapSegments(window.buffer.line(lineIndex), textColumns).size();
     }
 
     /** 欢迎页的字符画按逻辑行裁剪显示，不做软换行，避免破坏图案。 */
     private static List<WrapSegment> segmentsFor(EditorWindow window, String text, int textColumns) {
-        if (window.buffer.isWelcome()) return List.of(new WrapSegment(0, text.length()));
+        if (window.buffer.isWelcome() || window.buffer.isMenu()) {
+            return List.of(new WrapSegment(0, text.length()));
+        }
         return wrapSegments(text, textColumns);
+    }
+
+    private static int menuCursorColumn(ChoiceMenu menu, int columns) {
+        int maxLabel = menu.items().stream().mapToInt(item -> DisplayWidth.widthOf(item.label())).max().orElse(0);
+        int buttonWidth = maxLabel + 6; // "> " + "[ " + label + " ]"
+        return Math.max(0, (columns - buttonWidth) / 2) + 2;
+    }
+
+    private static String menuRow(String plain, String style, int columns) {
+        int width = DisplayWidth.widthOf(plain);
+        if (width > columns) return DisplayWidth.renderRange(plain, 0, columns);
+        int left = Math.max(0, (columns - width) / 2);
+        return " ".repeat(left) + style + plain + RESET + " ".repeat(columns - width - left);
+    }
+
+    /** 一列居中的字符按钮菜单；上下选择由模型状态决定，窗口滚动用 topLine 表示首个可见按钮。 */
+    private static Body renderMenuBody(EditorWindow window, int contentRows, int totalColumns) {
+        ChoiceMenu menu = window.buffer.menu();
+        int maxLabel = menu.items().stream().mapToInt(item -> DisplayWidth.widthOf(item.label())).max().orElse(0);
+        int itemSlots = Math.max(1, contentRows - 7);
+        int first = Math.max(0, Math.min(window.topLine, Math.max(0, menu.items().size() - itemSlots)));
+        int visible = Math.min(itemSlots, menu.items().size() - first);
+        int totalRows = 5 + visible + 2;
+        int topPad = first == 0 && totalRows <= contentRows ? (contentRows - totalRows) / 2 : 0;
+        List<String> rows = new ArrayList<>(contentRows);
+        for (int i = 0; i < topPad && rows.size() < contentRows; i++) {
+            rows.add(" ".repeat(totalColumns));
+        }
+        if (rows.size() < contentRows) rows.add(menuRow(menu.title(), MENU_TITLE_STYLE, totalColumns));
+        if (rows.size() < contentRows) rows.add(menuRow(menu.subtitle(), MENU_DIM_STYLE, totalColumns));
+        if (rows.size() < contentRows) rows.add(" ".repeat(totalColumns));
+        if (rows.size() < contentRows) {
+            rows.add(menuRow("─".repeat(Math.min(totalColumns, Math.max(18, maxLabel + 10))),
+                    MENU_DIM_STYLE, totalColumns));
+        }
+        if (rows.size() < contentRows) rows.add(" ".repeat(totalColumns));
+        for (int index = first; index < first + visible && rows.size() < contentRows; index++) {
+            ChoiceMenu.Item item = menu.items().get(index);
+            boolean selected = index == menu.selectedIndex();
+            String marker = selected ? "> " : "  ";
+            String padded = item.label() + " ".repeat(Math.max(0, maxLabel - DisplayWidth.widthOf(item.label())));
+            String plain = marker + "[ " + padded + " ]";
+            rows.add(menuRow(plain, selected ? MENU_SELECTED_STYLE : MENU_TEXT_STYLE, totalColumns));
+        }
+        if (rows.size() < contentRows) rows.add(" ".repeat(totalColumns));
+        if (rows.size() < contentRows) rows.add(menuRow(menu.hint(), MENU_DIM_STYLE, totalColumns));
+        while (rows.size() < contentRows) rows.add(" ".repeat(totalColumns));
+        int selectedRow = Math.max(0, Math.min(contentRows - 1,
+                topPad + 5 + menu.selectedIndex() - first));
+        return new Body(rows.size() == contentRows ? rows : new ArrayList<>(rows.subList(0, contentRows)),
+                selectedRow);
     }
 
     /** 按显示宽度软换行；返回的区间是 UTF-16 下标，空行也占一个视觉行。 */
@@ -484,6 +543,9 @@ private static int lineNumberFieldWidth(EditorWindow window) {
     /** 渲染一个窗口的文本区，带相对行号、软换行、调试摘要和 storage 树。 */
     private static Body renderWindowBody(EmacsSession session, EditorWindow window, int contentRows,
                                          int gutterWidth, int textColumns, int totalColumns) {
+        if (window.buffer.isMenu()) {
+            return renderMenuBody(window, contentRows, totalColumns);
+        }
         List<String> rows = new ArrayList<>(contentRows);
         int cursorRowInBody = 0;
         int bufferLine = window.topLine;

@@ -54,7 +54,7 @@ java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
 ```
 
-Starting without a file shows the read-only `*RedTrace Welcome*` splash page: the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt) appears at the top (meaningless blank lines removed, character alignment preserved), followed by the welcome message, version and common shortcuts. `C-x C-f` opens a file directly; `Enter` switches to an editable empty `*scratch*` buffer; `C-x C-c` quits. The welcome page has no line-number gutter and clips the character art on narrow terminals instead of soft-wrapping it.
+Starting without a file shows the read-only `*RedTrace Menu*` start menu: `RedTrace`, the version and character buttons form one centered column with `[ Open file… ]`, `[ New empty *scratch* buffer ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`, intended for the future first-run language picker; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
 
 ### Game context
 
@@ -676,7 +676,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
-- Added the no-file startup `*RedTrace Welcome*` page: renders the character-based RedTrace logo from `title.txt`, welcome/version text and key hints; no line-number gutter, clips rather than wraps character art on narrow terminals, `C-x C-f` opens a file and `Enter` enters an empty `*scratch*` buffer.
+- Added reusable character-button menu `ChoiceMenu` (one centered column, cyclic Up/Down or `C-p`/`C-n` selection, reverse-video selection with a `>` marker, `Enter` confirmation and automatic scrolling for long lists). The no-file startup page is now `*RedTrace Menu*`: open file… / new empty scratch buffer / quit RedTrace. The earlier `title.txt` welcome component remains but is no longer the startup page.
 
 ### v1.2.0-alpha
 

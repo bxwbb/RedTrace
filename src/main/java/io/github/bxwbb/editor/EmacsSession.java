@@ -531,6 +531,7 @@ public final class EmacsSession {
                 return;
             }
         }
+        if (selected.buffer.isMenu() && handleMenuKey(key)) return;
         switch (key.kind()) {
             case CTRL -> {
                 switch (key.codePoint()) {
@@ -611,13 +612,59 @@ public final class EmacsSession {
         if (selected.buffer.isDirectoryListing()) {
             openCurrentDirectoryEntry();
         } else if (selected.buffer.isWelcome()) {
-            startScratchFromWelcome();
+            startScratchBuffer();
         } else {
             insertNewline();
         }
     }
 
-    private void startScratchFromWelcome() {
+    private boolean handleMenuKey(KeyEvent key) {
+        ChoiceMenu menu = selected.buffer.menu();
+        int delta = 0;
+        if (key.kind() == KeyEvent.Kind.UP || key.isCtrl('p')) delta = -1;
+        else if (key.kind() == KeyEvent.Kind.DOWN || key.isCtrl('n')) delta = 1;
+        if (delta != 0) {
+            menu.move(delta);
+            selected.lineIndex = menu.selectedIndex();
+            selected.charOffset = 0;
+            selected.goalColumn = -1;
+            clearMark();
+            message = "";
+            ensureMenuSelectionVisible(menu);
+            return true;
+        }
+        if (key.kind() == KeyEvent.Kind.ENTER) {
+            activateMenuItem(menu.selected().id());
+            return true;
+        }
+        return false;
+    }
+
+    private void ensureMenuSelectionVisible(ChoiceMenu menu) {
+        int contentRows = Math.max(1, selected.viewportRows - 1);
+        // 菜单渲染：标题/副标题/空行/分隔线/空行（5）+ 底部空行/提示（2）。
+        int itemSlots = Math.max(1, contentRows - 7);
+        int index = menu.selectedIndex();
+        if (index < selected.topLine) selected.topLine = index;
+        if (index >= selected.topLine + itemSlots) selected.topLine = index - itemSlots + 1;
+        selected.topLine = Math.max(0, Math.min(selected.topLine,
+                Math.max(0, menu.items().size() - itemSlots)));
+    }
+
+    private void activateMenuItem(String id) {
+        switch (id) {
+            case "open-file" -> beginFindFileMinibuffer();
+            case "scratch" -> startScratchBuffer();
+            case "quit" -> {
+                terminateActiveDebugSession(false);
+                quitRequested = true;
+                message = EditorLocalization.t("Quit");
+            }
+            default -> message = EditorLocalization.t("Unknown menu action: %s", id);
+        }
+    }
+
+    private void startScratchBuffer() {
         selected.buffer = EditorBuffer.scratch();
         selected.lineIndex = 0;
         selected.charOffset = 0;
