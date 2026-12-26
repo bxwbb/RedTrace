@@ -829,6 +829,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- GitHub Release 正文改为从更新日志生成用户可读的“更新摘要”：按 tag 精确提取 `README.md` 的 `### vX.Y.Z` 段落作为中文摘要，并把 `README_EN.md` 的对应段落折叠为 English summary；关闭 `generate_release_notes`，不再只显示 `Full Changelog` 或文件/提交列表；若 tag 对应的日志段落缺失，release job 直接失败。
 - 新增 Emacs `goto-line`：`M-g g`（也接受 `M-g M-g`）打开“跳转到行”minibuffer，输入 1 起始行号回车后移到行首并滚动可见；空输入用当前行作默认，非法/非正数保留原位并报错，越界夹到最后一行；`C-g`/`Esc` 取消，支持源文件与只读输出缓冲区。
 - 修复记分板隐藏虚拟玩家名 `#name`（如 `#leafdecay_hook`）被 lexer 当非法字符的问题：新增 `HASH_HOLDER` token 并加入 `name`，支持 `scoreboard players` 全部现有子命令中的持有者以及 `execute if/unless score`、`execute store result/success score`；保持行首 `#` 注释优先。
 - 修复 `M-w` 的文本只进入编辑器内部剪贴板、系统剪贴板没有更新的问题：系统剪贴板桥现在保留 AWT owner、对占用重试并回读确认，AWT 不可用时自动回退 Windows PowerShell `Set-Clipboard`（UTF-8）或 `pbcopy`/`wl-copy`/`xclip`/`xsel`；全部失败时命令明确提示仅进入内部剪贴板；`C-y` 的内部剪贴板为空时也会尝试系统剪贴板（含原生回读）。
