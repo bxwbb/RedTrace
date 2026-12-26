@@ -26,7 +26,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -90,6 +92,7 @@ public final class EmacsSession {
     private long hoverPendingSinceMillis;
     private HoverPreview hoverPreview;
     private final List<String> killRing = new ArrayList<>();
+    private final Deque<String> startMenuHistory = new ArrayDeque<>();
     private EditorWindow markWindow;
     private EditorBuffer markBuffer;
     private int markLineIndex = -1;
@@ -653,16 +656,57 @@ public final class EmacsSession {
         switch (id) {
             case "open-file" -> beginFindFileMinibuffer();
             case "scratch" -> startScratchBuffer();
+            case "settings" -> openSubmenu(StartMenus.SETTINGS);
+            case "language" -> openSubmenu(StartMenus.LANGUAGE);
+            case "back" -> menuBack();
             case "quit" -> {
                 terminateActiveDebugSession(false);
                 quitRequested = true;
                 message = EditorLocalization.t("Quit");
             }
-            default -> message = EditorLocalization.t("Unknown menu action: %s", id);
+            default -> {
+                if (id.startsWith("language:")) {
+                    chooseMenuLanguage(id.substring("language:".length()));
+                } else {
+                    message = EditorLocalization.t("Unknown menu action: %s", id);
+                }
+            }
         }
     }
 
+    private void openSubmenu(String screenId) {
+        String current = selected.buffer.menu().id();
+        if (!current.isEmpty()) startMenuHistory.addLast(current);
+        showStartMenu(screenId);
+    }
+
+    private void menuBack() {
+        showStartMenu(startMenuHistory.isEmpty() ? StartMenus.MAIN : startMenuHistory.removeLast());
+    }
+
+    private void chooseMenuLanguage(String language) {
+        if (!EditorLocalization.setLanguage(language)) {
+            message = EditorLocalization.t("Failed to save language setting");
+            return;
+        }
+        // 语言页由设置页进入；切换后回到用新语言重建的设置页。
+        if (!startMenuHistory.isEmpty()) startMenuHistory.removeLast();
+        showStartMenu(StartMenus.SETTINGS);
+    }
+
+    private void showStartMenu(String screenId) {
+        selected.buffer = StartMenus.create(screenId);
+        selected.lineIndex = 0;
+        selected.charOffset = 0;
+        selected.topLine = 0;
+        selected.leftColumn = 0;
+        selected.goalColumn = -1;
+        clearMark();
+        message = "";
+    }
+
     private void startScratchBuffer() {
+        startMenuHistory.clear();
         selected.buffer = EditorBuffer.scratch();
         selected.lineIndex = 0;
         selected.charOffset = 0;

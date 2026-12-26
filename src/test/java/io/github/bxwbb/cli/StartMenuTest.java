@@ -18,7 +18,7 @@ class StartMenuTest {
         EditorBuffer buffer = ConsoleMain.startMenu();
         assertTrue(buffer.isMenu());
         assertEquals("*RedTrace Menu*", buffer.displayName());
-        assertEquals(List.of("open-file", "scratch", "quit"),
+        assertEquals(List.of("open-file", "scratch", "settings", "quit"),
                 buffer.menu().items().stream().map(item -> item.id()).toList());
         assertFalse(buffer.menu().artwork().isEmpty(), "启动菜单应带 title.txt 字符画标题");
         assertTrue(buffer.menu().artwork().stream().anyMatch(line -> line.contains("bh#8@$$$$$'")));

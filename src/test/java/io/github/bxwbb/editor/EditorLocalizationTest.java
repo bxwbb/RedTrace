@@ -110,4 +110,29 @@ class EditorLocalizationTest {
             EditorLocalization.restore(previous);
         }
     }
+
+    @Test
+    void setLanguagePersistsLanguageLineAndKeepsOtherConfigLines() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            Files.writeString(tempDir.resolve("RedTrace.ini"),
+                    "# custom header\nlanguage=zh_cn\nother_setting=keep\n", StandardCharsets.UTF_8);
+            EditorLocalization.initialize(tempDir);
+            assertEquals("zh_cn", EditorLocalization.currentLanguage());
+            assertEquals("已设置标记", EditorLocalization.t("Mark set"));
+
+            assertTrue(EditorLocalization.setLanguage("en_us"));
+            assertEquals("en_us", EditorLocalization.currentLanguage());
+            assertEquals("Mark set", EditorLocalization.t("Mark set"));
+            String config = Files.readString(tempDir.resolve("RedTrace.ini"), StandardCharsets.UTF_8);
+            assertTrue(config.contains("language=en_us"), config);
+            assertTrue(config.contains("other_setting=keep"), config);
+            assertTrue(config.startsWith("# custom header"), config);
+
+            assertFalse(EditorLocalization.setLanguage("not_present"));
+            assertEquals("en_us", EditorLocalization.currentLanguage());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
 }

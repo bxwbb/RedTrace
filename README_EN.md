@@ -54,7 +54,7 @@ java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
 ```
 
-Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a tall enough terminal the top shows the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt), otherwise it falls back to a concise `RedTrace` text title. The version, divider and character buttons are centered in a column with `[ Open file… ]`, `[ New empty *scratch* buffer ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`, intended for the future first-run language picker; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
+Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a tall enough terminal the top shows the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt), otherwise it falls back to a concise `RedTrace` text title. The version, divider and character buttons are centered in a column with `[ Open file… ]`, `[ New empty *scratch* buffer ]`, `[ Settings… ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. “Settings…” contains “Language: …”; the language page offers `简体中文`, `English` and `← Back`, and confirming immediately rebuilds the menu and writes `language=` into `RedTrace.ini` while preserving other config lines. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
 
 ### Game context
 
@@ -676,6 +676,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added “Settings…” → “Language” to the start menu: the language page offers `简体中文` / `English` with the current language marked and a Back item. Confirming immediately retranslates and rebuilds the menus, writes `language=` back to `RedTrace.ini` while preserving other config lines, and reports a save failure if switching fails. Settings and language pages reuse the `ChoiceMenu` character-button menu.
 - Added reusable character-button menu `ChoiceMenu` (one centered column, cyclic Up/Down or `C-p`/`C-n` selection, reverse-video selection with a `>` marker, `Enter` confirmation and automatic scrolling for long lists). The no-file startup page is now `*RedTrace Menu*`, with the character-art RedTrace logo from `title.txt` above the version and buttons on tall terminals (falling back to a text title when space is short); buttons are open file… / new empty scratch buffer / quit RedTrace. The earlier `title.txt` welcome component remains but is no longer the startup page.
 
 ### v1.2.0-alpha

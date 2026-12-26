@@ -1,11 +1,10 @@
 package io.github.bxwbb.cli;
 
 import io.github.bxwbb.editor.EditorBuffer;
-import io.github.bxwbb.editor.ChoiceMenu;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.editor.EmacsSession;
 import io.github.bxwbb.editor.EmacsTerminal;
-import io.github.bxwbb.editor.WelcomeScreen;
+import io.github.bxwbb.editor.StartMenus;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 
@@ -17,7 +16,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -153,16 +151,7 @@ public final class ConsoleMain {
     }
 
     static EditorBuffer startMenu() {
-        ChoiceMenu menu = new ChoiceMenu(
-                WelcomeScreen.titleArt(),
-                "RedTrace",
-                EditorLocalization.t("Minecraft Java Edition 26.3 · RedTrace %s", VERSION),
-                EditorLocalization.t("↑/↓ or C-p/C-n  Select    Enter  Confirm"),
-                List.of(
-                        new ChoiceMenu.Item("open-file", EditorLocalization.t("Open file…")),
-                        new ChoiceMenu.Item("scratch", EditorLocalization.t("New empty *scratch* buffer")),
-                        new ChoiceMenu.Item("quit", EditorLocalization.t("Quit RedTrace"))));
-        return EditorBuffer.menu(menu);
+        return StartMenus.create(StartMenus.MAIN);
     }
 
     /** 以 jar 所在目录为编辑器的配置、语言目录位置；开发时退回当前工作目录。 */

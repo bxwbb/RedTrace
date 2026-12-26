@@ -11,7 +11,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -109,6 +111,52 @@ public final class EditorLocalization {
             // 继续尝试加载已有文件/内置资源
         }
         return loadFromDirectory(directory, language, true);
+    }
+
+    /** 切换当前界面语言并把 language=... 写回 RedTrace.ini（保留其他配置行）。 */
+    public static boolean setLanguage(String language) {
+        Path directory = applicationDirectory;
+        if (directory == null) return false;
+        if (language == null || !SAFE_LANGUAGE.matcher(language).matches()) return false;
+        try {
+            ensureLanguageDirectory(directory);
+            refreshEnglishFallback(directory);
+        } catch (IOException ignored) {
+            // 下面仍会尝试从内置资源加载。
+        }
+        Snapshot before = snapshot();
+        if (!loadFromDirectory(directory, language, true)) return false;
+        try {
+            writeLanguageSetting(directory, language);
+            return true;
+        } catch (IOException exception) {
+            restore(before);
+            return false;
+        }
+    }
+
+    private static void writeLanguageSetting(Path applicationDir, String language) throws IOException {
+        Path config = applicationDir.resolve(CONFIG_FILE);
+        List<String> lines = Files.exists(config)
+                ? new ArrayList<>(Files.readAllLines(config, StandardCharsets.UTF_8))
+                : new ArrayList<>();
+        boolean replaced = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String stripped = lines.get(i).strip();
+            if (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith(";")
+                    || stripped.startsWith("[")) continue;
+            int equals = stripped.indexOf('=');
+            if (equals < 0) continue;
+            if (!stripped.substring(0, equals).strip().equalsIgnoreCase("language")) continue;
+            lines.set(i, "language=" + language);
+            replaced = true;
+            break;
+        }
+        if (!replaced) {
+            if (lines.isEmpty()) lines.add("# RedTrace editor configuration");
+            lines.add("language=" + language);
+        }
+        Files.write(config, lines, StandardCharsets.UTF_8);
     }
 
     private static void refreshEnglishFallback(Path applicationDir) {

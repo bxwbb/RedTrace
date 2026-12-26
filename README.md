@@ -61,7 +61,7 @@ java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
 ```
 
-不指定文件启动时显示只读的 `*RedTrace Menu*` 启动菜单：终端足够高时顶部显示 [title.txt](src/main/resources/title.txt) 的字符拼 RedTrace 标志，否则回退为简洁的 `RedTrace` 文字标题；版本、分隔线和字符按钮成列居中显示，按钮为 `[ 打开文件… ]`、`[ 新建空白缓冲区 ]`、`[ 退出 RedTrace ]`。用上下方向键或 `C-p`/`C-n` 循环选择，当前项反显并带 `>` 标记，`Enter` 确认，选项多时自动滚动保持选中项可见。`C-x C-f` 也可以直接打开文件，`C-x C-c` 退出。菜单逻辑封装为可复用的 `ChoiceMenu`，后续首次启动选择语言可以复用同一组件；之前的字符欢迎页 `WelcomeScreen` 保留但当前不再作为启动页。
+不指定文件启动时显示只读的 `*RedTrace Menu*` 启动菜单：终端足够高时顶部显示 [title.txt](src/main/resources/title.txt) 的字符拼 RedTrace 标志，否则回退为简洁的 `RedTrace` 文字标题；版本、分隔线和字符按钮成列居中显示，按钮为 `[ 打开文件… ]`、`[ 新建空白缓冲区 ]`、`[ 设置… ]`、`[ 退出 RedTrace ]`。用上下方向键或 `C-p`/`C-n` 循环选择，当前项反显并带 `>` 标记，`Enter` 确认，选项多时自动滚动保持选中项可见。进入“设置…”后可选“语言：…”，语言页提供 `简体中文`、`English` 和 `← 返回`；确认后立即重绘菜单并写回 `RedTrace.ini` 的 `language=`（其他配置行保留）。`C-x C-f` 也可以直接打开文件，`C-x C-c` 退出。菜单逻辑封装为可复用的 `ChoiceMenu`；之前的字符欢迎页 `WelcomeScreen` 保留但当前不再作为启动页。
 
 | 按键 | 功能 |
 | --- | --- |
@@ -831,6 +831,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 启动菜单新增“设置…”→“语言”：语言页支持 `简体中文` / `English`（当前项标注、可返回），选择后立即重译并重建菜单，同时把 `language=` 写回 `RedTrace.ini` 且保留其他配置行；语言切换失败会提示保存失败。设置和语言页同样复用 `ChoiceMenu` 的字符按钮菜单。
 - 新增可复用的字符按钮菜单 `ChoiceMenu`（一列居中、上下方向键/`C-p`/`C-n` 循环选择、当前项反显带 `>`、`Enter` 确认、选项过多自动滚动）；无文件启动页改为 `*RedTrace Menu*`，顶部在终端足够高时显示 `title.txt` 字符拼 RedTrace 标志（空间不足回退文字标题），按钮为打开文件… / 新建空白缓冲区 / 退出 RedTrace。之前的 `title.txt` 字符欢迎页组件保留但当前不再作为启动页。
 
 ### v1.2.0-alpha
