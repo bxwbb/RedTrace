@@ -78,4 +78,36 @@ class EditorLocalizationTest {
             EditorLocalization.restore(previous);
         }
     }
+
+    @Test
+    void existingExternalLanguageFilesGetNewBundledKeysWithoutLosingCustomValues() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            Path languageDir = tempDir.resolve("language");
+            Files.createDirectories(languageDir);
+            Files.writeString(languageDir.resolve("zh_cn.json"),
+                    "{\"Only one window\":\"自定义窗口标题\"}", StandardCharsets.UTF_8);
+            Files.writeString(languageDir.resolve("en_us.json"),
+                    "{\"Only one window\":\"Custom English Title\"}", StandardCharsets.UTF_8);
+            Files.writeString(tempDir.resolve("RedTrace.ini"), "language=zh_cn\n", StandardCharsets.UTF_8);
+
+            EditorLocalization.initialize(tempDir);
+            assertEquals("自定义窗口标题", EditorLocalization.t("Only one window"),
+                    "升级补键时不能覆盖用户已有翻译");
+            assertEquals("已设置标记", EditorLocalization.t("Mark set"),
+                    "旧外部 zh_cn.json 缺少的新键必须从内置中文文件补入");
+            String zhJson = Files.readString(languageDir.resolve("zh_cn.json"), StandardCharsets.UTF_8);
+            assertTrue(zhJson.contains("\"Mark set\":  \"已设置标记\""), zhJson.contains("\"Mark set\"") + " / " + zhJson.length());
+            assertTrue(zhJson.contains("自定义窗口标题"));
+            String enJson = Files.readString(languageDir.resolve("en_us.json"), StandardCharsets.UTF_8);
+            assertTrue(enJson.contains("\"Mark set\":  \"Mark set\""));
+            assertTrue(enJson.contains("Custom English Title"));
+
+            assertTrue(EditorLocalization.selectLanguage(tempDir, "en_us"));
+            assertEquals("Mark set", EditorLocalization.t("Mark set"));
+            assertEquals("Custom English Title", EditorLocalization.t("Only one window"));
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
 }

@@ -3,6 +3,7 @@ package io.github.bxwbb.i18n;
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtString;
+import io.github.bxwbb.storage.NbtStrings;
 import io.github.bxwbb.storage.NbtTag;
 
 import java.io.IOException;
@@ -10,7 +11,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -61,6 +61,10 @@ public final class EditorLocalization {
 
     public static String t(String key, Object... arguments) {
         String pattern = current.get(key);
+        if (pattern == null) {
+            Map<String, String> sameLanguageBundled = bundledOrNull(currentLanguage);
+            if (sameLanguageBundled != null) pattern = sameLanguageBundled.get(key);
+        }
         if (pattern == null) {
             pattern = englishFallback.get(key);
             if (pattern == null) pattern = bundled(FALLBACK_LANGUAGE).getOrDefault(key, key);
@@ -122,21 +126,47 @@ public final class EditorLocalization {
 
     private static void ensureLanguageDirectory(Path applicationDir) throws IOException {
         Path languageDir = applicationDir.resolve(LANGUAGE_DIRECTORY);
-        if (Files.isDirectory(languageDir)) return;
-        Files.createDirectories(languageDir);
+        if (!Files.isDirectory(languageDir)) Files.createDirectories(languageDir);
         for (String language : BUNDLED_LANGUAGES) {
-            copyBundledLanguage(languageDir, language);
+            try {
+                mergeBundledLanguage(languageDir, language);
+            } catch (IOException | RuntimeException ignored) {
+                // 无法补写外部语言文件时仍继续启动；t() 会回退到同语言内置资源。
+            }
         }
     }
 
-    private static void copyBundledLanguage(Path languageDir, String language) throws IOException {
+    /** 首次启动复制内置语言；升级后保留已有翻译并补入新增键（已有同名键不覆盖）。 */
+    private static void mergeBundledLanguage(Path languageDir, String language) throws IOException {
         Path target = languageDir.resolve(language + ".json");
-        if (Files.exists(target)) return;
-        try (InputStream input = EditorLocalization.class.getResourceAsStream(
-                "/" + LANGUAGE_DIRECTORY + "/" + language + ".json")) {
-            if (input == null) return;
-            Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
+        Map<String, String> bundled = bundledOrNull(language);
+        if (bundled == null) return;
+        Map<String, String> merged = new LinkedHashMap<>();
+        boolean changed = !Files.exists(target);
+        if (Files.isRegularFile(target)) {
+            try {
+                merged.putAll(readLanguageFile(Files.readString(target, StandardCharsets.UTF_8)));
+            } catch (RuntimeException ignored) {
+                return; // 外部文件损坏时不覆盖用户文件，继续使用现有文件或内置回退。
+            }
         }
+        for (Map.Entry<String, String> entry : bundled.entrySet()) {
+            if (!merged.containsKey(entry.getKey())) {
+                merged.put(entry.getKey(), entry.getValue());
+                changed = true;
+            }
+        }
+        if (!changed) return;
+        StringBuilder json = new StringBuilder("{\n");
+        int index = 0;
+        for (Map.Entry<String, String> entry : merged.entrySet()) {
+            json.append("  ").append(NbtStrings.quote(entry.getKey())).append(":  ")
+                    .append(NbtStrings.quote(entry.getValue()));
+            if (++index < merged.size()) json.append(',');
+            json.append('\n');
+        }
+        json.append("}\n");
+        Files.writeString(target, json.toString(), StandardCharsets.UTF_8);
     }
 
     private static String readOrCreateConfig(Path applicationDir) throws IOException {
