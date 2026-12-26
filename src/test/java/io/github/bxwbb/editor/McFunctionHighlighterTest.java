@@ -36,6 +36,23 @@ class McFunctionHighlighterTest {
                 "tag 的 add 子命令应高亮为关键字");
     }
 
+    @Test
+    void highlightsScoreboardObjectivesAddNameCriteriaAndDisplayName() {
+        String line = "scoreboard objectives add vmr.run minecraft.mined:minecraft.oak_log "
+                + "{\"text\":\"❤ Health\",\"color\":\"#FF0000\"}";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "objectives", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "add", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
+        assertEquals(McFunctionHighlighter.OBJECTIVE, styles[line.indexOf("run")],
+                "名字 vmr.run 中的 run 属于 objective 名称，不应被高亮成 execute 的 run 子命令");
+        assertStyle(styles, line, "minecraft.mined:minecraft.oak_log", 0, McFunctionHighlighter.CRITERIA);
+        assertStyle(styles, line, "\"text\"", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "\"❤ Health\"", 0, McFunctionHighlighter.STRING);
+        assertStyle(styles, line, "\"#FF0000\"", 0, McFunctionHighlighter.STRING);
+    }
+
     private static void assertStyle(int[] styles, String line, String token, int fromIndex, int expected) {
         int start = line.indexOf(token, fromIndex);
         assertTrue(start >= 0, "测试文本中找不到 token: " + token);

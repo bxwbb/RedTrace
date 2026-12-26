@@ -513,6 +513,7 @@ RedTrace provides an in-memory scoreboard subset:
 - `<criteria>` accepts `dummy`, `trigger`, `deathCount`, `playerKillCount`, `totalKillCount`, `health`, `xp`, `level`, `food`, `air`, `armor`, and statistics compounds such as `minecraft.mined:minecraft.oak_log` / `minecraft.killed_by:minecraft.zombie`. `teamkill.<color>` and `killedByTeam.<color>` are syntax-checked with TODO markers; team-event scoring is not simulated
 - optional `<displayName>` is a text component (JSON/SNBT object, array or string), stored as raw component text and persisted in context JSON under `scoreboard.displayNames`; display slots such as sidebars are still not simulated
 - duplicate objectives, invalid names/criteria/display components fail with command errors; non-dummy criteria are validated/stored only and do not auto-update from game events
+- Syntax highlighting: `scoreboard` is command blue, `objectives`/`add` are keyword purple, `<objective>` is bold bright sky blue, `<criteria>` peach, and `[<displayName>]` uses JSON coloring; a name such as `vmr.run` is colored as one objective token and its `run` is no longer mistaken for an execute subcommand keyword
 
 ### `compute`
 
@@ -655,6 +656,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Fixed `scoreboard objectives add vmr.run dummy` highlighting treating `run` as an execute subcommand keyword: `scoreboard objectives add` now has dedicated highlighting with a sky-blue `<objective>`, peach `<criteria>` and JSON-colored optional `<displayName>`.
 - Completed `scoreboard objectives add <objective> <criteria> [<displayName>]`: objective names accept `-+._A-Za-z0-9`, simple/statistics/team criteria are validated, and an optional text-component display name is parsed and persisted; non-dummy and team criteria behavior is not simulated yet.
 - Added `/tag <targets> add|remove|list [<name>]`: directly edits the current game context entities' NBT `Tags` list, supporting multiple targets, duplicate-free add, the 1024-tag per-entity limit, removing empty `Tags` fields and listing tags; changes are visible to selectors, context saves and the debug tree.
 

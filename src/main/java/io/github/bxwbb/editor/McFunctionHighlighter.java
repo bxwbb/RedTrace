@@ -17,6 +17,8 @@ final class McFunctionHighlighter {
     static final int MACRO = 6;
     static final int FUNCTION_NAME = 7;
     static final int SELECTOR = 8;
+    static final int OBJECTIVE = 9;
+    static final int CRITERIA = 10;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
     "scoreboard", "gamerule", "tag");
@@ -41,6 +43,7 @@ final class McFunctionHighlighter {
     /** 返回与 line.length() 等长的样式数组。 */
     static int[] highlight(String line) {
         int[] styles = new int[line.length()];
+        if (highlightScoreboardObjectiveAdd(line, styles)) return styles;
         int length = line.length();
         int index = 0;
         boolean atCommandStart = true;
@@ -177,6 +180,49 @@ final class McFunctionHighlighter {
             index++;
         }
         return styles;
+    }
+
+    /** `scoreboard objectives add <objective> <criteria> [<displayName>]` 使用专属着色。 */
+    private static boolean highlightScoreboardObjectiveAdd(String line, int[] styles) {
+        int index = skipSpaces(line, 0);
+        int start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("scoreboard")) return false;
+        int commandEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("objectives")) return false;
+        int objectivesEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("add")) return false;
+        int addEnd = index;
+        Arrays.fill(styles, 0, commandEnd, COMMAND);
+        Arrays.fill(styles, skipSpaces(line, commandEnd), objectivesEnd, KEYWORD);
+        Arrays.fill(styles, skipSpaces(line, objectivesEnd), addEnd, KEYWORD);
+        index = skipSpaces(line, addEnd);
+        int objectiveStart = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index == objectiveStart) return false;
+        Arrays.fill(styles, objectiveStart, index, OBJECTIVE);
+        index = skipSpaces(line, index);
+        int criteriaStart = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index == criteriaStart) return true;
+        Arrays.fill(styles, criteriaStart, index, CRITERIA);
+        index = skipSpaces(line, index);
+        if (index < line.length()) {
+            int[] componentStyles = JsonTagHighlighter.highlight(line.substring(index));
+            System.arraycopy(componentStyles, 0, styles, index, componentStyles.length);
+        }
+        return true;
+    }
+
+    private static int skipSpaces(String line, int index) {
+        while (index < line.length() && Character.isWhitespace(line.charAt(index))) index++;
+        return index;
     }
 
     private static int scanString(String line, int start, char quote) {
