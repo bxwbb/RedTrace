@@ -610,9 +610,23 @@ public final class EmacsSession {
     private void enterPressed() {
         if (selected.buffer.isDirectoryListing()) {
             openCurrentDirectoryEntry();
+        } else if (selected.buffer.isWelcome()) {
+            startScratchFromWelcome();
         } else {
             insertNewline();
         }
+    }
+
+    private void startScratchFromWelcome() {
+        selected.buffer = EditorBuffer.scratch();
+        selected.lineIndex = 0;
+        selected.charOffset = 0;
+        selected.topLine = 0;
+        selected.leftColumn = 0;
+        selected.goalColumn = -1;
+        clearMark();
+        message = EditorLocalization.t("Scratch buffer");
+        ensureCursorVisible();
     }
 
     private void handleCharacter(int codePoint) {

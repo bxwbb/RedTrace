@@ -162,8 +162,11 @@ public final class EmacsRenderer {
             int displayRowOffset = bodyCursorRows.getOrDefault(selected, session.debugDisplayRowOffset(selected));
             cursorRow = selectedPlacement.row()
                     + Math.max(0, Math.min(contentRows - 1, displayRowOffset));
-            int wrapColumn = wrappedCursorColumn(selected.buffer.line(selected.lineIndex), selected.charOffset,
-                    Math.max(1, selectedPlacement.columns() - gutterWidth));
+            String selectedLine = selected.buffer.line(selected.lineIndex);
+            int wrapColumn = selected.buffer.isWelcome()
+                    ? DisplayWidth.columnAt(selectedLine, selected.charOffset)
+                    : wrappedCursorColumn(selectedLine, selected.charOffset,
+                            Math.max(1, selectedPlacement.columns() - gutterWidth));
             int absoluteColumn = selectedPlacement.column() + gutterWidth + wrapColumn;
             cursorColumn = Math.max(selectedPlacement.column(),
                     Math.min(selectedPlacement.column() + selectedPlacement.columns() - 1, absoluteColumn));
@@ -193,7 +196,7 @@ public final class EmacsRenderer {
         int bufferLine = window.topLine;
         while (localRow < contentRows && bufferLine < buffer.lineCount()) {
             String text = buffer.line(bufferLine);
-            List<WrapSegment> segments = wrapSegments(text, textColumns);
+            List<WrapSegment> segments = segmentsFor(window, text, textColumns);
             int visibleSegments = 0;
             boolean onRegionLine = bufferLine >= region.startLine() && bufferLine <= region.endLine();
             int selectedStart = onRegionLine
@@ -401,8 +404,8 @@ public final class EmacsRenderer {
     private record WrapSegment(int start, int end) {
     }
 
-    private static int lineNumberFieldWidth(EditorWindow window) {
-        if (window.buffer.isDirectoryListing()) {
+private static int lineNumberFieldWidth(EditorWindow window) {
+        if (window.buffer.isDirectoryListing() || window.buffer.isWelcome()) {
             return 0;
         }
         int digits = Integer.toString(Math.max(1, window.buffer.lineCount())).length();
@@ -419,8 +422,15 @@ public final class EmacsRenderer {
 
     /** 某逻辑源码行在软换行后占用的基础视觉行数（不含调试摘要/树）。 */
     static int wrappedRowCount(EditorWindow window, int lineIndex) {
+        if (window.buffer.isWelcome()) return 1;
         int textColumns = Math.max(1, window.viewportColumns - totalGutterWidth(window));
         return wrapSegments(window.buffer.line(lineIndex), textColumns).size();
+    }
+
+    /** 欢迎页的字符画按逻辑行裁剪显示，不做软换行，避免破坏图案。 */
+    private static List<WrapSegment> segmentsFor(EditorWindow window, String text, int textColumns) {
+        if (window.buffer.isWelcome()) return List.of(new WrapSegment(0, text.length()));
+        return wrapSegments(text, textColumns);
     }
 
     /** 按显示宽度软换行；返回的区间是 UTF-16 下标，空行也占一个视觉行。 */
@@ -451,7 +461,7 @@ public final class EmacsRenderer {
     }
 
     private static int cursorWrapRow(EditorWindow window, int textColumns) {
-        List<WrapSegment> segments = wrapSegments(window.buffer.line(window.lineIndex), textColumns);
+        List<WrapSegment> segments = segmentsFor(window, window.buffer.line(window.lineIndex), textColumns);
         for (int i = 0; i < segments.size(); i++) {
             if (window.charOffset < segments.get(i).end() || i == segments.size() - 1) {
                 return i;
@@ -481,7 +491,7 @@ public final class EmacsRenderer {
             String text = window.buffer.line(bufferLine);
             int[] styles = window.buffer.isMcFunction() ? McFunctionHighlighter.highlight(text)
                     : window.buffer.isTagJson() ? JsonTagHighlighter.highlight(text) : null;
-            List<WrapSegment> segments = wrapSegments(text, textColumns);
+            List<WrapSegment> segments = segmentsFor(window, text, textColumns);
             int firstVisualRow = rows.size();
             int visibleSegments = 0;
             for (int segmentIndex = 0; segmentIndex < segments.size() && rows.size() < contentRows; segmentIndex++) {

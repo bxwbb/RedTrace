@@ -4,6 +4,7 @@ import io.github.bxwbb.editor.EditorBuffer;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.editor.EmacsSession;
 import io.github.bxwbb.editor.EmacsTerminal;
+import io.github.bxwbb.editor.WelcomeScreen;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 
@@ -96,7 +97,8 @@ public final class ConsoleMain {
             return 0;
         }
 
-        EmacsSession session = EmacsSession.persistent(EditorBuffer.scratch());
+        EmacsSession session = EmacsSession.persistent(
+                file == null ? WelcomeScreen.create(VERSION) : EditorBuffer.scratch());
         if (file != null) {
             // 打开失败时保留 *scratch*，错误信息显示在 echo area。
             session.openFile(file);

@@ -30,6 +30,7 @@ public final class EditorBuffer {
     private final String lineSeparator;
     private final boolean bom;
     private final boolean readOnly;
+    private final boolean welcome;
     private boolean modified;
     private List<FormattedText> formattedLines = List.of();
 
@@ -45,6 +46,12 @@ public final class EditorBuffer {
 
     private EditorBuffer(Path path, String displayName, List<String> lines, boolean directoryListing,
                          List<Entry> entries, String lineSeparator, boolean bom, boolean readOnly) {
+        this(path, displayName, lines, directoryListing, entries, lineSeparator, bom, readOnly, false);
+    }
+
+    private EditorBuffer(Path path, String displayName, List<String> lines, boolean directoryListing,
+                         List<Entry> entries, String lineSeparator, boolean bom, boolean readOnly,
+                         boolean welcome) {
         this.path = path;
         this.displayName = displayName;
         this.lines = new ArrayList<>(lines);
@@ -53,10 +60,21 @@ public final class EditorBuffer {
         this.lineSeparator = lineSeparator;
         this.bom = bom;
         this.readOnly = readOnly;
+        this.welcome = welcome;
     }
 
     public static EditorBuffer scratch() {
         return new EditorBuffer(null, "*scratch*", List.of(""), false, List.of(), "\n", false);
+    }
+
+    /** 无文件启动时的只读欢迎页，显示由字符拼成的 RedTrace 标志。 */
+    public static EditorBuffer welcome(List<String> lines) {
+        return new EditorBuffer(null, "*RedTrace Welcome*", lines, false, List.of(), "\n",
+                false, true, true);
+    }
+
+    public boolean isWelcome() {
+        return welcome;
     }
 
     /** 创建一个不绑定文件的只读文本缓冲区，用于模拟运行结果等程序生成的输出。 */

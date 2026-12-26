@@ -54,6 +54,8 @@ java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar examples\hello.mcfunction
 java -jar build\libs\RedTrace-1.2.0-alpha-cli-all.jar --help
 ```
 
+Starting without a file shows the read-only `*RedTrace Welcome*` splash page: the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt) appears at the top (meaningless blank lines removed, character alignment preserved), followed by the welcome message, version and common shortcuts. `C-x C-f` opens a file directly; `Enter` switches to an editable empty `*scratch*` buffer; `C-x C-c` quits. The welcome page has no line-number gutter and clips the character art on narrow terminals instead of soft-wrapping it.
+
 ### Game context
 
 The editor uses a `GameContext` record for the game state while functions run:
@@ -674,7 +676,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
-- (No new changes yet.)
+- Added the no-file startup `*RedTrace Welcome*` page: renders the character-based RedTrace logo from `title.txt`, welcome/version text and key hints; no line-number gutter, clips rather than wraps character art on narrow terminals, `C-x C-f` opens a file and `Enter` enters an empty `*scratch*` buffer.
 
 ### v1.2.0-alpha
 
