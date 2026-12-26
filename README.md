@@ -588,10 +588,12 @@ scoreboard players set <targets> <objective> <score>
 ```
 
 - `<targets>`：选择器（如 `@a`、`@e[type=pig]`）可以匹配多个实体，`set` 会逐个设置所有选中实体的分数；也支持单个虚拟玩家/实体名字面量，如 `Alex`、`#test`
+- 复数目标 `*` 表示当前记分板追踪的所有持有者；`set`、`add`、`remove`、`reset` 均支持多目标和 `*`。复数目标操作成功返回 1（`reset` 返回处理数量）
 - `<objective>`：已存在的记分项名称，支持 `vmr.run` 这类带点名称
 - `<score>`：32 位整数（`-2147483648..2147483647`）；越界、非整数或目标记分项不存在会产生命令错误
 - 命令成功返回 1；选择器选中多个实体时仍然只返回 1，不给选中实体返回数量
 - 语法高亮：`scoreboard` 命令蓝、`players`/`set` 关键字紫，`<targets>`（选择器为青绿、名字面量为亮天蓝）、`<objective>` 亮天蓝、`<score>` 桃色
+- 单数 `<target>` 命令（当前实现中的 `get` 与 `operation` 持有者参数）仍只接受 1 个分数持有者；在这些位置 `*` 无效并报错，多个实体命中也会报错
 
 ### `gamerule`
 
@@ -819,6 +821,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 完善记分板持有者语义：`set`/`add`/`remove`/`reset` 的复数 `<targets>` 支持多个选择器目标及 `*`（所有被追踪持有者）；单数 `<target>` 的 `get`/`operation` 只允许 1 个持有者且拒绝 `*`。
 - `scoreboard players set <targets> <objective> <score>`：支持选择器匹配多个实体并逐个设分、带点 objective 名称与 32 位分数校验，并加入专属高亮（目标、objective、分数分色，目标名中的 `run` 不再误判）。
 - 修复 `scoreboard objectives add vmr.run dummy` 中 `run` 被当作 execute 子命令高亮的问题：`scoreboard objectives add` 使用专属高亮，`<objective>` 亮天蓝、`<criteria>` 桃色、可选 `<displayName>` 按 JSON 着色。
 - `scoreboard objectives add <objective> <criteria> [<displayName>]` 完整化：目标名支持 `-+._A-Za-z0-9`，校验简单/统计/队伍准则，解析并持久化可选文本组件显示名；非 dummy 准则与队伍准则行为暂不模拟。

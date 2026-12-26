@@ -518,10 +518,12 @@ RedTrace provides an in-memory scoreboard subset:
 `scoreboard players set <targets> <objective> <score>`:
 
 - `<targets>` may be a selector matching multiple entities (`@a`, `@e[type=pig]`, ...), and every selected entity gets the score; a literal fake-player/entity name such as `Alex` or `#test` is also accepted
+- For plural targets, `*` expands to every score holder currently tracked by the scoreboard; `set`, `add`, `remove` and `reset` support multiple targets and `*`. Plural operations return 1 on success (`reset` returns the number handled)
 - `<objective>` is an existing objective name and supports dotted names such as `vmr.run`
 - `<score>` is a 32-bit integer (`-2147483648..2147483647`); out-of-range/non-integer values or a missing objective produce command errors
 - success returns 1 even when multiple entities are selected
 - highlighting: command blue, `players`/`set` keyword purple, selector targets teal or literal targets sky blue, `<objective>` sky blue and `<score>` peach
+- Singular `<target>` commands (currently the holder parameters of `get` and `operation`) accept exactly one score holder; `*` is invalid there and multiple selector matches are rejected
 
 ### `compute`
 
@@ -664,6 +666,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Refined score-holder semantics: plural `<targets>` on `set`/`add`/`remove`/`reset` accepts multiple selector targets and `*` (all tracked holders), while singular `<target>` commands `get`/`operation` accept exactly one holder and reject `*`.
 - `scoreboard players set <targets> <objective> <score>`: selectors may match multiple entities and set every selected target, dotted objective names and 32-bit score validation are supported, and dedicated highlighting colors target/objective/score so `run` inside an objective name is not misclassified.
 - Fixed `scoreboard objectives add vmr.run dummy` highlighting treating `run` as an execute subcommand keyword: `scoreboard objectives add` now has dedicated highlighting with a sky-blue `<objective>`, peach `<criteria>` and JSON-colored optional `<displayName>`.
 - Completed `scoreboard objectives add <objective> <criteria> [<displayName>]`: objective names accept `-+._A-Za-z0-9`, simple/statistics/team criteria are validated, and an optional text-component display name is parsed and persisted; non-dummy and team criteria behavior is not simulated yet.

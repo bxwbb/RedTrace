@@ -79,6 +79,15 @@ public final class Scoreboard {
         return result;
     }
 
+    /** 当前记分板追踪的全部分数持有者（至少拥有一个分数记录，按首次出现顺序）。 */
+    public List<String> allHolders() {
+        List<String> result = new ArrayList<>();
+        for (Map.Entry<String, Map<String, Integer>> entry : scores.entrySet()) {
+            if (!entry.getValue().isEmpty()) result.add(entry.getKey());
+        }
+        return result;
+    }
+
     /** 深拷贝快照，供调试器在暂停时安全读取。 */
     public Scoreboard copy() {
         Scoreboard copy = new Scoreboard();

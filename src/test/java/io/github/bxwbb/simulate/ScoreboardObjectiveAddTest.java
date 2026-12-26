@@ -148,4 +148,26 @@ class ScoreboardObjectiveAddTest {
         assertTrue(run.recorder().errors.get(0).contains("32 位整数"), run.recorder().errors.get(0));
         assertTrue(run.recorder().errors.get(1).contains("不存在"), run.recorder().errors.get(1));
     }
+
+    @Test
+    void pluralTargetsSupportWildcardWhileSingularGetRejectsIt() throws IOException {
+        Run run = run("""
+                scoreboard objectives add points dummy
+                scoreboard players set Alex points 1
+                scoreboard players set Bob points 2
+                scoreboard players set * points 5
+                scoreboard players set Carol points 0
+                scoreboard players add * points 3
+                scoreboard players remove * points 2
+                scoreboard players get * points
+                scoreboard players operation * points += Alex points
+                """);
+        Scoreboard board = run.context().scoreboard();
+        assertEquals(6, board.get("Alex", "points"));
+        assertEquals(6, board.get("Bob", "points"));
+        assertEquals(1, board.get("Carol", "points"));
+        assertEquals(2, run.recorder().errors.size(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(0).contains("* 无效"), run.recorder().errors.get(0));
+        assertTrue(run.recorder().errors.get(1).contains("* 无效"), run.recorder().errors.get(1));
+    }
 }

@@ -1329,31 +1329,31 @@ public final class FunctionSimulator {
             for (String holder : holders) board.reset(holder, objective);
             return CommandResult.success(holders.size());
         }
-        String holder = resolveSingleScoreHolder(args.get(1), call);
-        switch (action) {
-            case "add", "remove" -> {
-                if (args.size() != 4) {
-                    throw new CommandExecutionException("scoreboard players " + action + " 需要整数分数");
-                }
-                int operand = parseScoreInt(args.get(3));
+        if (action.equals("add") || action.equals("remove")) {
+            if (args.size() != 4) {
+                throw new CommandExecutionException("scoreboard players " + action + " 需要整数分数");
+            }
+            int operand = parseScoreInt(args.get(3));
+            List<String> holders = resolveScoreHolders(args.get(1), call);
+            for (String holder : holders) {
                 int current = board.get(holder, objective) == null ? 0 : board.get(holder, objective);
-                int value = switch (action) {
-                    case "add" -> clampScore((long) current + operand);
-                    default -> clampScore((long) current - operand);
-                };
+                int value = action.equals("add")
+                        ? clampScore((long) current + operand)
+                        : clampScore((long) current - operand);
                 board.set(holder, objective, value);
-                return CommandResult.success(1);
             }
-            case "get" -> {
-                Integer score = board.get(holder, objective);
-                if (score == null) {
-                    throw new CommandExecutionException(holder + " 没有记分项 " + objective + " 的分数");
-                }
-                listener.onData("scoreboard " + holder + " " + objective, new NbtInt(score), call.location());
-                return CommandResult.success(score);
-            }
-        default -> throw new CommandExecutionException("不支持的 scoreboard players 子命令：" + action);
+            return CommandResult.success(1);
         }
+        if (action.equals("get")) {
+            String holder = resolveSingleScoreHolder(args.get(1), call);
+            Integer score = board.get(holder, objective);
+            if (score == null) {
+                throw new CommandExecutionException(holder + " 没有记分项 " + objective + " 的分数");
+            }
+            listener.onData("scoreboard " + holder + " " + objective, new NbtInt(score), call.location());
+            return CommandResult.success(score);
+        }
+        throw new CommandExecutionException("不支持的 scoreboard players 子命令：" + action);
     }
 
     /** 校验 Java 版记分项准则：简单准则、统计复合准则；队伍准则先接受合法颜色并标 TODO。 */
@@ -1371,6 +1371,11 @@ public final class FunctionSimulator {
     }
 
     private List<String> resolveScoreHolders(String raw, CommandCall call) {
+        if ("*".equals(raw)) {
+            List<String> all = context.scoreboard().allHolders();
+            if (all.isEmpty()) throw new CommandExecutionException("没有可操作的分数持有者：*");
+            return all;
+        }
         if (!TargetSelector.isSelector(raw)) return List.of(raw);
         List<String> keys = new ArrayList<>();
         for (TargetSelector.Target target : requireTargets(raw, call)) keys.add(scoreHolderKey(target));
@@ -1378,6 +1383,9 @@ public final class FunctionSimulator {
     }
 
     private String resolveSingleScoreHolder(String raw, CommandCall call) {
+        if ("*".equals(raw)) {
+            throw new CommandExecutionException("Java 版该分数持有者命令只允许指定一个持有者，* 无效");
+        }
         List<String> holders = resolveScoreHolders(raw, call);
         if (holders.isEmpty()) throw new CommandExecutionException("目标选择器没有选中任何实体：" + raw);
         if (holders.size() != 1) {
