@@ -1,0 +1,97 @@
+name: Publish Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find successful build for tagged commit
+        id: find-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          for attempt in $(seq 1 36); do
+            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
+              --commit "$COMMIT" --limit 10 --json databaseId,status,conclusion)
+            run_id=$(echo "$runs" | jq -r \
+              'map(select(.status == "completed" and .conclusion == "success"))[0].databaseId // empty')
+            if [ -n "$run_id" ]; then
+              echo "Using successful Build JAR run $run_id for $COMMIT"
+              echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            count=$(echo "$runs" | jq 'length')
+            if [ "$count" -gt 0 ]; then
+              active=$(echo "$runs" | jq \
+                'any(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending" or .status == "requested")')
+              if [ "$active" != "true" ]; then
+                echo "No successful or pending Build JAR run for $COMMIT; will build locally in this release job."
+                exit 0
+              fi
+            fi
+            echo "Waiting for Build JAR for $COMMIT (attempt $attempt/36)..."
+            sleep 5
+          done
+          echo "No successful Build JAR run appeared; will build locally in this release job."
+
+      - name: Download editor JAR from branch build
+        if: steps.find-build.outputs.run-id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: RedTrace-editor-all
+          path: release
+          run-id: ${{ steps.find-build.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Download API JAR from branch build
+        if: steps.find-build.outputs.run-id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: RedTrace-api
+          path: release
+          run-id: ${{ steps.find-build.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Set up JDK 21 for fallback build
+        if: steps.find-build.outputs.run-id == ''
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Build JARs only when no reusable branch build exists
+        if: steps.find-build.outputs.run-id == ''
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon shadowJar apiJar -x test --console=plain
+          mkdir -p release
+          cp build/libs/RedTrace-*-cli-all.jar build/libs/RedTrace-*-api.jar release/
+
+      - name: Build release notes from CHANGELOG
+        run: python3 -X utf8 .github/scripts/release_notes.py "${GITHUB_REF_NAME}" > release-notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: RedTrace ${{ github.ref_name }}
+          body_path: release-notes.md
+          generate_release_notes: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release/*.jar

@@ -676,7 +676,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
-- (No new changes yet.)
+- Split GitHub Actions workflows to avoid duplicate builds: `build.yml` builds and uploads both artifacts only for branch pushes, pull requests and manual dispatches; tag pushes are handled by `release.yml`, which waits for and downloads the successful branch-build artifacts for that commit, falling back to one release-only build only when no reusable build exists. Release summaries and both JAR assets are unchanged.
 
 ### v1.2.1
 

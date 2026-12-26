@@ -831,7 +831,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
-- （暂无新改动）
+- 拆分 GitHub Actions 工作流避免重复构建：`build.yml` 只在分支 push、PR 和手动触发时构建并上传两个 artifact；tag 推送由 `release.yml` 发布，优先等待并下载该提交已成功的分支构建 artifact，只有没有可用构建时才在发布任务里兜底构建一次；Release 摘要与两个 JAR 资源保持不变。
 
 ### v1.2.1
 
