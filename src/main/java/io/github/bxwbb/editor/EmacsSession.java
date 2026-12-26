@@ -641,9 +641,7 @@ public final class EmacsSession {
     }
 
     private void ensureMenuSelectionVisible(ChoiceMenu menu) {
-        int contentRows = Math.max(1, selected.viewportRows - 1);
-        // 菜单渲染：标题/副标题/空行/分隔线/空行（5）+ 底部空行/提示（2）。
-        int itemSlots = Math.max(1, contentRows - 7);
+        int itemSlots = EmacsRenderer.menuItemSlots(menu, Math.max(1, selected.viewportRows));
         int index = menu.selectedIndex();
         if (index < selected.topLine) selected.topLine = index;
         if (index >= selected.topLine + itemSlots) selected.topLine = index - itemSlots + 1;

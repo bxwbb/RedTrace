@@ -13,13 +13,19 @@ public final class ChoiceMenu {
     }
 
     private final String title;
+    private final List<String> artwork;
     private final String subtitle;
     private final String hint;
     private final List<Item> items;
     private int selectedIndex;
 
     public ChoiceMenu(String title, String subtitle, String hint, List<Item> items) {
+        this(List.of(), title, subtitle, hint, items);
+    }
+
+    public ChoiceMenu(List<String> artwork, String title, String subtitle, String hint, List<Item> items) {
         this.title = Objects.requireNonNull(title, "title");
+        this.artwork = List.copyOf(artwork);
         this.subtitle = Objects.requireNonNull(subtitle, "subtitle");
         this.hint = Objects.requireNonNull(hint, "hint");
         this.items = List.copyOf(items);
@@ -28,6 +34,11 @@ public final class ChoiceMenu {
 
     public String title() {
         return title;
+    }
+
+    /** 可选的多行字符画标题；有足够终端高度时优先于 title 显示。 */
+    public List<String> artwork() {
+        return artwork;
     }
 
     public String subtitle() {

@@ -14,7 +14,7 @@ public final class WelcomeScreen {
     }
 
     public static EditorBuffer create(String version) {
-        List<String> art = compactArt(loadTitle());
+        List<String> art = titleArt();
         int width = art.stream().mapToInt(DisplayWidth::widthOf).max().orElse(0);
         List<String> lines = new ArrayList<>(art);
         lines.add("");
@@ -46,6 +46,11 @@ public final class WelcomeScreen {
         }
         while (!result.isEmpty() && result.getLast().isEmpty()) result.removeLast();
         return result;
+    }
+
+    /** title.txt 的字符画（已去掉多余空行和行尾空白），供欢迎页或菜单标题复用。 */
+    public static List<String> titleArt() {
+        return List.copyOf(compactArt(loadTitle()));
     }
 
     private static void addCentered(List<String> lines, int width, String text) {

@@ -454,20 +454,49 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         return " ".repeat(left) + style + plain + RESET + " ".repeat(columns - width - left);
     }
 
+    private static boolean menuShowsArtwork(ChoiceMenu menu, int contentRows) {
+        List<String> art = menu.artwork();
+        // 字符画 + 副标题/分隔线/空行共 4 行 + 至少 1 个按钮 + 底部空行/提示 2 行。
+        return !art.isEmpty() && contentRows >= art.size() + 7;
+    }
+
+    static int menuItemSlots(ChoiceMenu menu, int contentRows) {
+        int headerRows = menuShowsArtwork(menu, contentRows) ? menu.artwork().size() + 4 : 5;
+        return Math.max(1, contentRows - headerRows - 2);
+    }
+
+    private static String menuArtworkRow(String plain, int blockWidth, int columns) {
+        int width = DisplayWidth.widthOf(plain);
+        if (blockWidth > columns) return DisplayWidth.renderRange(plain, 0, columns);
+        int left = Math.max(0, (columns - blockWidth) / 2);
+        return " ".repeat(left) + MENU_TITLE_STYLE + plain + RESET + " ".repeat(columns - left - width);
+    }
+
     /** 一列居中的字符按钮菜单；上下选择由模型状态决定，窗口滚动用 topLine 表示首个可见按钮。 */
     private static Body renderMenuBody(EditorWindow window, int contentRows, int totalColumns) {
         ChoiceMenu menu = window.buffer.menu();
         int maxLabel = menu.items().stream().mapToInt(item -> DisplayWidth.widthOf(item.label())).max().orElse(0);
-        int itemSlots = Math.max(1, contentRows - 7);
+        boolean showArtwork = menuShowsArtwork(menu, contentRows);
+        int headerRows = showArtwork ? menu.artwork().size() + 4 : 5;
+        int itemSlots = menuItemSlots(menu, contentRows);
         int first = Math.max(0, Math.min(window.topLine, Math.max(0, menu.items().size() - itemSlots)));
         int visible = Math.min(itemSlots, menu.items().size() - first);
-        int totalRows = 5 + visible + 2;
+        int totalRows = headerRows + visible + 2;
         int topPad = first == 0 && totalRows <= contentRows ? (contentRows - totalRows) / 2 : 0;
         List<String> rows = new ArrayList<>(contentRows);
         for (int i = 0; i < topPad && rows.size() < contentRows; i++) {
             rows.add(" ".repeat(totalColumns));
         }
-        if (rows.size() < contentRows) rows.add(menuRow(menu.title(), MENU_TITLE_STYLE, totalColumns));
+        if (showArtwork) {
+            List<String> artwork = menu.artwork();
+            int blockWidth = artwork.stream().mapToInt(DisplayWidth::widthOf).max().orElse(1);
+            for (String line : artwork) {
+                if (rows.size() >= contentRows) break;
+                rows.add(menuArtworkRow(line, blockWidth, totalColumns));
+            }
+        } else if (rows.size() < contentRows) {
+            rows.add(menuRow(menu.title(), MENU_TITLE_STYLE, totalColumns));
+        }
         if (rows.size() < contentRows) rows.add(menuRow(menu.subtitle(), MENU_DIM_STYLE, totalColumns));
         if (rows.size() < contentRows) rows.add(" ".repeat(totalColumns));
         if (rows.size() < contentRows) {
@@ -487,7 +516,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         if (rows.size() < contentRows) rows.add(menuRow(menu.hint(), MENU_DIM_STYLE, totalColumns));
         while (rows.size() < contentRows) rows.add(" ".repeat(totalColumns));
         int selectedRow = Math.max(0, Math.min(contentRows - 1,
-                topPad + 5 + menu.selectedIndex() - first));
+                topPad + headerRows + menu.selectedIndex() - first));
         return new Body(rows.size() == contentRows ? rows : new ArrayList<>(rows.subList(0, contentRows)),
                 selectedRow);
     }

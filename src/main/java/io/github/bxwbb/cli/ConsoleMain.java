@@ -5,6 +5,7 @@ import io.github.bxwbb.editor.ChoiceMenu;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.editor.EmacsSession;
 import io.github.bxwbb.editor.EmacsTerminal;
+import io.github.bxwbb.editor.WelcomeScreen;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 
@@ -153,6 +154,7 @@ public final class ConsoleMain {
 
     static EditorBuffer startMenu() {
         ChoiceMenu menu = new ChoiceMenu(
+                WelcomeScreen.titleArt(),
                 "RedTrace",
                 EditorLocalization.t("Minecraft Java Edition 26.3 · RedTrace %s", VERSION),
                 EditorLocalization.t("↑/↓ or C-p/C-n  Select    Enter  Confirm"),
