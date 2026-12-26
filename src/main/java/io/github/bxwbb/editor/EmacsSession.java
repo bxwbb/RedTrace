@@ -84,6 +84,17 @@ public final class EmacsSession {
     private final List<String> findFileHistory = new ArrayList<>();
     private int findFileHistoryIndex = -1;
     private String findFileHistoryDraft = "";
+    static final long HOVER_PREVIEW_DELAY_MILLIS = 650;
+    private String hoverPendingKey;
+    private long hoverPendingSinceMillis;
+    private HoverPreview hoverPreview;
+    private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
+
+    private record FileCursorState(int lineIndex, int charOffset, int topLine, int leftColumn, int goalColumn) {
+    }
+
+    record HoverPreview(String token, Path target, List<String> lines) {
+    }
     private MinibufferAction minibufferAction = MinibufferAction.FIND_FILE;
     private Path pendingOverwritePath;
     private boolean debugMode;
@@ -458,12 +469,9 @@ public final class EmacsSession {
             message = EditorLocalization.t("Unsaved changes; save before replacing this window's buffer");
             return false;
         }
+        rememberFileCursor(window);
         window.buffer = newBuffer;
-        window.lineIndex = newBuffer.initialCursorLine();
-        window.charOffset = 0;
-        window.topLine = 0;
-        window.leftColumn = 0;
-        window.goalColumn = -1;
+        restoreFileCursor(window, newBuffer);
         applyWindowGeometry();
         message = EditorLocalization.t("Showing %s", newBuffer.displayName());
         return true;
@@ -471,6 +479,7 @@ public final class EmacsSession {
 
     public void handleKey(KeyEvent key) {
         Objects.requireNonNull(key, "key");
+        clearHoverPreview();
         if (key.kind() == KeyEvent.Kind.EOF) {
             terminateActiveDebugSession(false);
             quitRequested = true;
@@ -547,8 +556,6 @@ public final class EmacsSession {
                     moveBufferEnd();
                 } else if (key.isMeta('v')) {
                     moveVertical(-Math.max(1, selected.viewportRows));
-                } else if (key.isMeta('.')) {
-                    followFunctionLink();
                 } else {
                     message = key.describe() + " is undefined";
                 }
@@ -764,6 +771,8 @@ public final class EmacsSession {
             beginContextLoad();
         } else if (key.isCtrl('w') || isPlainCharacter(key, 'w')) {
             beginContextSave();
+        } else if (isPlainCharacter(key, 'g')) {
+            followFunctionLink();
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             message = EditorLocalization.t("Quit");
         } else {
@@ -1870,51 +1879,108 @@ public final class EmacsSession {
                 : EditorLocalization.t("Breakpoint cleared at %s:%d", selected.buffer.displayName(), lineNumber));
     }
 
-    /** C-Enter：跟随光标所在的函数名/函数标签链接。 */
+    /** 跟随光标所在的函数名/函数标签链接（快捷键 C-c g）。 */
     private void followFunctionLink() {
         if (debugSessionActive()) {
             message = EditorLocalization.t("Cannot follow function links while debugging; finish or press C-c C-q");
             return;
         }
-        if (selected.buffer.path().isEmpty()) {
+        FunctionLinkAtCursor link = functionLinkAtCursor();
+        if (link == null) {
             message = EditorLocalization.t("No function link at cursor");
             return;
         }
+        if (link.target() == null) {
+            message = EditorLocalization.t("Function not found: %s", link.token());
+            return;
+        }
+        Path source = selected.buffer.path().orElseThrow();
+        String sourceText = source.toAbsolutePath().normalize().toString();
+        String targetText = link.target().toAbsolutePath().normalize().toString();
+        if (openFile(targetText)) {
+            ensureCursorVisible(selected);
+            rememberFindFileHistory(sourceText);
+            rememberFindFileHistory(targetText);
+            message = EditorLocalization.t("Jumped to function: %s", link.token());
+        }
+    }
+
+    private record FunctionLinkAtCursor(String token, Path target, int startOffset, int endOffset) {
+    }
+
+    /** 返回光标处的函数链接 token 及解析目标；不在函数名上时返回 null。 */
+    private FunctionLinkAtCursor functionLinkAtCursor() {
+        if (selected.buffer.path().isEmpty()) return null;
         String line = selected.buffer.line(selected.lineIndex);
         int[] styles = McFunctionHighlighter.highlight(line);
         int offset = selected.charOffset;
         if (offset >= styles.length) offset = styles.length - 1;
-        if (offset < 0 || styles[offset] != McFunctionHighlighter.FUNCTION_NAME) {
-            message = EditorLocalization.t("No function link at cursor");
-            return;
-        }
+        if (offset < 0 || styles[offset] != McFunctionHighlighter.FUNCTION_NAME) return null;
         int start = offset;
         int end = offset + 1;
         while (start > 0 && styles[start - 1] == McFunctionHighlighter.FUNCTION_NAME) start--;
         while (end < styles.length && styles[end] == McFunctionHighlighter.FUNCTION_NAME) end++;
         String token = line.substring(start, end);
         Path source = selected.buffer.path().orElseThrow();
-        var target = FunctionLinks.resolve(source, debugPackRoot, token);
-        if (target.isEmpty()) {
-            message = EditorLocalization.t("Function not found: %s", token);
+        Path target = isEntityTypeTagReference(line, start)
+                ? FunctionLinks.resolveEntityTypeTag(source, debugPackRoot, token).orElse(null)
+                : FunctionLinks.resolve(source, debugPackRoot, token).orElse(null);
+        return new FunctionLinkAtCursor(token, target, start, end);
+    }
+
+    /** 判断函数名高亮 token 是否是选择器参数 type=#... / type=!#... 中的实体类型标签引用。 */
+    private static boolean isEntityTypeTagReference(String line, int tokenStart) {
+        int index = tokenStart - 1;
+        if (index >= 0 && line.charAt(index) == '!') index--;
+        while (index >= 0 && Character.isWhitespace(line.charAt(index))) index--;
+        if (index < 0 || line.charAt(index) != '=') return false;
+        index--;
+        while (index >= 0 && Character.isWhitespace(line.charAt(index))) index--;
+        int wordEnd = index + 1;
+        while (index >= 0 && Character.isLetterOrDigit(line.charAt(index))) index--;
+        return line.substring(index + 1, wordEnd).equals("type");
+    }
+
+    /** 主循环定时调用：光标在可解析超链接上持续停留达到阈值后生成代码预览数据。 */
+    public void tickHover(long nowMillis) {
+        if (mode != InputMode.NORMAL || debugSessionActive() || !selected.buffer.isMcFunction()) {
+            clearHoverPreview();
             return;
         }
-        String sourceText = source.toAbsolutePath().normalize().toString();
-        String targetText = target.get().toAbsolutePath().normalize().toString();
-        if (openFile(targetText)) {
-            selected.lineIndex = 0;
-            selected.charOffset = 0;
-            selected.goalColumn = -1;
-            selected.topLine = 0;
-            selected.leftColumn = 0;
-            applyWindowGeometry();
-            ensureCursorVisible(selected);
-            rememberFindFileHistory(sourceText);
-            rememberFindFileHistory(targetText);
-            message = EditorLocalization.t("Jumped to function: %s", token);
+        FunctionLinkAtCursor link = functionLinkAtCursor();
+        if (link == null || link.target() == null) {
+            clearHoverPreview();
+            return;
+        }
+        String key = link.target().toAbsolutePath().normalize() + "|" + link.token();
+        if (!key.equals(hoverPendingKey)) {
+            hoverPendingKey = key;
+            hoverPendingSinceMillis = nowMillis;
+            hoverPreview = null;
+            return;
+        }
+        if (hoverPreview != null) return;
+        if (nowMillis - hoverPendingSinceMillis < HOVER_PREVIEW_DELAY_MILLIS) return;
+        try {
+            List<String> lines = Files.readAllLines(link.target(), java.nio.charset.StandardCharsets.UTF_8);
+            if (!lines.isEmpty() && lines.getFirst().startsWith("\uFEFF")) {
+                lines.set(0, lines.getFirst().substring(1));
+            }
+            hoverPreview = new HoverPreview(link.token(), link.target(), List.copyOf(lines));
+        } catch (IOException | RuntimeException exception) {
+            clearHoverPreview();
         }
     }
 
+    HoverPreview hoverPreview() {
+        return hoverPreview;
+    }
+
+    private void clearHoverPreview() {
+        hoverPendingKey = null;
+        hoverPendingSinceMillis = 0;
+        hoverPreview = null;
+    }
     private void syncBreakpointWithDebugSession(Path file, int lineNumber, boolean added) {
         if (debugSession == null || debugSession.getState() == DebugState.TERMINATED) {
             return;
@@ -2033,26 +2099,46 @@ public final class EmacsSession {
         if (findFileHistoryIndex == -1) {
             if (direction > 0) return;
             findFileHistoryDraft = minibuffer.toString();
-            findFileHistoryIndex = 0;
-        } else {
-            int next = findFileHistoryIndex - direction;
-            if (next < -1) next = -1;
-            if (next >= findFileHistory.size()) next = findFileHistory.size() - 1;
-            findFileHistoryIndex = next;
         }
-        String recalled = findFileHistoryIndex == -1
-                ? findFileHistoryDraft : findFileHistory.get(findFileHistoryIndex);
-        minibuffer.setLength(0);
-        minibuffer.append(recalled == null ? "" : recalled);
-        minibufferCursor = minibuffer.length();
-        resetCompletionState();
+        int step = -direction;
+        int currentIndex = findFileHistoryIndex;
+        String current = currentIndex == -1 ? findFileHistoryDraft : findFileHistory.get(currentIndex);
+        int candidate = (currentIndex == -1 ? -1 : currentIndex) + step;
+        while (candidate >= -1 && candidate < findFileHistory.size()) {
+            String text = candidate == -1 ? findFileHistoryDraft : findFileHistory.get(candidate);
+            if (!sameHistoryPath(text, current)) {
+                findFileHistoryIndex = candidate;
+                minibuffer.setLength(0);
+                minibuffer.append(text == null ? "" : text);
+                minibufferCursor = minibuffer.length();
+                resetCompletionState();
+                return;
+            }
+            candidate += step;
+        }
     }
 
     private void rememberFindFileHistory(String input) {
         if (input == null || input.isBlank()) return;
-        findFileHistory.remove(input);
+        // 规范化后相同的路径只保留一份；新提交的移到最前，避免相邻历史项重复。
+        findFileHistory.removeIf(existing -> sameHistoryPath(existing, input));
         findFileHistory.addFirst(input);
         if (findFileHistory.size() > 100) findFileHistory.removeLast();
+    }
+
+    /** 当前会话的 Find file 路径历史快照，供测试与诊断使用。 */
+    java.util.List<String> findFileHistorySnapshot() {
+        return List.copyOf(findFileHistory);
+    }
+
+    private static boolean sameHistoryPath(String first, String second) {
+        if (Objects.equals(first, second)) return true;
+        if (first == null || second == null) return false;
+        try {
+            return resolveInputPath(first).equals(resolveInputPath(second));
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
     }
 
     private void cancelMinibuffer() {
@@ -2277,12 +2363,9 @@ public final class EmacsSession {
             EditorBuffer opened = Files.isDirectory(path)
                     ? EditorBuffer.openDirectory(path)
                     : EditorBuffer.open(path);
+            rememberFileCursor(selected);
             selected.buffer = opened;
-            selected.lineIndex = opened.initialCursorLine();
-            selected.charOffset = 0;
-            selected.topLine = 0;
-            selected.leftColumn = 0;
-            selected.goalColumn = -1;
+            restoreFileCursor(selected, opened);
             mode = InputMode.NORMAL;
             resetCompletionState();
             applyWindowGeometry();
@@ -2300,6 +2383,47 @@ public final class EmacsSession {
             return editorBuffer.isDirectoryListing()
                     ? EditorLocalization.t("Opened directory %s", path)
                     : EditorLocalization.t("Opened %s", path);
+    }
+
+    private static Path fileCursorKey(EditorBuffer buffer) {
+        return buffer.path().map(path -> path.toAbsolutePath().normalize()).orElse(null);
+    }
+
+    /** 在切换窗口视图前记录该文件最后的光标与滚动位置。 */
+    private void rememberFileCursor(EditorWindow window) {
+        Path key = fileCursorKey(window.buffer);
+        if (key == null) return;
+        fileCursorPositions.put(key, new FileCursorState(window.lineIndex, window.charOffset,
+                window.topLine, window.leftColumn, window.goalColumn));
+    }
+
+    /** 恢复该文件上次离开时的光标/滚动位置；没有记录时使用新缓冲区的默认起始位置。 */
+    private void restoreFileCursor(EditorWindow window, EditorBuffer buffer) {
+        Path key = fileCursorKey(buffer);
+        FileCursorState state = key == null ? null : fileCursorPositions.get(key);
+        if (state == null) {
+            window.lineIndex = buffer.initialCursorLine();
+            window.charOffset = 0;
+            window.topLine = 0;
+            window.leftColumn = 0;
+            window.goalColumn = -1;
+            return;
+        }
+        int maxLine = Math.max(0, buffer.lineCount() - 1);
+        window.lineIndex = Math.max(0, Math.min(maxLine, state.lineIndex()));
+        String line = buffer.line(window.lineIndex);
+        window.charOffset = Math.max(0, Math.min(line.length(), state.charOffset()));
+        window.topLine = Math.max(0, Math.min(maxLine, state.topLine()));
+        window.leftColumn = Math.max(0, state.leftColumn());
+        window.goalColumn = state.goalColumn();
+    }
+
+    /** 当前会话中各文件上次保存的光标状态，供测试与诊断使用。 */
+    Map<Path, String> fileCursorSnapshot() {
+        Map<Path, String> result = new java.util.LinkedHashMap<>();
+        fileCursorPositions.forEach((path, state) -> result.put(path,
+                state.lineIndex() + ":" + state.charOffset() + "@" + state.topLine() + ":" + state.leftColumn()));
+        return result;
     }
 
     private void openCurrentDirectoryEntry() {
@@ -2395,6 +2519,14 @@ public final class EmacsSession {
             return debugSession.getGameContext();
         }
         return gameContext.snapshot();
+    }
+
+    /** 直接设置编辑器当前游戏上下文（纯数据；不支持在有运行中的调试会话时替换）。 */
+    public void loadGameContext(GameContext loaded) {
+        if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
+            throw new IllegalStateException(EditorLocalization.t("Cannot load game context while debug program is running"));
+        }
+        gameContext.load(Objects.requireNonNull(loaded, "loaded").copy());
     }
 
     public void loadGameContextFile(Path file) throws IOException {

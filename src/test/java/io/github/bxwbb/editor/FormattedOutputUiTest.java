@@ -23,7 +23,10 @@ class FormattedOutputUiTest {
         Files.writeString(file,
                 "tellraw @a {\"translate\":\"§l§o<!>§r§f v1.0.17\",\"color\":\"#FBBDFF\"}\n",
                 StandardCharsets.UTF_8);
-        SimulationRunner.Result result = SimulationRunner.run(file);
+        var context = new io.github.bxwbb.simulate.MinecraftContext();
+        context.entities(List.of((io.github.bxwbb.storage.NbtCompound) io.github.bxwbb.parser.SnbtParser.parse(
+                "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}")));
+        SimulationRunner.Result result = SimulationRunner.run(file, context);
         EditorBuffer report = EditorBuffer.outputFormatted("*RedTrace Output*", result.bufferText(),
                 result.styledLines());
         EmacsSession session = new EmacsSession(report);

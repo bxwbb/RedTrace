@@ -90,6 +90,8 @@ class FunctionSimulatorTest {
         Path file = directory.resolve("main.mcfunction");
         Files.writeString(file, source, StandardCharsets.UTF_8);
         MinecraftContext context = new MinecraftContext();
+        context.entities(List.of((NbtCompound) SnbtParser.parse(
+                "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}")));
         Recorder recorder = new Recorder();
         FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder, options);
         CommandResult result = simulator.run();

@@ -1,0 +1,397 @@
+package io.github.bxwbb.simulate;
+
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtList;
+import io.github.bxwbb.storage.NbtMatcher;
+import io.github.bxwbb.storage.NbtScalar;
+import io.github.bxwbb.storage.NbtString;
+import io.github.bxwbb.storage.NbtTag;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.function.Function;
+
+/**
+ * 目标选择器（当前实体数据的纯数据子集）。
+ *
+ * <p>支持 @e、@a、@p、@r、@s；支持 distance、x/y/z、dx/dy/dz、type、nbt、limit、sort。
+ * 标签、队伍、分数、名称、谓词、旋转等参数暂不实现并明确拒绝。</p>
+ */
+public final class TargetSelector {
+    public enum Variable {
+        ALL_ENTITIES, ALL_PLAYERS, NEAREST_PLAYER, RANDOM_PLAYER, EXECUTOR
+    }
+
+    public record Source(double x, double y, double z, int executorIndex) {
+        public static final Source ORIGIN = new Source(0, 0, 0, -1);
+
+        public Source withExecutor(int index) {
+            return new Source(x, y, z, index);
+        }
+
+        public Source withPosition(double newX, double newY, double newZ) {
+            return new Source(newX, newY, newZ, executorIndex);
+        }
+    }
+
+    public record Target(int index, NbtCompound entity, double distance) {
+    }
+
+    public enum SortOrder {
+        ARBITRARY, NEAREST, FURTHEST, RANDOM
+    }
+
+    private TargetSelector() {
+    }
+
+    public static boolean isSelector(String raw) {
+        return raw != null && raw.startsWith("@");
+    }
+
+    public static List<Target> select(String raw, List<NbtCompound> entities, Source source) {
+        return select(raw, entities, source, tag -> {
+            throw new CommandExecutionException("目标选择器中的实体类型标签需要数据包上下文：#" + tag);
+        });
+    }
+
+    public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
+                                      Function<String, List<String>> entityTypeTagResolver) {
+        Parsed parsed = parse(raw);
+        return parsed.select(entities, source, entityTypeTagResolver);
+    }
+
+    public static Parsed parse(String raw) {
+        if (raw == null) throw new CommandExecutionException("目标选择器不能为空");
+        String text = raw.trim();
+        if (text.length() < 2 || text.charAt(0) != '@') {
+            throw new CommandExecutionException("无效的目标选择器：" + raw);
+        }
+        Variable variable = switch (text.charAt(1)) {
+            case 'e' -> Variable.ALL_ENTITIES;
+            case 'a' -> Variable.ALL_PLAYERS;
+            case 'p' -> Variable.NEAREST_PLAYER;
+            case 'r' -> Variable.RANDOM_PLAYER;
+            case 's' -> Variable.EXECUTOR;
+            default -> throw new CommandExecutionException("不支持的目标选择器变量：" + text.substring(0, 2));
+        };
+        Parsed parsed = new Parsed(variable);
+        if (text.length() == 2) return parsed;
+        if (text.charAt(2) != '[') throw new CommandExecutionException("目标选择器参数必须放在 [] 中：" + raw);
+        int close = matchingClose(text, 2, '[', ']');
+        if (close < 0 || close != text.length() - 1) {
+            throw new CommandExecutionException("目标选择器缺少匹配的 ]：" + raw);
+        }
+        String body = text.substring(3, close);
+        if (body.isBlank()) return parsed;
+        for (String piece : splitTopLevel(body)) {
+            String item = piece.trim();
+            if (item.isEmpty()) continue;
+            int eq = item.indexOf('=');
+            if (eq <= 0) throw new CommandExecutionException("目标选择器参数必须是 key=value：" + item);
+            String key = item.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+            String value = item.substring(eq + 1).trim();
+            switch (key) {
+                case "distance" -> parsed.distance = parseRange(value);
+                case "x" -> parsed.x = value;
+                case "y" -> parsed.y = value;
+                case "z" -> parsed.z = value;
+                case "dx" -> parsed.dx = parseDouble(value, "dx");
+                case "dy" -> parsed.dy = parseDouble(value, "dy");
+                case "dz" -> parsed.dz = parseDouble(value, "dz");
+                case "type" -> {
+                    boolean negated = value.startsWith("!");
+                    String id = negated ? value.substring(1) : value;
+                    if (id.isBlank() || id.contains(" ")) throw new CommandExecutionException("type 需要实体类型 ID：" + value);
+                    parsed.typeIsTag = id.startsWith("#");
+                    parsed.type = parsed.typeIsTag ? id.substring(1) : normalizeId(id);
+                    parsed.typeNegated = negated;
+                }
+                case "tag" -> {
+                    boolean negated = value.startsWith("!");
+                    String tag = negated ? value.substring(1) : value;
+                    if (tag.isBlank() || tag.contains(" ")) {
+                        throw new CommandExecutionException("tag 需要实体标签名：" + value);
+                    }
+                    parsed.tag = tag;
+                    parsed.tagNegated = negated;
+                }
+                case "nbt" -> {
+                    boolean negated = value.startsWith("!");
+                    String snbt = negated ? value.substring(1) : value;
+                    NbtTag pattern;
+                    try {
+                        pattern = SnbtParser.parse(snbt);
+                    } catch (RuntimeException exception) {
+                        throw new CommandExecutionException("nbt 选择器参数不是有效的 SNBT：" + value);
+                    }
+                    if (!(pattern instanceof NbtCompound compound)) {
+                        throw new CommandExecutionException("nbt 选择器参数必须是复合标签：" + value);
+                    }
+                    parsed.nbt = compound;
+                    parsed.nbtNegated = negated;
+                }
+                case "limit" -> {
+                    int limit;
+                    try {
+                        limit = Integer.parseInt(value);
+                    } catch (NumberFormatException exception) {
+                        throw new CommandExecutionException("limit 必须是正整数：" + value);
+                    }
+                    if (limit <= 0) throw new CommandExecutionException("limit 必须是正整数：" + value);
+                    parsed.limit = limit;
+                }
+                case "sort" -> parsed.sort = switch (value) {
+                    case "nearest" -> SortOrder.NEAREST;
+                    case "furthest" -> SortOrder.FURTHEST;
+                    case "random" -> SortOrder.RANDOM;
+                    case "arbitrary" -> SortOrder.ARBITRARY;
+                    default -> throw new CommandExecutionException("sort 只能是 nearest、furthest、random 或 arbitrary：" + value);
+                };
+                default -> throw new CommandExecutionException(
+                        "目标选择器参数尚未实现：" + key + "（当前支持 distance、x/y/z、dx/dy/dz、type、nbt、limit、sort）");
+            }
+        }
+        return parsed;
+    }
+
+    private static CommandExecutionException unsupported(String key) {
+        return new CommandExecutionException("目标选择器参数尚未实现：" + key + "（标签选择器暂不支持）");
+    }
+
+    public static final class Parsed {
+        final Variable variable;
+        Range distance;
+        String x, y, z;
+        Double dx, dy, dz;
+        String type;
+        boolean typeNegated;
+        boolean typeIsTag;
+        String tag;
+        boolean tagNegated;
+        NbtCompound nbt;
+        boolean nbtNegated;
+        Integer limit;
+        SortOrder sort;
+
+        private Parsed(Variable variable) {
+            this.variable = variable;
+        }
+
+        public Variable variable() {
+            return variable;
+        }
+
+        public List<Target> select(List<NbtCompound> entities, Source source) {
+            return select(entities, source, tag -> List.of());
+        }
+
+        public List<Target> select(List<NbtCompound> entities, Source source,
+                                   Function<String, List<String>> entityTypeTagResolver) {
+            double originX = source.x();
+            double originY = source.y();
+            double originZ = source.z();
+            if (x != null) originX = coordinate(x, originX, "x");
+            if (y != null) originY = coordinate(y, originY, "y");
+            if (z != null) originZ = coordinate(z, originZ, "z");
+            boolean boxActive = x != null || y != null || z != null || dx != null || dy != null || dz != null;
+            double ddx = dx == null ? 0 : dx;
+            double ddy = dy == null ? 0 : dy;
+            double ddz = dz == null ? 0 : dz;
+            List<Target> candidates = new ArrayList<>();
+            if (variable == Variable.EXECUTOR) {
+                if (source.executorIndex() < 0 || source.executorIndex() >= entities.size()) return List.of();
+                NbtCompound entity = entities.get(source.executorIndex());
+                candidates.add(new Target(source.executorIndex(), entity, distance(entity, originX, originY, originZ)));
+            } else {
+                for (int i = 0; i < entities.size(); i++) {
+                    NbtCompound entity = entities.get(i);
+                    boolean player = isPlayer(entity);
+                    if (variable == Variable.ALL_PLAYERS || variable == Variable.NEAREST_PLAYER
+                            || variable == Variable.RANDOM_PLAYER) {
+                        if (!player) continue;
+                    }
+                    candidates.add(new Target(i, entity, distance(entity, originX, originY, originZ)));
+                }
+            }
+            List<Target> result = new ArrayList<>();
+            for (Target target : candidates) {
+                NbtCompound entity = target.entity();
+                double[] pos = position(entity);
+                if (distance != null && !distance.contains(target.distance())) continue;
+                if (boxActive) {
+                    double minX = Math.min(originX, originX + ddx), maxX = Math.max(originX, originX + ddx);
+                    double minY = Math.min(originY, originY + ddy), maxY = Math.max(originY, originY + ddy);
+                    double minZ = Math.min(originZ, originZ + ddz), maxZ = Math.max(originZ, originZ + ddz);
+                    if (pos[0] < minX || pos[0] > maxX || pos[1] < minY || pos[1] > maxY
+                            || pos[2] < minZ || pos[2] > maxZ) continue;
+                }
+                if (type != null) {
+                    String actual = normalizeId(entity.get("id") instanceof NbtString id ? id.value() : "");
+                    boolean typeMatch;
+                    if (typeIsTag) {
+                        List<String> tagTypes = entityTypeTagResolver.apply(type);
+                        typeMatch = tagTypes != null && tagTypes.stream().map(TargetSelector::normalizeId)
+                                .anyMatch(actual::equals);
+                    } else {
+                        typeMatch = actual.equals(type);
+                    }
+                    if (typeMatch == typeNegated) continue;
+                }
+                if (tag != null && hasTag(entity, tag) == tagNegated) continue;
+                if (nbt != null && NbtMatcher.matches(nbt, entity) == nbtNegated) continue;
+                result.add(target);
+            }
+            SortOrder order = sort != null ? sort : switch (variable) {
+                case NEAREST_PLAYER -> SortOrder.NEAREST;
+                case RANDOM_PLAYER -> SortOrder.RANDOM;
+                default -> SortOrder.ARBITRARY;
+            };
+            if (order == SortOrder.NEAREST || order == SortOrder.FURTHEST) {
+                result.sort(Comparator.comparingDouble(Target::distance));
+                if (order == SortOrder.FURTHEST) Collections.reverse(result);
+            } else if (order == SortOrder.RANDOM) {
+                Collections.shuffle(result, new Random(0x5EEDL ^ variable.ordinal()));
+            }
+            int max = limit != null ? limit : (variable == Variable.NEAREST_PLAYER || variable == Variable.RANDOM_PLAYER ? 1 : Integer.MAX_VALUE);
+            return result.size() > max ? List.copyOf(result.subList(0, max)) : List.copyOf(result);
+        }
+    }
+
+    private record Range(double min, double max) {
+        boolean contains(double value) {
+            return value >= min && value <= max;
+        }
+    }
+
+    private static Range parseRange(String raw) {
+        String value = raw.trim();
+        try {
+            if (value.contains("..")) {
+                int split = value.indexOf("..");
+                String left = value.substring(0, split);
+                String right = value.substring(split + 2);
+                double min = left.isEmpty() ? -Double.MAX_VALUE : Double.parseDouble(left);
+                double max = right.isEmpty() ? Double.MAX_VALUE : Double.parseDouble(right);
+                if (min > max) throw new CommandExecutionException("distance 范围最小值不能大于最大值：" + raw);
+                return new Range(min, max);
+            }
+            double exact = Double.parseDouble(value);
+            if (exact < 0) throw new CommandExecutionException("distance 不能为负数：" + raw);
+            return new Range(exact, exact);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("distance 范围无效：" + raw);
+        }
+    }
+
+    private static double coordinate(String raw, double origin, String name) {
+        try {
+            if (raw.startsWith("~")) {
+                String offset = raw.substring(1);
+                return offset.isEmpty() ? origin : origin + Double.parseDouble(offset);
+            }
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException(name + " 坐标无效：" + raw);
+        }
+    }
+
+    private static double parseDouble(String raw, String name) {
+        try {
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException(name + " 必须是数字：" + raw);
+        }
+    }
+
+    public static double[] position(NbtCompound entity) {
+        if (entity.get("Pos") instanceof NbtList pos && pos.size() >= 3
+                && pos.get(0) instanceof NbtScalar x && pos.get(1) instanceof NbtScalar y
+                && pos.get(2) instanceof NbtScalar z) {
+            return new double[]{x.asDouble(), y.asDouble(), z.asDouble()};
+        }
+        return new double[]{0, 0, 0};
+    }
+
+    private static double distance(NbtCompound entity, double x, double y, double z) {
+        double[] pos = position(entity);
+        double dx0 = pos[0] - x;
+        double dy0 = pos[1] - y;
+        double dz0 = pos[2] - z;
+        return Math.sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
+    }
+
+    private static boolean isPlayer(NbtCompound entity) {
+        return entity.get("id") instanceof NbtString id && normalizeId(id.value()).equals("minecraft:player");
+    }
+
+    private static boolean hasTag(NbtCompound entity, String tag) {
+        if (!(entity.get("Tags") instanceof NbtList tags)) return false;
+        for (int i = 0; i < tags.size(); i++) {
+            if (tags.get(i) instanceof NbtString value && value.value().equals(tag)) return true;
+        }
+        return false;
+    }
+
+    private static String normalizeId(String id) {
+        return id.contains(":") ? id : "minecraft:" + id;
+    }
+
+    private static int matchingClose(String text, int open, char openChar, char closeChar) {
+        int depth = 0;
+        char quote = 0;
+        boolean escaped = false;
+        for (int i = open; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == openChar) depth++;
+            else if (c == closeChar) {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static List<String> splitTopLevel(String body) {
+        List<String> parts = new ArrayList<>();
+        int square = 0, curly = 0, paren = 0;
+        char quote = 0;
+        boolean escaped = false;
+        int start = 0;
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (quote != 0) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '[') square++;
+            else if (c == ']') square--;
+            else if (c == '{') curly++;
+            else if (c == '}') curly--;
+            else if (c == '(') paren++;
+            else if (c == ')') paren--;
+            else if (c == ',' && square == 0 && curly == 0 && paren == 0) {
+                parts.add(body.substring(start, i));
+                start = i + 1;
+            }
+        }
+        parts.add(body.substring(start));
+        return parts;
+    }
+}

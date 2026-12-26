@@ -67,13 +67,19 @@ class FindFileHistoryUiTest {
         openFindFile(session);
         assertEquals(b.toAbsolutePath().normalize().toString(), session.minibuffer());
         session.handleKey(KeyEvent.ctrl('p'));
-        assertEquals(b.toAbsolutePath().normalize().toString(), session.minibuffer());
+        assertEquals(a.toAbsolutePath().normalize().toString(), session.minibuffer(),
+                "第一下 C-p 应跳过与当前草稿相同的最新历史路径");
         session.handleKey(KeyEvent.ctrl('p'));
         assertEquals(a.toAbsolutePath().normalize().toString(), session.minibuffer());
         session.handleKey(KeyEvent.ctrl('n'));
         assertEquals(b.toAbsolutePath().normalize().toString(), session.minibuffer());
         session.handleKey(KeyEvent.ctrl('n'));
         assertEquals(b.toAbsolutePath().normalize().toString(), session.minibuffer());
+        assertEquals(java.util.List.of(
+                        b.toAbsolutePath().normalize().toString(),
+                        a.toAbsolutePath().normalize().toString()),
+                session.findFileHistorySnapshot(),
+                "重复提交/返回当前路径不应产生相邻重复历史项");
     }
 
     @Test

@@ -7,6 +7,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class McFunctionHighlighterTest {
 
+    @Test
+    void highlightsExecuteAsSelectorAndNegatedTagArguments() {
+        String line = "execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}]"
+                + " run function luisb1202:afijos/setup_spawn";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "as", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@e[type=!", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "#luisb1202:no_hostil", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(styles, line, ",tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}]", 0,
+                McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "luisb1202:afijos/setup_spawn", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertEquals(McFunctionHighlighter.FUNCTION_NAME, styles[line.indexOf('#')],
+                "type=!#... 的实体类型标签应作为可跳转超链接高亮，而不是注释");
+    }
+
     private static void assertStyle(int[] styles, String line, String token, int fromIndex, int expected) {
         int start = line.indexOf(token, fromIndex);
         assertTrue(start >= 0, "测试文本中找不到 token: " + token);

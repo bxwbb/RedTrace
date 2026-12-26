@@ -193,6 +193,7 @@ final class DisplayWidth {
             case McFunctionHighlighter.COMMENT -> "\u001b[38;2;127;132;156m";   // 灰紫 #7F849C
             case McFunctionHighlighter.MACRO -> "\u001b[38;2;249;226;175m";     // 淡黄 #F9E2AF
             case McFunctionHighlighter.FUNCTION_NAME -> "\u001b[1;4;38;2;116;199;236m"; // 亮青 #74C7EC + 下划线
+            case McFunctionHighlighter.SELECTOR -> "\u001b[38;2;148;226;213m"; // 青绿 #94E2D5
             default -> "";
         };
         return "\u001b[0m" + code;

@@ -30,6 +30,7 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -59,6 +60,7 @@ public final class FunctionSimulator {
     private final SimulationOptions options;
     private final Random worldRandom = new Random(0x5EED_2026L);
     private final Map<String, RandomSequence> randomSequences = new LinkedHashMap<>();
+    private final Map<String, List<String>> entityTypeTagCache = new HashMap<>();
     private long randomDefaultSeed;
     private boolean randomDefaultIncludeWorldSeed = true;
     private boolean randomDefaultIncludeSequenceId = true;
@@ -69,9 +71,11 @@ public final class FunctionSimulator {
     private static final int[] DEFAULT_TITLE_TIMES = {10, 70, 20};
     private static final int TITLE_EVENT_BACKGROUND = 0x3B2E5A;
     private final Map<String, int[]> titleTimes = new HashMap<>();
-    /** 当前命令行可创建的剩余命令上下文数；主要在 function #tag 多目标执行时消耗。 */
+    /** 当前命令行可创建的剩余命令上下文数；在 function #tag 与 execute as/at 分支中消耗。 */
     private int commandForkBudget = Integer.MAX_VALUE;
     private int commandForkLimit = Integer.MAX_VALUE;
+    /** 当前命令执行来源：默认世界原点、无执行实体；execute as/at/positioned 会派生新来源。 */
+    private TargetSelector.Source source = TargetSelector.Source.ORIGIN;
 
     private volatile long executedCommands;
     private volatile long failedCommands;
@@ -96,6 +100,7 @@ public final class FunctionSimulator {
     public CommandResult run() {
         executedCommands = 0;
         failedCommands = 0;
+        source = defaultSource(context.entities());
         LoadedFunction main;
         try {
             main = repository.loadMain();
@@ -574,7 +579,101 @@ public final class FunctionSimulator {
         return CommandResult.success(1);
     }
 
-    /** tellraw 的受支持子集：忽略目标选择器，把 JSON 文本组件里的 text/translate/extra 提取为纯文本。 */
+    /** 解析并求值当前来源下的目标选择器。 */
+    private List<TargetSelector.Target> selectTargets(String raw, CommandCall call) {
+        return TargetSelector.select(raw, context.entities(), source, this::resolveEntityTypeTag);
+    }
+
+    /** 从数据包 tags/entity_type 读取实体类型标签并展开嵌套标签，结果按实体类型 ID 去重。 */
+    private List<String> resolveEntityTypeTag(String rawId) {
+        String id = rawId.contains(":") ? rawId : "minecraft:" + rawId;
+        List<String> cached = entityTypeTagCache.get(id);
+        if (cached != null) return cached;
+        int separator = id.indexOf(':');
+        String namespace = id.substring(0, separator);
+        String pathName = id.substring(separator + 1);
+        Path packRoot = repository.packRoot();
+        List<Path> candidates = new ArrayList<>();
+        for (String dataRoot : List.of("data", "")) {
+            for (String kind : List.of("entity_type", "entity_types")) {
+                Path base = dataRoot.isEmpty() ? packRoot : packRoot.resolve(dataRoot);
+                candidates.add(base.resolve(namespace).resolve("tags").resolve(kind).resolve(pathName + ".json"));
+            }
+        }
+        Path file = null;
+        for (Path candidate : candidates) {
+            Path normalized = candidate.normalize();
+            if (normalized.startsWith(packRoot) && Files.isRegularFile(normalized)) {
+                file = normalized;
+                break;
+            }
+        }
+        if (file == null) {
+            throw new CommandExecutionException("找不到实体类型标签：#" + id);
+        }
+        NbtTag parsed;
+        try {
+            String text = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
+            if (text.startsWith("\uFEFF")) text = text.substring(1);
+            parsed = SnbtParser.parse(text);
+        } catch (IOException | RuntimeException exception) {
+            throw new CommandExecutionException("读取实体类型标签 #" + id + " 失败：" + messageOf(exception));
+        }
+        if (!(parsed instanceof NbtCompound compound) || !(compound.get("values") instanceof NbtList values)) {
+            throw new CommandExecutionException("实体类型标签 #" + id + " 必须是含 values 列表的 JSON 对象");
+        }
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        for (int i = 0; i < values.size(); i++) {
+            NbtTag value = values.get(i);
+            String entryId;
+            boolean required = true;
+            if (value instanceof NbtString string) {
+                entryId = string.value();
+            } else if (value instanceof NbtCompound object && object.get("id") instanceof NbtString idText) {
+                entryId = idText.value();
+                if (object.get("required") instanceof NbtScalar scalar && !(scalar instanceof NbtString)) {
+                    required = scalar.asLong() != 0;
+                }
+            } else {
+                throw new CommandExecutionException("实体类型标签 #" + id + " 的 values 元素无效");
+            }
+            try {
+                if (entryId.startsWith("#")) {
+                    result.addAll(resolveEntityTypeTag(entryId.substring(1)));
+                } else {
+                    result.add(entryId.contains(":") ? entryId : "minecraft:" + entryId);
+                }
+            } catch (CommandExecutionException exception) {
+                if (required) throw exception;
+            }
+        }
+        List<String> resolved = List.copyOf(result);
+        entityTypeTagCache.put(id, resolved);
+        return resolved;
+    }
+
+    private List<TargetSelector.Target> requireTargets(String raw, CommandCall call) {
+        List<TargetSelector.Target> selected = selectTargets(raw, call);
+        if (selected.isEmpty()) {
+            throw new CommandExecutionException("没有找到匹配目标选择器的实体：" + raw);
+        }
+        return selected;
+    }
+
+    /** 顶层命令默认执行者：实体列表中的第一个玩家；没有玩家时为世界原点、无执行实体。 */
+    private static TargetSelector.Source defaultSource(List<NbtCompound> entities) {
+        for (int i = 0; i < entities.size(); i++) {
+            NbtCompound entity = entities.get(i);
+            if (entity.get("id") instanceof NbtString id
+                    && (id.value().equals("minecraft:player") || id.value().equals("player"))) {
+                double[] position = TargetSelector.position(entity);
+                return new TargetSelector.Source(position[0], position[1], position[2], i);
+            }
+        }
+        return TargetSelector.Source.ORIGIN;
+    }
+
+    /** tellraw：先用目标选择器解析接收者，再把文本组件提取为纯文本输出。 */
     private CommandResult executeTellraw(McFunctionParser.Com_tellrawContext tellraw, CommandCall call) {
         String raw = tellraw.MESSAGE() == null ? "" : tellraw.MESSAGE().getText().stripLeading();
         if (raw.isBlank()) {
@@ -601,9 +700,7 @@ public final class FunctionSimulator {
             targets = raw.substring(1, end - 1);
             index = end;
         } else {
-            while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) {
-                index++;
-            }
+            index = targetTokenEnd(raw);
             targets = raw.substring(0, index);
         }
         while (index < raw.length() && Character.isWhitespace(raw.charAt(index))) {
@@ -619,10 +716,14 @@ public final class FunctionSimulator {
         } catch (IllegalArgumentException exception) {
             throw new CommandExecutionException("tellraw 的 JSON 文本组件无效：" + messageOf(exception));
         }
+        int targetCount = 1;
+        if (TargetSelector.isSelector(targets)) {
+            targetCount = requireTargets(targets, call).size();
+        }
         listener.onFormattedTellraw(targets,
                 timestamped(TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard())),
                 call.location());
-        return CommandResult.success(1);
+        return CommandResult.success(targetCount);
     }
 
     /** /title <targets> title|subtitle|actionbar <component> | times <in> <stay> <out> | clear | reset */
@@ -651,7 +752,7 @@ public final class FunctionSimulator {
             targets = builder.toString();
         } else {
             int start = index;
-            while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) index++;
+            index = targetTokenEnd(raw);
             targets = raw.substring(start, index);
         }
         while (index < raw.length() && Character.isWhitespace(raw.charAt(index))) index++;
@@ -661,6 +762,10 @@ public final class FunctionSimulator {
         String rest = raw.substring(index).strip();
         if (targets.isEmpty() || action.isEmpty()) {
             throw new CommandExecutionException("title 需要目标选择器和类型");
+        }
+        int targetCount = 1;
+        if (TargetSelector.isSelector(targets)) {
+            targetCount = requireTargets(targets, call).size();
         }
         int[] times = titleTimes.getOrDefault(targets, DEFAULT_TITLE_TIMES);
         switch (action) {
@@ -672,7 +777,7 @@ public final class FunctionSimulator {
                         + "，淡入=" + times[0] + "，停留=" + times[1] + "，淡出=" + times[2]
                         + "，持续时间=" + total + " tick）";
                 listener.onFormattedEvent(titleEventLine(metadata, text), call.location());
-                return CommandResult.success(1);
+                return CommandResult.success(targetCount);
             }
             case "times" -> {
                 String[] parts = rest.split("\\s+");
@@ -694,18 +799,18 @@ public final class FunctionSimulator {
                         + "，停留=" + updated[1] + "，淡出=" + updated[2]
                         + "，持续时间=" + total + " tick）";
                 listener.onFormattedEvent(titleEventLine(metadata, null), call.location());
-                return CommandResult.success(1);
+                return CommandResult.success(targetCount);
             }
             case "clear" -> {
                 if (!rest.isEmpty()) throw new CommandExecutionException("title clear 不接受额外参数");
                 listener.onFormattedEvent(titleEventLine("清除标题（目标=" + targets + "）", null), call.location());
-                return CommandResult.success(1);
+                return CommandResult.success(targetCount);
             }
             case "reset" -> {
                 if (!rest.isEmpty()) throw new CommandExecutionException("title reset 不接受额外参数");
                 titleTimes.remove(targets);
                 listener.onFormattedEvent(titleEventLine("重置标题与时间（目标=" + targets + "）", null), call.location());
-                return CommandResult.success(1);
+                return CommandResult.success(targetCount);
             }
             default -> throw new CommandExecutionException("不支持的 title 类型：" + action);
         }
@@ -721,6 +826,30 @@ public final class FunctionSimulator {
             }
             return FormattedText.fromLegacy(rest);
         }
+    }
+
+    /** 读取 tellraw/title 的第一个目标参数；允许选择器的 NBT 参数内部包含空格。 */
+    private static int targetTokenEnd(String raw) {
+        int square = 0;
+        int curly = 0;
+        char quote = 0;
+        boolean escaped = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (quote != 0) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '[') square++;
+            else if (c == ']') square--;
+            else if (c == '{') curly++;
+            else if (c == '}') curly--;
+            else if (Character.isWhitespace(c) && square <= 0 && curly <= 0) return i;
+        }
+        return raw.length();
     }
 
     private FormattedText titleEventLine(String metadata, FormattedText titleText) {
@@ -1023,10 +1152,10 @@ public final class FunctionSimulator {
             if (args.size() != 6) {
                 throw new CommandExecutionException("scoreboard players operation 需要 target objective op source objective");
             }
-            String target = args.get(1);
+            String target = resolveSingleScoreHolder(args.get(1), call);
             String targetObjective = args.get(2);
             String operation = args.get(3);
-            String source = args.get(4);
+            String source = resolveSingleScoreHolder(args.get(4), call);
             String sourceObjective = args.get(5);
             if (!board.hasObjective(targetObjective) || !board.hasObjective(sourceObjective)) {
                 throw new CommandExecutionException("scoreboard operation 的记分项不存在");
@@ -1061,11 +1190,16 @@ public final class FunctionSimulator {
         if (args.size() < 3) {
             throw new CommandExecutionException("scoreboard players " + action + " 需要目标与记分项");
         }
-        String holder = args.get(1);
         String objective = args.get(2);
         if (!board.hasObjective(objective)) {
             throw new CommandExecutionException("记分项 " + objective + " 不存在");
         }
+        if (action.equals("reset")) {
+            List<String> holders = resolveScoreHolders(args.get(1), call);
+            for (String holder : holders) board.reset(holder, objective);
+            return CommandResult.success(holders.size());
+        }
+        String holder = resolveSingleScoreHolder(args.get(1), call);
         switch (action) {
             case "set", "add", "remove" -> {
                 if (args.size() != 4) {
@@ -1089,12 +1223,38 @@ public final class FunctionSimulator {
                 listener.onData("scoreboard " + holder + " " + objective, new NbtInt(score), call.location());
                 return CommandResult.success(score);
             }
-            case "reset" -> {
-                board.reset(holder, objective);
-                return CommandResult.success(1);
-            }
             default -> throw new CommandExecutionException("不支持的 scoreboard players 子命令：" + action);
         }
+    }
+
+    private List<String> resolveScoreHolders(String raw, CommandCall call) {
+        if (!TargetSelector.isSelector(raw)) return List.of(raw);
+        List<String> keys = new ArrayList<>();
+        for (TargetSelector.Target target : requireTargets(raw, call)) keys.add(scoreHolderKey(target));
+        return keys;
+    }
+
+    private String resolveSingleScoreHolder(String raw, CommandCall call) {
+        List<String> holders = resolveScoreHolders(raw, call);
+        if (holders.isEmpty()) throw new CommandExecutionException("目标选择器没有选中任何实体：" + raw);
+        if (holders.size() != 1) {
+            throw new CommandExecutionException("该记分板命令需要目标选择器恰好选中一个实体：" + raw
+                    + "（实际选中 " + holders.size() + " 个）");
+        }
+        return holders.getFirst();
+    }
+
+    /** 实体记分板持有者键：UUID 的字符串形式；没有 UUID 时使用稳定的 @e[列表下标] 键。 */
+    public static String scoreHolderKey(TargetSelector.Target target) {
+        NbtCompound entity = target.entity();
+        if (entity.get("UUID") instanceof io.github.bxwbb.storage.NbtArray uuid && uuid.size() == 4
+                && uuid.get(0) instanceof NbtScalar u0 && uuid.get(1) instanceof NbtScalar u1
+                && uuid.get(2) instanceof NbtScalar u2 && uuid.get(3) instanceof NbtScalar u3) {
+            long most = (u0.asLong() << 32) | (u1.asLong() & 0xffffffffL);
+            long least = (u2.asLong() << 32) | (u3.asLong() & 0xffffffffL);
+            return new java.util.UUID(most, least).toString();
+        }
+        return "@e[" + target.index() + "]";
     }
 
     private static int parseScoreInt(String raw) {
@@ -1242,15 +1402,12 @@ public final class FunctionSimulator {
         return lastError == null ? CommandResult.success(sum) : CommandResult.failure(lastError);
     }
 
-    /**
-     * RedTrace 目前只把“函数标签多目标调用”建模为一条命令创建多个命令上下文；
-     * execute as/at 等实体/位置上下文分叉尚未实现。
-     */
+    /** RedTrace 把函数标签多目标调用以及 execute as/at 的每个目标分支建模为命令上下文。 */
     private void consumeCommandFork() {
         if (commandForkBudget <= 0) {
             throw new SimulationLimitException(
                     "命令上下文数量超过 max_command_forks 上限 " + commandForkLimit
-                            + "（当前仅在函数标签多目标调用中建模；execute as 等实体上下文分叉未实现）");
+                            + "（仅在函数标签多目标调用与 execute as/at 分支中建模）");
         }
         commandForkBudget--;
     }
@@ -1279,76 +1436,198 @@ public final class FunctionSimulator {
         return executeParsed(parsed, nextDepth);
     }
 
+    /** execute 两阶段语义：先为所有上下文处理完子命令和条件/store，再执行 run/stores。 */
     private CommandResult executeExecute(McFunctionParser.Com_executeContext execute, CommandCall call) {
-        List<StoreOperation> stores = new ArrayList<>();
-        for (McFunctionParser.ExecPartContext part : execute.execPart()) {
-            if (part.condition() != null) {
-                ConditionResult outcome = evaluateConditionForTrace(part.condition(), call, part.KW_UNLESS() != null);
-                boolean holds = part.KW_UNLESS() == null ? outcome.matches() : !outcome.matches();
-                if (!holds) {
-                    // 中途条件使当前分支执行中断：run 和所有存储子命令都不执行，已有的 store 记录也不写入。
-                    emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
-                    return CommandResult.conditionFalse();
+        TargetSelector.Source initialSource = source;
+        List<ExecutePlan> plans = new ArrayList<>();
+        planExecute(execute, 0, new ArrayList<>(), plans, call);
+        if (execute.finalCondition() != null) {
+            List<CommandResult> results = new ArrayList<>();
+            List<List<StoreOperation>> pendingStores = new ArrayList<>();
+            List<int[]> pendingValues = new ArrayList<>();
+            try {
+                for (ExecutePlan plan : plans) {
+                    if (plan.immediateResult() != null) {
+                        results.add(plan.immediateResult());
+                        continue;
+                    }
+                    source = plan.source();
+                    McFunctionParser.FinalConditionContext finalCondition = execute.finalCondition();
+                    ConditionResult outcome = evaluateTerminalConditionForTrace(finalCondition.terminalCondition(), call,
+                            finalCondition.KW_UNLESS() != null);
+                    boolean unless = finalCondition.KW_UNLESS() != null;
+                    boolean holds = unless ? !outcome.matches() : outcome.matches();
+                    CommandResult result = holds
+                            ? CommandResult.success(unless ? 1 : outcome.resultCount())
+                            : CommandResult.conditionFalse();
+                    pendingStores.add(plan.stores());
+                    pendingValues.add(new int[]{result.success() ? 1 : 0, result.result()});
+                    results.add(result);
                 }
-            } else if (part.KW_STORE() != null) {
-                StoreOperation store = parseStore(part);
-                stores.add(store);
-                emitExecuteTrace(ExecuteTrace.leaf("store 子命令：" + describeStore(store)));
-            } else {
-                throw new CommandExecutionException("不支持的 execute 子命令：" + part.getText());
+            } finally {
+                source = initialSource;
             }
-        }
-
-        McFunctionParser.FinalConditionContext finalCondition = execute.finalCondition();
-        if (finalCondition != null) {
-            ConditionResult outcome = evaluateTerminalConditionForTrace(finalCondition.terminalCondition(), call,
-                    finalCondition.KW_UNLESS() != null);
-            boolean unless = finalCondition.KW_UNLESS() != null;
-            boolean holds = unless ? !outcome.matches() : outcome.matches();
-            CommandResult result = holds
-                    ? CommandResult.success(unless ? 1 : outcome.resultCount())
-                    : CommandResult.conditionFalse();
-            // 结尾条件本身执行完毕：if 成功输出匹配数量，unless 成功输出 1；失败输出 0。
-            // 此时存储子命令会按最终 success/result 写入（包括失败时的 0）。
-            applyStores(stores, result.success() ? 1 : 0, result.result());
-            return result;
+            for (int i = 0; i < pendingStores.size(); i++) {
+                applyStores(pendingStores.get(i), pendingValues.get(i)[0], pendingValues.get(i)[1]);
+            }
+            return aggregateResults(results);
         }
 
         if (execute.command() == null) {
             throw new CommandExecutionException("execute 缺少 run 或结尾条件子命令");
         }
-        CommandResult inner;
-        ReturnSignal returnSignal = null;
-        List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
-        List<ExecuteTrace> innerTrace = new ArrayList<>();
-        activeTraceNodes = innerTrace;
+        List<CommandResult> results = new ArrayList<>();
+        ReturnSignal returned = null;
         try {
-            inner = executeCommand(execute.command(), call);
-        } catch (ReturnSignal signal) {
-            // execute store ... run return ...：先按 return 自身的 success/result 完成外层存储，
-            // 再把同一个提前返回信号继续传给所在函数，函数仍然立刻结束。
-            returnSignal = signal;
-            inner = signal.result;
-        } catch (CommandExecutionException | IncorrectOperationException
-                 | DataDoesNotExistException | IllegalArgumentException exception) {
-            inner = CommandResult.failure(messageOf(exception));
+            for (ExecutePlan plan : plans) {
+                if (plan.immediateResult() != null) {
+                    results.add(plan.immediateResult());
+                    continue;
+                }
+                source = plan.source();
+                CommandResult inner;
+                ReturnSignal returnSignal = null;
+                List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
+                List<ExecuteTrace> innerTrace = new ArrayList<>();
+                activeTraceNodes = innerTrace;
+                try {
+                    inner = executeCommand(execute.command(), call);
+                } catch (ReturnSignal signal) {
+                    // execute store ... run return ...：先按 return 自身的 success/result 完成外层存储，
+                    // 再把同一个提前返回信号继续传给所在函数，函数仍然立刻结束。
+                    returnSignal = signal;
+                    inner = signal.result;
+                } catch (CommandExecutionException | IncorrectOperationException
+                         | DataDoesNotExistException | IllegalArgumentException exception) {
+                    inner = CommandResult.failure(messageOf(exception));
+                } finally {
+                    activeTraceNodes = previousTraceNodes;
+                }
+                List<ExecuteTrace> runChildren = new ArrayList<>(innerTrace);
+                runChildren.add(ExecuteTrace.leaf("运行命令：" + originalCommandText(call.command(), execute.command())));
+                runChildren.add(ExecuteTrace.leaf("执行结果：" + resultSummary(inner)
+                        + (returnSignal != null ? "（return 立即结束当前函数）" : "")));
+                emitExecuteTrace(new ExecuteTrace("run 子命令", runChildren));
+                if (inner.hasResult()) {
+                    applyStores(plan.stores(), inner.success() ? 1 : 0, inner.result());
+                }
+                if (returnSignal != null) {
+                    returned = returnSignal;
+                    break;
+                }
+                results.add(inner);
+            }
         } finally {
-            activeTraceNodes = previousTraceNodes;
+            source = initialSource;
         }
-        List<ExecuteTrace> runChildren = new ArrayList<>(innerTrace);
-        runChildren.add(ExecuteTrace.leaf("运行命令：" + originalCommandText(call.command(), execute.command())));
-        runChildren.add(ExecuteTrace.leaf("执行结果：" + resultSummary(inner)
-                + (returnSignal != null ? "（return 立即结束当前函数）" : "")));
-        emitExecuteTrace(new ExecuteTrace("run 子命令", runChildren));
-        if (inner.hasResult()) {
-            applyStores(stores, inner.success() ? 1 : 0, inner.result());
-        }
-        if (returnSignal != null) {
-            throw returnSignal;
-        }
-        return inner;
+        if (returned != null) throw returned;
+        return aggregateResults(results);
     }
 
+    private record ExecutePlan(TargetSelector.Source source, List<StoreOperation> stores,
+                               CommandResult immediateResult) {
+    }
+
+    /**
+     * 只处理 execute 的子命令并生成上下文计划，不执行 run。
+     * 先为所有分支求值条件、选择器和 store，随后调用方才会执行 run。
+     */
+    private void planExecute(McFunctionParser.Com_executeContext execute, int start,
+                             List<StoreOperation> stores, List<ExecutePlan> plans, CommandCall call) {
+        List<McFunctionParser.ExecPartContext> parts = execute.execPart();
+        for (int i = start; i < parts.size(); i++) {
+            McFunctionParser.ExecPartContext part = parts.get(i);
+            if (part.condition() != null) {
+                ConditionResult outcome = evaluateConditionForTrace(part.condition(), call, part.KW_UNLESS() != null);
+                boolean holds = part.KW_UNLESS() == null ? outcome.matches() : !outcome.matches();
+                if (!holds) {
+                    emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
+                    plans.add(new ExecutePlan(source, List.of(), CommandResult.conditionFalse()));
+                    return;
+                }
+            } else if (part.KW_STORE() != null) {
+                StoreOperation store = parseStore(part);
+                stores.add(store);
+                emitExecuteTrace(ExecuteTrace.leaf("store 子命令：" + describeStore(store)));
+            } else if (part.KW_AS() != null || part.KW_AT() != null) {
+                boolean at = part.KW_AS() == null;
+                String raw = part.targetSelector().getText();
+                List<TargetSelector.Target> targets = requireTargets(raw, call);
+                emitExecuteTrace(ExecuteTrace.leaf((at ? "at" : "as") + " 子命令：" + raw
+                        + "，匹配 " + targets.size() + " 个实体"));
+                TargetSelector.Source previousSource = source;
+                try {
+                    for (TargetSelector.Target target : targets) {
+                        consumeCommandFork();
+                        if (at) {
+                            double[] position = TargetSelector.position(target.entity());
+                            source = previousSource.withPosition(position[0], position[1], position[2]);
+                        } else {
+                            source = previousSource.withExecutor(target.index());
+                        }
+                        planExecute(execute, i + 1, new ArrayList<>(stores), plans, call);
+                    }
+                } finally {
+                    source = previousSource;
+                }
+                return;
+            } else if (part.KW_POSITIONED() != null) {
+                List<McFunctionParser.CoordinateContext> coordinates = part.position().coordinate();
+                double x = resolveCoordinate(coordinates.get(0), source.x());
+                double y = resolveCoordinate(coordinates.get(1), source.y());
+                double z = resolveCoordinate(coordinates.get(2), source.z());
+                source = source.withPosition(x, y, z);
+                emitExecuteTrace(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+            } else {
+                throw new CommandExecutionException("不支持的 execute 子命令：" + part.getText());
+            }
+        }
+        plans.add(new ExecutePlan(source, List.copyOf(stores), null));
+    }
+
+    private static CommandResult aggregateResults(List<CommandResult> results) {
+        boolean anyResult = false;
+        boolean allSuccess = true;
+        boolean allConditionFalse = true;
+        long resultSum = 0;
+        String firstError = null;
+        for (CommandResult result : results) {
+            if (!result.hasResult()) continue;
+            anyResult = true;
+            if (!result.conditionFalseResult()) allConditionFalse = false;
+            if (result.success()) {
+                resultSum += result.result();
+            } else {
+                allSuccess = false;
+                if (firstError == null && result.error() != null) firstError = result.error();
+            }
+        }
+        if (!anyResult) return CommandResult.voidResult();
+        if (allSuccess) {
+            int result = resultSum > Integer.MAX_VALUE ? Integer.MAX_VALUE
+                    : resultSum < Integer.MIN_VALUE ? Integer.MIN_VALUE : (int) resultSum;
+            return CommandResult.success(result);
+        }
+        if (allConditionFalse) return CommandResult.conditionFalse();
+        return firstError != null ? CommandResult.failure(firstError) : CommandResult.failed();
+    }
+    private double resolveCoordinate(McFunctionParser.CoordinateContext coordinate, double current) {
+        if (coordinate.TILDE() != null) {
+            if (coordinate.NUMBER() == null) return current;
+            return current + parseCoordinateNumber(coordinate.NUMBER().getText());
+        }
+        return parseCoordinateNumber(coordinate.getText());
+    }
+
+    private static double parseCoordinateNumber(String text) {
+        try {
+            return Double.parseDouble(text);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("execute positioned 的坐标无效：" + text);
+        }
+    }
+
+    /** execute as/at 的每个目标生成一个命令上下文分支；@s 与位置随分支来源变化。 */
     private void emitExecuteTrace(ExecuteTrace node) {
         if (activeTraceNodes != null) {
             activeTraceNodes.add(node);
@@ -1440,6 +1719,9 @@ public final class FunctionSimulator {
                         + names.get(2).getText() + " " + names.get(3).getText() : " matches "
                         + condition.randomRange().getText())));
                 details.add(ExecuteTrace.leaf("匹配结果：result=" + outcome.resultCount()));
+            } else if (condition.KW_ENTITY() != null) {
+                details.add(ExecuteTrace.leaf("实体选择器：" + condition.targetSelector().getText()));
+                details.add(ExecuteTrace.leaf("匹配结果：result=" + outcome.resultCount()));
             }
         }
         boolean holds = unless ? !outcome.matches() : outcome.matches();
@@ -1470,7 +1752,11 @@ public final class FunctionSimulator {
     }
 
     private ConditionResult evaluateTerminalCondition(McFunctionParser.TerminalConditionContext condition,
-                                                      CommandCall call) {
+                                                        CommandCall call) {
+        if (condition.KW_ENTITY() != null) {
+            List<TargetSelector.Target> selected = selectTargets(condition.targetSelector().getText(), call);
+            return new ConditionResult(!selected.isEmpty(), selected.size());
+        }
         if (condition.COM_DATA() != null) {
             String storageId = condition.resourceLocation().getText();
             NbtCompound root = context.storage().findRoot(storageId);

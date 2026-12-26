@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.1.1**
+**Current version: v1.1.2**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -27,19 +27,17 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.1.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.1.1-api.jar
+# build\libs\RedTrace-1.1.2-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.1.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.1.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
 ```
-
-GitHub Actions builds both the editor JAR and the API JAR for pull requests, manual runs and `v*` tag pushes, uploading them as the `RedTrace-editor-all` and `RedTrace-api` artifacts. Pushing a `v*` tag also creates a GitHub Release with both JARs attached. Ordinary pushes to `master`/`main` do not start an extra build, avoiding duplicate runs for the same commit.
 
 On Linux/macOS use `./gradlew` and `/` path separators.
 
@@ -52,8 +50,8 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.1.1-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.1.1-cli-all.jar --help
+java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.2-cli-all.jar --help
 ```
 
 ### Game context
@@ -74,16 +72,17 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 - Context files are JSON with `format`/`version`; each storage root is stored as an SNBT string to preserve NBT types, scoreboard objectives/holders are saved, `gameTicks` records simulation time, and `entities` stores the entity data list. Suggested default filename: `game_context.json`.
 - API access: `MinecraftContext.snapshot()` / `load(GameContext)`, `DebugSession.getGameContext()` / `loadGameContext(GameContext)`, and `GameContextFiles.save/load`.
 - The entity list is pure data `List<NbtCompound>`: each element is an unnamed NBT compound following Minecraft Java Edition entity data format (`id` namespaced ID, `Pos` as 3 doubles, `Motion` as 3 doubles, `Rotation` as 2 floats yaw/pitch, `UUID` as a 4-int array; optional fields include `OnGround`, `Tags`, `Passengers`, `data`, etc.). NBT types are preserved and nested tags/lists such as `Passengers` keep their original structure.
-- In context JSON, `entities` is an array of SNBT strings (one entity compound each). Read with `GameContext.entities()` or replace via `GameContext.withEntities(List<NbtCompound>)` / `MinecraftContext.entities(List<NbtCompound>)`. Entities are stored/displayed only; target selection, movement, collision, AI and all other entity behavior are not simulated.
-- Built-in `GameRules` default table: 59 Java Edition 26.3 game rules with name, category, Bool/Int type and default value. New contexts contain all defaults; context files save/restore the `gameRules` map. Use `gameRule(name)` and `withGameRule(name, GameRuleValue)` to read or derive a modified context. **Only `max_command_sequence_length` is implemented, and only for function execution chains (default 65536; command-block chains are not implemented).** The other 58 rules remain unimplemented; source comments state each entry's status.
+- In context JSON, `entities` is an array of SNBT strings (one entity compound each). Read with `GameContext.entities()` or replace via `GameContext.withEntities(List<NbtCompound>)` / `MinecraftContext.entities(List<NbtCompound>)`. Entities are read/matched as pure data by target selectors and related commands; movement, collision, AI, physics and other behavior are still not simulated.
+- Built-in `GameRules` default table: 59 Java Edition 26.3 game rules with name, category, Bool/Int type and default value. New contexts contain all defaults; context files save/restore the `gameRules` map. Use `gameRule(name)` and `withGameRule(name, GameRuleValue)` to read or derive a modified context. **Only `max_command_sequence_length` (function execution-chain limit, default 65536; command-block chains are not implemented) and `max_command_forks` (context budget for multi-target function tags and `execute as/at` branches) have behavior wired up.** The other 57 rules remain unimplemented; source comments state each entry's status.
 - `max_command_sequence_length` limits the total executed commands of the main function plus all nested calls in one run. The effective limit also respects `SimulationOptions.maxCommands` (the smaller value wins). Exceeding it throws `SimulationLimitException`; the message explicitly says only function chains are implemented and command-block chains are not.
+- `max_command_forks` consumes one command-context budget for each `function #tag` target function and each `execute as/at` branch; exceeding it throws `SimulationLimitException`. Other forks that depend on real entity/world contexts are not implemented.
 
 ### UI language and configuration
 
 On startup the editor reads or creates `RedTrace.ini` **next to the jar** and loads JSON language files from the sibling `language/` directory:
 
 ```text
-RedTrace-1.1.1-cli-all.jar
+RedTrace-1.1.2-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -104,17 +103,20 @@ To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.j
 ### Function hyperlinks
 
 - Jumpable function names in `.mcfunction` files (direct `function`, `execute ... run function`, `return run function`, `if/unless function`, and `#tags`) are bright cyan and underlined; function names on paused debug lines are underlined too.
-- Put the cursor on a function name and press `M-.` (`Esc` then `.`, Emacs' standard `xref-find-definitions` key): RedTrace infers the data-pack root from the current file's `data/...` location and opens `data/<ns>/function/<path>.mcfunction` (legacy `functions` directories are also supported) with the cursor at the first line.
-- A `#namespace:path` function tag opens `data/<namespace>/tags/function/<path>.json`.
+- Put the cursor on a function name and press `C-c g` (`Ctrl-C`, then lowercase `g` for go to definition): RedTrace infers the data-pack root from the current file's `data/...` location and opens `data/<ns>/function/<path>.mcfunction` (legacy `functions` directories are also supported) with the cursor at the first line.
+- A `#namespace:path` function tag opens `data/<namespace>/tags/function/<path>.json`.\n- Entity type tag references in selectors (`type=#namespace:path` / `type=!#namespace:path`) are also `C-c g` hyperlinks opening `data/<namespace>/tags/entity_type/<path>.json`; hover preview works for them too and per-file cursor restoration applies.
 - Successful jumps add both source and target paths to Find file history (target newest), so `C-p`/`C-n` in `C-x C-f` can switch back and forth between the files.
 - A missing target or a cursor outside a function name reports in the echo area; jumps are refused while a debug session is active.
-- `M-.` uses the existing `Esc` prefix plus `.` decoding, so it does not depend on terminal Ctrl+Enter modifier-key support and never conflicts with plain Enter.
+- `C-c g` does not depend on the `Esc` prefix or terminal Ctrl+Enter modifier-key support and does not conflict with plain Enter, `C-g` cancel or `C-c C-g`.
+- Hover preview: when the cursor rests on a resolvable function name/tag for about `650ms`, a character-bordered popup is drawn below the current line. Its title shows the function ID and its body shows target file lines. There is no fixed row/column cap: width grows naturally from the title and content, height shows as many content lines as fit below the current line, restricted only by the whole terminal boundary. Preview lines are syntax-highlighted by target type (`.mcfunction` commands/keywords/strings/numbers/macros/function links and tag JSON keys/strings/numbers/booleans/null), with syntax ANSI resets preserving the popup background. The overlay never changes buffer text, wrapping, the real cursor or window layout.
+- The preview hides or is suppressed when the cursor leaves the link, a key is pressed, or the mode switches to minibuffer/prefix/debug; unresolvable targets, read failures or insufficient space below also show nothing. The terminal loop polls every ~`100ms` to drive the dwell timer.
+- Each file keeps its own last cursor and scroll state (`lineIndex`, `charOffset`, `topLine`, `leftColumn`, `goalColumn`): leaving via `C-c g`, `C-x C-f`, Dired or window-buffer replacement and returning restores that position; a file opened for the first time still starts at its default position.
 
 ### Key bindings
 
 | Key | Action |
 | --- | --- |
-| `C-x C-f` | Find file/directory: prefilled with the current file path (current directory for scratch); `Tab` completes, `C-p`/`C-n` browse session path history |
+| `C-x C-f` | Find file/directory: prefilled with the current file path (current directory for scratch); `Tab` completes, `C-p`/`C-n` browse session path history and skip consecutive duplicates |
 | `C-x C-s` / `C-x s` | Save the current file (plain `C-s` is not save) |
 | `C-x C-w` | Write to another file |
 | `C-x C-c` | Quit; asks `yes` / `no` if there are unsaved changes |
@@ -164,7 +166,7 @@ An Emacs **window** here is a viewport inside the terminal, not an operating-sys
 - Characters, wide characters, tabs and control characters are rendered with display-width awareness. Control/escape characters cannot inject terminal sequences.
 - **Relative line numbers** follow Emacs style: the cursor's logical line shows its absolute line number, highlighted with an **orange background and bold white text**; other lines show their distance from the cursor line.
 - **Soft wrapping** wraps long source lines at the current window width. Wrapped rows preserve syntax highlighting and the current-line highlight; continuation rows keep blank line-number/marker gutters. Cursor visibility scrolling accounts for wrapped rows, inline summaries and trees.
-- `.mcfunction` syntax highlighting is Catppuccin Mocha-inspired: command names blue, subcommands/keywords purple, strings green, numbers peach, comments gray-purple and macro parameters yellow.
+- `.mcfunction` syntax highlighting is Catppuccin Mocha-inspired: command names blue, subcommands/keywords purple, strings green, numbers peach, comments gray-purple, macro parameters yellow and whole target-selector tokens teal (`@e[...]`, including `type=!#...`, `tag=!...`, `nbt=!{...}`). Entity type tag references inside selectors (`type=#...` / `type=!#...`, e.g. `#namespace:path`) are bright cyan and underlined like function links. `execute as/at/positioned/entity` keywords are purple. JSON tag files under `data/<namespace>/tags/...` (function tags, entity type tags, etc.) get read-only JSON highlighting: object keys bold blue, string values soft green, numbers peach, `true/false/null` purple and comments gray-purple, without changing text, width, cursor or scrolling.
 - Every `.mcfunction` line that actually contains a function invocation has a green **`ƒ`** marker in the left gutter. This covers direct `function`, `execute ... run function`, `execute if/unless function`, and `return run function`. The marker is separate from breakpoint dots and the yellow pause arrow, and does not disappear when the command is horizontally scrolled or cropped.
 - Directories use a simplified Dired: `../` appears first, directories sort before files, `Enter` opens a file/enters a directory, and `^` goes to the parent. Marking, renaming, deleting and searching are not implemented.
 
@@ -251,7 +253,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.1.1-api.jar"))
+    implementation(files("libs/RedTrace-1.1.2-api.jar"))
 }
 ```
 
@@ -305,6 +307,32 @@ Chat text from `say`/`tellraw` is printed directly with no `[聊天]` prefix; `s
 
 Comments start only when the very first character of a line is `#`. A `#` after leading whitespace or elsewhere in a line is not a comment (for example `say` keeps it as message text; other commands reject it as a syntax error).
 
+### Target selectors
+
+Command targets are now selectors over the pure-data entity list in `GameContext.entities`:
+
+```mcfunction
+@e
+@a
+@p
+@r
+@s
+@e[type=minecraft:pig,distance=..5,limit=1,sort=nearest]
+@e[x=0,y=64,z=0,dx=10,dy=5,dz=10,nbt={data:{owner:"Alice"}}]
+```
+
+- Variables: `@e` all entities, `@a` all players (`id` is `minecraft:player`), `@p` nearest player, `@r` random player, `@s` current executor.
+- `distance=<range>` matches Euclidean distance from the selector origin (`..5`, `3..`, `2..8`, exact values; negative/invalid ranges error).
+- `x/y/z` set the selector origin as absolute coordinates or `~` offsets from the current execution position; `dx/dy/dz` define an inclusive box cornered at that origin.
+- `type=<entity id>` / `type=!<entity id>` matches entity `id` with optional `minecraft:` namespace; `type=!#namespace:path` / `type=#namespace:path` reads `data/<namespace>/tags/entity_type/<path>.json` (also accepts `entity_types`), recursively expands nested tags and supports `required:false`.
+- `nbt=<SNBT compound>` / `nbt=!<SNBT>` matches NBT subsets using `NbtMatcher` (expected compound keys must exist and match recursively; lists/arrays require equal length and order; scalars require the same NBT type and value).
+- `limit=<positive int>` and `sort=nearest|furthest|random|arbitrary`; `@p/@r` default to `limit=1`, `@p` defaults to nearest and `@r` to random.
+- `tag=<tag>` / `tag=!<tag>` matches the entity NBT `Tags` string list (scoreboard tags); it composes with type/nbt/distance/etc. `team`, `scores`, `name`, `level`, `gamemode`, `advancements`, `predicate`, `x_rotation`, `y_rotation` and `haspermission` remain unimplemented and produce a clear "not implemented" command error.
+- Example: `execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn` selects every entity outside the `no_hostil` type tag, without the `spawn_afijo_setup` tag and not matching `Invulnerable:1b`, then runs the target function once per selected entity.
+- At top level the default executor is the first player in the entity list (at its `Pos`), or world origin with no executor if there is no player. `execute as/at/positioned` derives a new execution source.
+- Selectors are used by `tellraw`, `title`, `scoreboard players`, and `execute as/at/if entity/unless entity`; `say` still uses the fixed `[Unknow]` sender.
+- Entity scoreboard holders use the UUID string; entities without `UUID` use `@e[list-index]`. Non-`@` names remain literal fake-player holders.
+
 ### `say`
 
 ```mcfunction
@@ -319,12 +347,12 @@ The rest of the line after `say` is the message; leading message separator white
 tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
 ```
 
-The target selector is accepted but ignored. RedTrace simulates the visible text and terminal-renderable styles from text components. Both legacy field style and typed components (`type: "text"`, `"translatable"`, `"score"`, `"selector"`, `"keybind"`, `"nbt"`, `"storage"`) are accepted. Chat output is shown directly with **no `[聊天]` prefix** in both the batch CLI and the editor's `*RedTrace Output*` window:
+The target selector is resolved against the entity list to determine recipients; no matching target fails the command and success returns the recipient count. RedTrace emits the visible text and terminal-renderable styles once rather than simulating per-recipient messages. Both legacy field style and typed components (`type: "text"`, `"translatable"`, `"score"`, `"selector"`, `"keybind"`, `"nbt"`, `"storage"`) are accepted. Chat output is shown directly with **no `[聊天]` prefix** in both the batch CLI and the editor's `*RedTrace Output*` window:
 
 - `text`: strings, numbers, booleans or nested components; `extra` / `children` append child components recursively. Roots may be objects, arrays, strings or primitive scalars.
 - `translate` / `translatable`: supports a `with` argument list, `fallback`, and `%s`, `%1$s`, `%2$s`, `%%` formatting. A small set of common chat keys (such as `chat.type.text` and `multiplayer.player.joined`) is built in; otherwise the fallback, or the key itself, is used. With no `with` arguments the key text is kept and its `§` formatting codes and inherited component styles are still parsed (useful for colored translation-key test strings).
 - `score`: `{"score":{"name":"Alice","objective":"points"}}` reads the current simulated/debug scoreboard. Missing scores render as an empty string; `name` is treated as a literal holder, not a resolved selector.
-- `selector`: accepts selector text such as `@s` or `@a`; there is no entity/world model, so the selector literal is emitted and selector formatting fields such as `separator` are not simulated.
+- `selector`: accepts selector text such as `@s` or `@a`; selector components still emit the selector literal rather than expanding to entity names, and display fields such as `separator` are not simulated.
 - `keybind`: accepts a key binding id such as `key.jump`; without a client key layout the id itself is emitted.
 - `nbt`: storage sources are supported, for example `{"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "}` (the `path` field and typed `type:"nbt"` form are also accepted). With `interpret:true`, selected strings are recursively parsed as text components; with `interpret:false`, strings emit their raw value and other tags emit SNBT. Multiple results are joined by `separator` (default `, `). Unnamespaced storage IDs default to `minecraft:`.
 - `storage`: `{"type":"storage","storage":"demo:data","path":"message","interpret":true}` is equivalent to an NBT text component with a storage source.
@@ -347,7 +375,7 @@ title @a reset
 - `times` takes three non-negative integer ticks and updates the title timing for those targets; defaults are 10 fade-in, 70 stay and 20 fade-out ticks.
 - `title`, `subtitle` and `actionbar` take a text component or plain string, applying component styles and Java Edition `§` formatting codes. `subtitle` and `actionbar` share the target's current timing settings.
 - `clear` clears the title; `reset` resets the title and restores that target's timing to defaults.
-- RedTrace has no real player receivers; selectors/player names are literal keys for title timing state and are not entity-resolved.
+- Selectors are resolved against the entity list to validate recipients; `title times/reset` state remains keyed by the raw target text. No matching target fails the command, and success returns the recipient count.
 - `title` also works after `execute ... run`; it does not call a function itself.
 
 The command does **not** pretend to be an ordinary chat message. It emits a distinct event line with a dark purple background; `[事件]` is emphasized in bold yellow on that background, metadata is light gray, and the title text keeps its own colors/font styles while the whole line receives the event background. Example:
@@ -438,7 +466,7 @@ Java syntax: `gamerule <rule> [<value>]`.
 - With a value, strictly type-checks against the rule table: boolean rules accept only `true`/`false`, and integer rules accept only a 32-bit decimal integer. The value is written to the current `GameContext.gameRules`, reports `Gamerule <rule> is now set to: <value>`, and succeeds with result 1.
 - Unknown rule names (case-sensitive), wrong types and out-of-range integers produce a command error and leave the rule unchanged.
 - Changes take effect immediately for later commands, the debug tree's Game Rules branch, and context snapshots/save files. `execute store result ... run gamerule ...` captures the successful result 1.
-- Querying/setting a rule does not mean its behavior is implemented. Only `max_command_sequence_length` (function execution chains) and `max_command_forks` (multi-target function tags, limited modeling) currently affect behavior; the other rules remain stored data only.
+- Querying/setting a rule does not mean its behavior is implemented. Only `max_command_sequence_length` (function execution chains) and `max_command_forks` (multi-target function tags and `execute as/at` branches) currently affect behavior; the other rules remain stored data only.
 
 ### `random`
 
@@ -461,7 +489,7 @@ RedTrace provides an in-memory scoreboard subset:
 - `execute if/unless score <holder> <objective> (<comparator> <holder> <objective> | matches <int_range>)`
 - `execute store result|success score <holder> <objective>`
 
-Only literal holders are supported; selectors, teams, display/enable/disable and reading objectives as NBT/data are not.
+`scoreboard players` accepts literal fake-player holders and target selectors (resolved to entity holders); teams, display/enable/disable and reading objectives as NBT/data are not.
 
 ### `compute`
 
@@ -488,12 +516,13 @@ condition  := data storage <id> <path>
 ```
 
 - Subcommands run left-to-right. A false intermediate condition aborts the branch: later conditions, stores and `run` do not execute, and **nothing is written by already-recorded stores**. This returns success=0/result=0 without an error.
+- `execute` follows Java Edition's breadth-first semantics: all `if/unless`, `as/at/positioned` and `store` subcommands are evaluated for every command context before any `run` executes; `store` writes are applied last, so side effects from one branch's `run` cannot affect another branch's earlier conditions or selector resolution.
 - A trailing `if`/`unless` without `run` returns the condition's result (selected tag count for a path, 1 for matched SNBT/predicate, or 0). Stores recorded before a finishing condition do write based on the final success/result.
 - `store result` writes the integer result; `store success` writes 1/0. The value is multiplied by `scale` and converted to the requested NBT type. A Void inner command skips the write entirely. A completed failing inner command (`run`/trailing condition) writes 0; an aborted intermediate condition writes nothing.
 - `data storage <id> <path>` matches if at least one tag is selected. The SNBT form matches the whole root with subset compound matching, equal-length/ordered lists and arrays, exact NBT types/values, and `true`/`false` as `1b`/`0b`.
 - `function <id>` runs the function once (side effects are preserved) and tests whether it has a non-zero return value.
 - `store` can be repeated; targets use the same rules as `data modify set`.
-- World-context modifiers/conditions (`align`, `anchored`, `as`, `at`, `facing`, `in`, `on`, `positioned`, `rotated`, `summon`, `store block/bossbar/entity`, biome/block/entity/items/loaded/slots/etc.) are not implemented.
+- `as/at/positioned` modifiers and `if/unless entity` are supported; other world-context modifiers/conditions (`align`, `anchored`, `facing`, `in`, `on`, `rotated`, `summon`, `store block/bossbar/entity`, biome/block/items/loaded/slots/etc.) are not implemented.
 
 ### Inline predicates
 
@@ -601,6 +630,21 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ## Changelog
 
+### v1.1.2
+
+- Entity type tag references inside selectors (`type=#namespace:path` / `type=!#namespace:path`) are now underlined bright-cyan hyperlinks: `C-c g` opens `data/<namespace>/tags/entity_type/<path>.json`, with hover preview, Find file history and per-file cursor restoration.
+- Syntax highlighting now covers `execute as/at/positioned/entity` keywords and whole `@e[...]` target-selector tokens in teal (including `type=!#...`, `tag=!...` and `nbt=!{...}`; `#` inside selectors is no longer treated as a comment or truncates highlighting).
+- Each file now remembers its own cursor and scroll position across hyperlink jumps, Find file opens and window-buffer replacement (line, character offset, topLine, leftColumn, goalColumn); new files still start at their default position.
+- Find file path history no longer contains consecutive duplicates: normalized-equal paths are stored once (new submissions move to the front), and `C-p`/`C-n` skip entries identical to the current draft or currently displayed item.
+- Function hyperlinks support hover code previews: after about 650ms on a resolvable link, a character-bordered popup below the current line shows target `mcfunction`/tag JSON content. It grows naturally up to the whole terminal boundary and can use all remaining rows below the current line; it hides on cursor leave, key press, mode change or insufficient space and never modifies buffers or window layout.
+- Hover preview content now uses syntax highlighting: full mcfunction colors for function targets and key/string/number/boolean/null colors for tag JSON, preserving the popup background across ANSI resets.
+- The function hyperlink shortcut changed from `M-.` to `C-c g` (`Ctrl-C`, then lowercase `g`) because terminals could not reliably deliver the `Esc` prefix; `M-.` no longer triggers jumps.
+- Data-pack JSON tag files under `data/<namespace>/tags/...` get JSON syntax highlighting (keys, strings, numbers, booleans/null, comments) with unchanged layout, cursor and scrolling.
+- Added target selectors over `GameContext.entities`: `@e/@a/@p/@r/@s` plus `distance`, `x/y/z`, `dx/dy/dz`, `type`, `nbt`, `limit`, `sort`; `tag`/`tag=!` matches entity `Tags`, and `type=#/!#entity_type` recursively loads entity type tags from the data pack; `team`, `scores` and similar arguments report a clear not-implemented error.
+- `tellraw`, `title` and `scoreboard players` now resolve target selectors; entity scoreboard holders use their UUID (or `@e[list-index]` when `UUID` is absent).
+- `execute` now uses a two-phase breadth-first plan: evaluate conditions/selectors and record `store` operations for every `as/at` branch first, run each context's command, then apply stores. Regression tests verify that one branch's `run` cannot affect another branch's conditions and that a `run` write to a store target is overwritten by the final stored result.
+- `execute` now supports `as <selector>`, `at <selector>`, `positioned <x> <y> <z>` and `if/unless entity <selector>`. The top-level default executor is the first player in the entity list; each `execute as/at` target branch consumes the `max_command_forks` budget.
+
 ### v1.1.1
 
 - Added the pure-data entity list `entities` (`List<NbtCompound>`, following Minecraft entity NBT format) to `GameContext`: deep copies, `withEntities`, context JSON `entities` SNBT array save/load, and a `Game context → Entities` debug-tree branch showing each entity's field hierarchy. No entity behavior or entity commands are implemented yet.
@@ -627,8 +671,6 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 - Added an injectable log-style timestamp `[0:0:0#0] ` before every simulation output record, colored by severity: blue background for info, yellow for warnings and red for errors. The default clock is fixed at tick 0; `SimulationClock` / `MinecraftContext.clock(...)` is the extension point for future per-tick delayed output.
 - Added Minecraft: Java Edition `§` formatting codes (colors, RGB, bold, italic, underline, strikethrough, obfuscated and reset). Java semantics are followed: color codes clear previously active formatting, so bold red requires `§c§l`. Chat output renders ANSI styles in the batch CLI and the editor's right-hand output window; Bedrock-only codes are not treated as formatting codes.
 - Prominently noted Minecraft: Java Edition 26.3 as the simulation target in both READMEs.
-- Deduplicated GitHub Actions releases: ordinary `master`/`main` pushes no longer build; pushing a `v*` tag builds once and automatically creates a GitHub Release with both the editor JAR and the API JAR.
-
 ## Contributing
 
 RedTrace is still evolving; many command edge cases and debugging interactions are refined through real-world usage. If you hit an exception, find behavior that differs from expectations, or have an idea for the editor experience, please open an Issue to discuss it. If you would like to improve something yourself, pull requests are very welcome.

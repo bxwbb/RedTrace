@@ -28,6 +28,11 @@ class FunctionHyperlinkUiTest {
         return session;
     }
 
+    private static void followLink(EmacsSession session) {
+        session.handleKey(KeyEvent.ctrl('c'));
+        session.handleKey(KeyEvent.character('g'));
+    }
+
     @Test
     void ctrlEnterJumpsToFunctionFileUnderlinesLinkAndRecordsFindFileHistory() throws IOException {
         Path main = write("pack/data/demo/function/main.mcfunction", "function demo:lib/target\n");
@@ -37,7 +42,7 @@ class FunctionHyperlinkUiTest {
         assertTrue(before.lines().get(0).contains("4;38;2;116;199;236"), before.lines().get(0));
         EditorWindow window = session.selectedWindow();
         window.charOffset = session.buffer().line(0).indexOf("demo:lib/target") + 4;
-        session.handleKey(KeyEvent.meta('.'));
+        followLink(session);
         assertEquals("target.mcfunction", session.buffer().displayName());
         assertEquals(0, session.lineIndex());
         assertEquals(0, session.charOffset());
@@ -47,9 +52,12 @@ class FunctionHyperlinkUiTest {
         session.handleKey(KeyEvent.ctrl('f'));
         assertEquals(target.toAbsolutePath().normalize().toString(), session.minibuffer());
         session.handleKey(KeyEvent.ctrl('p'));
-        assertEquals(target.toAbsolutePath().normalize().toString(), session.minibuffer());
+        assertEquals(main.toAbsolutePath().normalize().toString(), session.minibuffer(),
+                "第一下 C-p 跳过与当前草稿相同的目标路径，直接回到来源");
         session.handleKey(KeyEvent.ctrl('p'));
         assertEquals(main.toAbsolutePath().normalize().toString(), session.minibuffer());
+        session.handleKey(KeyEvent.ctrl('n'));
+        assertEquals(target.toAbsolutePath().normalize().toString(), session.minibuffer());
         session.handleKey(KeyEvent.ctrl('n'));
         assertEquals(target.toAbsolutePath().normalize().toString(), session.minibuffer());
     }
@@ -60,8 +68,28 @@ class FunctionHyperlinkUiTest {
         Path tag = write("pack/data/demo/tags/function/all.json", "{\"values\":[\"demo:lib/target\"]}");
         EmacsSession session = session(main);
         session.selectedWindow().charOffset = session.buffer().line(0).indexOf("#demo:all") + 2;
-        session.handleKey(KeyEvent.meta('.'));
+        followLink(session);
         assertEquals("all.json", session.buffer().displayName());
         assertEquals(tag.toAbsolutePath().normalize(), session.buffer().path().orElseThrow());
+    }
+
+    @Test
+    void entityTypeTagInsideSelectorOpensEntityTypeTagJson() throws IOException {
+        Path main = write("pack/data/demo/function/type-tag.mcfunction",
+                "execute as @e[type=!#demo:no_hostil] run say hi\n");
+        Path tag = write("pack/data/demo/tags/entity_type/no_hostil.json",
+                "{\"values\":[\"minecraft:pig\"]}");
+        EmacsSession session = session(main);
+        session.selectedWindow().charOffset =
+                session.buffer().line(0).indexOf("#demo:no_hostil") + 3;
+        session.tickHover(1000L);
+        session.tickHover(1000L + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+        assertTrue(session.hoverPreview() != null
+                        && session.hoverPreview().target().toAbsolutePath().normalize().equals(tag.toAbsolutePath().normalize()),
+                "实体类型标签超链接也应支持悬停代码预览");
+        followLink(session);
+        assertEquals("no_hostil.json", session.buffer().displayName());
+        assertEquals(tag.toAbsolutePath().normalize(), session.buffer().path().orElseThrow());
+        assertTrue(session.message().startsWith("Jumped to function:"), session.message());
     }
 }

@@ -139,6 +139,22 @@ execPart
     : (KW_IF | KW_UNLESS) condition
     | KW_STORE ID CH_STORAGE resourceLocation nbt_expr ID NUMBER   // store result storage <rl> <path> int 1
     | KW_STORE ID KW_SCORE name name
+    | KW_AS targetSelector
+    | KW_AT targetSelector
+    | KW_POSITIONED position
+    ;
+
+targetSelector
+    : SELECTOR
+    ;
+
+position
+    : coordinate coordinate coordinate
+    ;
+
+coordinate
+    : TILDE NUMBER?
+    | NUMBER
     ;
 
 // execute 的结尾条件直接输出测试结果，不需要 run。
@@ -149,6 +165,7 @@ finalCondition
 terminalCondition
     : COM_DATA CH_STORAGE resourceLocation (nbt_expr | snbt)
     | KW_PREDICATE snbt
+    | KW_ENTITY targetSelector
     | KW_SCORE name name (scoreComparator name name | KW_MATCHES randomRange)
     ;
 
@@ -163,6 +180,7 @@ com_scoreboard
 
 scoreArg
     : name | NUMBER | STRING
+    | SELECTOR
     | OP_SET | OP_LT | OP_LE | OP_GT | OP_GE
     | OP_ADD_ASSIGN | OP_SUB_ASSIGN | OP_MUL_ASSIGN | OP_DIV_ASSIGN | OP_MOD_ASSIGN | OP_SWAP
     | STAR
@@ -204,6 +222,7 @@ name
     | KW_PREDICATE | KW_FUNCTION | KW_WITH | KW_STORE | KW_TRUE | KW_FALSE
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
+    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY
     ;
 
 // ==================== 资源位置 ====================

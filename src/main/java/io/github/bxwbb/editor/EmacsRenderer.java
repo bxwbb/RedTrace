@@ -3,7 +3,9 @@ package io.github.bxwbb.editor;
 import io.github.bxwbb.i18n.EditorLocalization;
 
 import io.github.bxwbb.debug.StorageMutation;
+import org.jline.utils.AttributedString;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -35,6 +37,12 @@ public final class EmacsRenderer {
     /** 当前命令改变了该节点：未选中时整行红底白字，选中时保持白底但改为红字。 */
     static final String DEBUG_TREE_CHANGED_STYLE = "\u001b[48;2;183;28;28m\u001b[38;2;255;255;255m";
     static final String DEBUG_TREE_CHANGED_SELECTED_STYLE = "\u001b[48;2;255;255;255m\u001b[38;2;183;28;28m";
+    /** 悬停函数链接时覆盖绘制的预览小窗口。 */
+    private static final String HOVER_POPUP_BORDER_STYLE =
+            "\u001b[1;48;2;30;30;46m\u001b[38;2;137;180;250m";
+    private static final String HOVER_POPUP_BG_STYLE = "\u001b[48;2;30;30;46m";
+    private static final String HOVER_POPUP_TEXT_STYLE =
+            HOVER_POPUP_BG_STYLE + "\u001b[38;2;205;214;244m";
     private static final String WHITE_TEXT = "\u001b[38;2;255;255;255m";
     private static final String TAG_ORANGE_STYLE = "\u001b[48;2;230;126;34m" + WHITE_TEXT;
     private static final String TAG_MAGENTA_STYLE = "\u001b[48;2;194;24;150m" + WHITE_TEXT;
@@ -157,9 +165,77 @@ public final class EmacsRenderer {
             int absoluteColumn = selectedPlacement.column() + gutterWidth + wrapColumn;
             cursorColumn = Math.max(selectedPlacement.column(),
                     Math.min(selectedPlacement.column() + selectedPlacement.columns() - 1, absoluteColumn));
+            applyHoverPreview(session, lines, cursorRow, cursorColumn, rows, columns);
         }
 
         return new Screen(lines, cursorRow, cursorColumn);
+    }
+
+    /** 在光标所在行下方覆盖绘制函数目标文件的前几行；预览属于渲染层，不改动实际缓冲区或光标。 */
+    private static void applyHoverPreview(EmacsSession session, List<String> lines,
+                                          int cursorRow, int cursorColumn, int rows, int columns) {
+        EmacsSession.HoverPreview preview = session.hoverPreview();
+        if (preview == null) return;
+        int top = cursorRow + 1;
+        int availableRows = (rows - 1) - top;
+        if (availableRows < 3) return;
+        // 标题两侧留出基本边距，并至少保留两格横线，避免标题紧贴右上角。
+        int naturalWidth = DisplayWidth.widthOf(DisplayWidth.sanitizeSingleLine(preview.token())) + 7;
+        for (String text : preview.lines()) {
+            naturalWidth = Math.max(naturalWidth,
+                    DisplayWidth.widthOf(DisplayWidth.sanitizeSingleLine(text)) + 4);
+        }
+        int width = Math.min(Math.max(16, naturalWidth), columns);
+        if (width < 16) return;
+        int height = Math.min(Math.max(3, preview.lines().size() + 2), availableRows);
+        int left = Math.max(0, Math.min(cursorColumn, columns - width));
+        List<String> popup = buildHoverPopup(preview, width, height);
+        for (int row = 0; row < popup.size(); row++) {
+            int screenRow = top + row;
+            if (screenRow < 0 || screenRow >= rows - 1) break;
+            lines.set(screenRow, overlayRow(lines.get(screenRow), left, popup.get(row), width, columns));
+        }
+    }
+
+    private static List<String> buildHoverPopup(EmacsSession.HoverPreview preview, int width, int height) {
+        List<String> popup = new ArrayList<>();
+        // fitWidth 会把短标题补满空格；这里只借用它做截断，去掉尾部填充后再用横线补齐到右边框。
+        String title = DisplayWidth.fitWidth(DisplayWidth.sanitizeSingleLine(preview.token()), Math.max(0, width - 5))
+                .stripTrailing();
+        int titleWidth = DisplayWidth.widthOf(title);
+        String topBorder = "┌─ " + title + " " + "─".repeat(Math.max(0, width - 5 - titleWidth)) + "┐";
+        popup.add(HOVER_POPUP_BORDER_STYLE + topBorder + RESET);
+        int contentRows = height - 2;
+        for (int i = 0; i < contentRows; i++) {
+            String text = i < preview.lines().size() ? preview.lines().get(i) : "";
+            if (i == 0 && preview.lines().isEmpty()) text = EditorLocalization.t("(empty)");
+            String safe = DisplayWidth.sanitizeSingleLine(text);
+            int[] styles = hoverContentStyles(preview.target(), safe);
+            String fitted = DisplayWidth.renderRange(safe, 0, Math.max(0, width - 4), styles);
+            if (styles != null) {
+                // DisplayWidth 的每种样式都以 reset 开头；补回预览窗底色，语法颜色之外仍保持弹窗背景。
+                fitted = fitted.replace("\u001b[0m", "\u001b[0m" + HOVER_POPUP_BG_STYLE);
+            }
+            popup.add(HOVER_POPUP_TEXT_STYLE + "│ " + fitted + " │" + RESET);
+        }
+        popup.add(HOVER_POPUP_BORDER_STYLE + "└" + "─".repeat(Math.max(0, width - 2)) + "┘" + RESET);
+        return popup;
+    }
+
+    private static int[] hoverContentStyles(Path target, String text) {
+        if (target == null) return null;
+        Path name = target.getFileName();
+        String fileName = name == null ? "" : name.toString().toLowerCase(java.util.Locale.ROOT);
+        if (fileName.endsWith(".mcfunction")) return McFunctionHighlighter.highlight(text);
+        if (EditorBuffer.isTagJsonPath(target)) return JsonTagHighlighter.highlight(text);
+        return null;
+    }
+
+    private static String overlayRow(String originalAnsi, int left, String overlayAnsi, int width, int columns) {
+        String plain = AttributedString.stripAnsi(originalAnsi);
+        String prefix = DisplayWidth.renderRange(plain, 0, left);
+        String suffix = DisplayWidth.renderRange(plain, left + width, Math.max(0, columns - left - width));
+        return prefix + overlayAnsi + suffix;
     }
 
     private record Body(List<String> rows, int cursorRow) {
@@ -246,7 +322,8 @@ public final class EmacsRenderer {
         int bufferLine = window.topLine;
         while (rows.size() < contentRows && bufferLine < window.buffer.lineCount()) {
             String text = window.buffer.line(bufferLine);
-            int[] styles = window.buffer.isMcFunction() ? McFunctionHighlighter.highlight(text) : null;
+            int[] styles = window.buffer.isMcFunction() ? McFunctionHighlighter.highlight(text)
+                    : window.buffer.isTagJson() ? JsonTagHighlighter.highlight(text) : null;
             List<WrapSegment> segments = wrapSegments(text, textColumns);
             int firstVisualRow = rows.size();
             int visibleSegments = 0;
@@ -326,7 +403,7 @@ public final class EmacsRenderer {
         if (session.isDebugLineHighlighted(window, bufferLine)) {
             return gutter + renderDebugHighlightedText(text, 0, textColumns, styles);
         }
-        if (window.buffer.isMcFunction()) {
+        if (window.buffer.isMcFunction() || window.buffer.isTagJson()) {
             return gutter + DisplayWidth.renderRange(text, 0, textColumns, styles);
         }
         var formattedLine = window.buffer.formattedLine(bufferLine);
@@ -578,6 +655,11 @@ public final class EmacsRenderer {
         }
         if (buffer.isMcFunction()) {
             int[] styles = McFunctionHighlighter.highlight(text);
+            String rendered = DisplayWidth.renderRange(text, window.leftColumn, textColumns, styles);
+            return lineGutter(session, window, bufferLine, gutterWidth) + rendered;
+        }
+        if (buffer.isTagJson()) {
+            int[] styles = JsonTagHighlighter.highlight(text);
             String rendered = DisplayWidth.renderRange(text, window.leftColumn, textColumns, styles);
             return lineGutter(session, window, bufferLine, gutterWidth) + rendered;
         }

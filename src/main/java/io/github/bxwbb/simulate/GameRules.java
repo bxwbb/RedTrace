@@ -9,8 +9,8 @@ import java.util.Optional;
 
 /**
  * Minecraft Java 版 26.3 的游戏规则默认表。max_command_sequence_length 仅实现函数执行链限制，
- * max_command_forks 仅在函数标签多目标调用中建模；其余规则当前均未实现。命令方块链、
- * execute as/at 等实体上下文分叉未实现。
+ * max_command_forks 在函数标签多目标调用与 execute as/at 分支中建模；其余规则当前均未实现。
+ * 命令方块链未实现。
  * 名称使用 26.x 蛇形命名；不包含基岩版独有规则。
  */
 public final class GameRules {
@@ -44,7 +44,7 @@ public final class GameRules {
         bool(definitions, "Miscellaneous", "command_blocks_work", true); // 未实现（仅登记，不生效）
         bool(definitions, "Miscellaneous", "global_sound_events", true); // 未实现（仅登记，不生效）
         integer(definitions, "Miscellaneous", "max_block_modifications", 32768); // 未实现（仅登记，不生效）
-        integer(definitions, "Miscellaneous", "max_command_forks", 65536); // 仅实现函数标签多目标调用的上下文计数（execute as 等未实现）
+        integer(definitions, "Miscellaneous", "max_command_forks", 65536); // 仅实现函数标签多目标调用与 execute as/at 分支的命令上下文计数
         integer(definitions, "Miscellaneous", "max_command_sequence_length", 65536); // 仅实现函数执行链限制（命令方块链未实现）
         integer(definitions, "Miscellaneous", "max_minecart_speed", 8); // 未实现（仅登记，不生效）
         bool(definitions, "Miscellaneous", "reduced_debug_info", false); // 未实现（仅登记，不生效）

@@ -206,6 +206,22 @@ public final class EditorBuffer {
         return name != null && name.toString().toLowerCase(Locale.ROOT).endsWith(".mcfunction");
     }
 
+    /** 数据包 tags 目录下的 JSON 标签文件（函数标签、实体类型标签等）启用只读 JSON 语法高亮。 */
+    public boolean isTagJson() {
+        if (directoryListing || path == null) return false;
+        return isTagJsonPath(path);
+    }
+
+    static boolean isTagJsonPath(Path file) {
+        if (file == null) return false;
+        Path name = file.getFileName();
+        if (name == null || !name.toString().toLowerCase(Locale.ROOT).endsWith(".json")) return false;
+        for (Path part : file) {
+            if (part != null && part.toString().equals("tags")) return true;
+        }
+        return false;
+    }
+
     /** 目录列表中的可选项（包含合成的 ".."）；普通文件缓冲区返回空列表。 */
     public List<Entry> entries() {
         return entries;

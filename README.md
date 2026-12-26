@@ -2,7 +2,7 @@
 
 **中文** | [English](README_EN.md)
 
-**当前版本：v1.1.1**
+**当前版本：v1.1.2**
 
 > **模拟目标：Minecraft Java 版 26.3**
 
@@ -23,19 +23,17 @@ RedTrace 是一个用 Java 编写的 **Minecraft Java 版 26.3 `.mcfunction` 函
 # 构建编辑器可执行 fat jar 和轻量 API jar
 .\gradlew.bat shadowJar apiJar
 # 编辑器 jar：包含 JLine、内置编辑器/CLI，可直接 java -jar 运行
-java -jar build\libs\RedTrace-1.1.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
 # API jar：嵌入 NeoForge 模组或 JVM 程序使用，不包含编辑器和 JLine
-# build\libs\RedTrace-1.1.1-api.jar
+# build\libs\RedTrace-1.1.2-api.jar
 
 # 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.1.1-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.1.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # 运行测试
 .\gradlew.bat test
 ```
-
-GitHub Actions 会在 PR、手动触发和推送 `v*` 标签时同时构建编辑器 jar 与 API jar，并分别上传为构建产物 `RedTrace-editor-all` 和 `RedTrace-api`；推送 `v*` 标签时还会自动创建 GitHub Release，并把两个 jar 作为 Release 附件上传。普通 `master`/`main` push 不会额外构建，避免同一提交重复运行。
 
 Linux / macOS 将 `.\gradlew.bat` 换为 `./gradlew`，路径分隔符换为 `/` 即可。
 
@@ -57,10 +55,10 @@ Opened E:\...\demo.mcfunction
 
 ```powershell
 # 在真实终端里直接打开文件；省略文件则进入 *scratch* 空缓冲区
-java -jar build\libs\RedTrace-1.1.1-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.1.2-cli-all.jar examples\hello.mcfunction
 
 # 帮助和按键列表
-java -jar build\libs\RedTrace-1.1.1-cli-all.jar --help
+java -jar build\libs\RedTrace-1.1.2-cli-all.jar --help
 ```
 
 | 按键 | 功能 |
@@ -103,7 +101,7 @@ java -jar build\libs\RedTrace-1.1.1-cli-all.jar --help
 - 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  C-q Exit  C-g Cancel`。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
 - `C-x C-f` 的 minibuffer 支持字符输入、`Backspace`、`Delete`、左右移动、`Home/End`、`C-a/C-e/C-b/C-f`；`Enter` 确认，`C-g`/`Esc` 取消。相对路径相对于进程当前工作目录，支持 `~` 展开。
 - Find file 支持 Emacs 风格的 `Tab` 补全：唯一匹配时直接补全；目录会自动在末尾补路径分隔符；多个匹配时先补全公共前缀。到达公共前缀尽头后，第一次 `Tab` 显示 `Complete, but not unique`，再按一次 `Tab` 在 echo area 分页列出候选，继续按 `Tab` 翻页。按候选前缀继续输入可缩小范围；已完成补全时按 `Enter` 打开文件。
-- Find file 每次打开会预填当前缓冲区的完整路径；`*scratch*` 等没有文件路径的缓冲区预填当前工作目录。该 minibuffer 内 `C-p` 向更旧的历史路径回溯、`C-n` 向较新的历史路径/本次原始草稿返回，行为类似 shell 命令历史；最多保留最近 100 条本次会话输入的路径，提交后即使打开失败也会记入历史。
+- Find file 每次打开会预填当前缓冲区的完整路径；`*scratch*` 等没有文件路径的缓冲区预填当前工作目录。该 minibuffer 内 `C-p` 向更旧的历史路径回溯、`C-n` 向较新的历史路径/本次原始草稿返回，行为类似 shell 命令历史；最多保留最近 100 条本次会话输入的路径，提交后即使打开失败也会记入历史。连续重复的路径不会进入历史（按绝对规范路径判重），`C-p`/`C-n` 也会跳过与当前草稿或当前显示项相同的相邻条目。
 - 文件补全列出当前目录的文件和子目录；以 `.` 开头的隐藏项只有输入以 `.` 开头的前缀后才会显示。Windows 上匹配文件名时忽略大小写，并保留磁盘上的实际大小写。为了不额外弹出 Emacs 的 `*Completions*` 窗口，候选直接显示在 echo area。
 
 ### 游戏上下文
@@ -124,16 +122,17 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 - 保存格式为带 `format` / `version` 的 JSON 文件（默认建议文件名 `game_context.json`）；storage 的每个根以 SNBT 字符串保存以保留 NBT 类型，计分板保存 objectives 与每个持有者的分数，`gameTicks` 保存模拟时间，`entities` 保存实体数据列表
 - API 可通过 `MinecraftContext.snapshot()` / `load(GameContext)`、`DebugSession.getGameContext()` / `loadGameContext(GameContext)` 以及 `GameContextFiles.save/load` 使用同一上下文文件
 - 实体列表是纯数据 `List<NbtCompound>`：每个元素是一个 unnamed NBT 复合标签，字段遵循 Minecraft Java 版实体数据格式（`id` 命名空间 ID，`Pos` 为 3 个 double 的位置，`Motion` 为 3 个 double 的速度，`Rotation` 为 2 个 float 的 yaw/pitch，`UUID` 为 4 个 int 的整型数组；还可包含 `OnGround`、`Tags`、`Passengers`、`data` 等原版字段）。NBT 类型完整保留，`Passengers` 等嵌套复合标签/列表也按原结构递归保存
-- 上下文 JSON 中 `entities` 是 SNBT 字符串数组（每项对应一个实体复合标签），使用 `GameContext.entities()` 读取、`GameContext.withEntities(List<NbtCompound>)` 或 `MinecraftContext.entities(List<NbtCompound>)` 替换；实体只存储/展示，不参与命令目标选择、移动、碰撞、AI 等任何行为模拟
-- 内置 `GameRules` 默认表：按 Minecraft Java 版 26.3 收录 59 条游戏规则（名称、分类、Bool/Int 类型、默认值），初始化上下文时填入全部默认值；上下文文件中的 `gameRules` 会一并保存/恢复，使用 `gameRule(name)` 和 `withGameRule(name, GameRuleValue)` 读取或生成修改后的上下文。**仅 `max_command_sequence_length` 实现了函数执行链限制（默认 65536；命令方块链未实现）**；其余 58 条规则仍未实现，源码注释逐条标明状态
+- 上下文 JSON 中 `entities` 是 SNBT 字符串数组（每项对应一个实体复合标签），使用 `GameContext.entities()` 读取、`GameContext.withEntities(List<NbtCompound>)` 或 `MinecraftContext.entities(List<NbtCompound>)` 替换；实体作为纯数据可被目标选择器和相关命令读取/匹配；仍不模拟移动、碰撞、AI、物理等行为
+- 内置 `GameRules` 默认表：按 Minecraft Java 版 26.3 收录 59 条游戏规则（名称、分类、Bool/Int 类型、默认值），初始化上下文时填入全部默认值；上下文文件中的 `gameRules` 会一并保存/恢复，使用 `gameRule(name)` 和 `withGameRule(name, GameRuleValue)` 读取或生成修改后的上下文。**已接入行为的规则只有 `max_command_sequence_length`（函数执行链限制，默认 65536；命令方块链未实现）和 `max_command_forks`（函数标签多目标调用及 `execute as/at` 分支的命令上下文计数）**；其余 57 条规则仍未实现，源码注释逐条标明状态
 - `max_command_sequence_length` 限制同一轮运行中主函数及所有嵌套调用函数累计执行的命令数；实际生效上限还受 `SimulationOptions.maxCommands` 限制（取较小值）。超过时抛出 `SimulationLimitException` 并中止，错误信息会明确说明“仅实现函数执行链；命令方块链未实现”
+- `max_command_forks` 在每个 `function #tag` 目标函数以及每个 `execute as/at` 分支生成时扣减一个命令上下文预算，超过时抛出 `SimulationLimitException`；其余依赖真实实体/世界上下文的分叉尚未实现
 
 ### 界面语言与配置文件
 
 编辑器启动时会在 **jar 包同目录**读取或创建 `RedTrace.ini`，并在同目录 `language/` 文件夹加载 JSON 语言文件：
 
 ```text
-RedTrace-1.1.1-cli-all.jar
+RedTrace-1.1.2-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -154,11 +153,14 @@ language=zh_cn
 ### 函数超链接
 
 - `.mcfunction` 中可跳转的函数名（直接 `function`、`execute ... run function`、`return run function`、`if/unless function` 等语法高亮标记的函数名/`#标签`）以亮青色加下划线显示；暂停行上的函数名同样加下划线
-- 将光标放在函数名上按 `M-.`（先按 `Esc` 再按 `.`，Emacs 标准的 `xref-find-definitions` 跳转定义键）：按当前文件位于数据包 `data/...` 下的位置推断数据包根，打开对应 `data/<ns>/function/<path>.mcfunction`（兼容旧 `functions` 目录），光标定位到文件首行
-- `#namespace:path` 函数标签会打开对应的 `data/<namespace>/tags/function/<path>.json`
+- 将光标放在函数名上按 `C-c g`（先按 `Ctrl-C`，再按小写 `g`，g 表示 go to definition）：按当前文件位于数据包 `data/...` 下的位置推断数据包根，打开对应 `data/<ns>/function/<path>.mcfunction`（兼容旧 `functions` 目录），光标定位到文件首行
+- `#namespace:path` 函数标签会打开对应的 `data/<namespace>/tags/function/<path>.json`\n- 选择器里的实体类型标签（`type=#namespace:path` / `type=!#namespace:path`）也可用 `C-c g` 跳转，打开 `data/<namespace>/tags/entity_type/<path>.json`；悬停预览同样生效，并可往返恢复每文件光标位置
 - 跳转前会把来源路径与目标路径写入 Find file 历史（目标最新），随后可用 `C-x C-f` 的 `C-p`/`C-n` 在两个函数文件之间来回切换
 - 光标不在函数名上或目标不存在会在 echo area 提示；调试会话活动期间拒绝跳转
-- `M-.` 由现有 `Esc` 前缀加 `.` 解码，不依赖终端是否支持 Ctrl+Enter 扩展修饰键，也不会与普通 Enter 冲突
+- `C-c g` 不依赖 `Esc` 前缀或终端是否支持 Ctrl+Enter 扩展修饰键，也不会与普通 Enter、`C-g` 取消或 `C-c C-g` 冲突
+- 悬停预览：光标在可解析的函数名/标签上持续停留约 `650ms` 后，会在当前行下方覆盖绘制一个字符边框小窗口，标题显示函数 ID，内容显示目标文件内容（不再设置固定行数/列数上限：宽度按标题和内容自然扩展，高度显示终端当前行下方能容纳的全部内容行，只限制在终端总边界内）；预览内容按目标文件类型语法高亮（`.mcfunction` 使用命令/关键字/字符串/数字/宏/函数超链接配色，标签 JSON 使用键/字符串/数字/布尔/null 配色），语法样式的 ANSI 重置不会清掉弹窗背景色；覆盖窗口不改变缓冲区文本、换行、实际光标或窗口布局
+- 光标离开链接、移动按键、切换到 minibuffer/前缀/调试模式、目标无法解析或下方空间不足时预览自动隐藏或不会出现；主循环每约 `100ms` 轮询一次以触发定时显示，目标文件读取失败会安静地不显示预览
+- 每个文件分别保存最后一次离开时的窗口光标与滚动状态（`lineIndex`、`charOffset`、`topLine`、`leftColumn`、`goalColumn`）：通过 `C-c g`、`C-x C-f`、Dired 或替换窗口缓冲区离开后再打开该文件会恢复原位置；首次打开的新文件仍从默认起始位置开始
 
 ### 多窗口（Emacs window）框架
 
@@ -275,7 +277,7 @@ language=zh_cn
 - 打开失败会保留当前缓冲区，并把错误显示在 echo area；启动参数里的文件不存在时以 `*scratch*` 启动并显示同样错误。
 - echo area 还显示 `Opened ...`、`Wrote ...`、`Save failed: ...`、`(No changes need to be saved)`、`End of buffer` 等消息。在目录列表中按普通字符、`Backspace`、`Delete` 等只读键会提示 `Buffer is read-only`；在文本缓冲区它们执行正常的编辑/删除操作。
 - 整个终端最底行始终是全局 echo area；每个 Emacs 窗口有自己的 mode line，其最左端显示彩色模式徽标。各窗口长行独立水平滚动，制表符按 8 列展开，wide 字符按两列处理，控制字符（包括 ESC）会显示成 `^X` 形式而不会发给终端。目录列表也可以与普通文件并排/上下显示在不同窗口中。
-- 打开 `.mcfunction` 文件时会启用简单的语法高亮，采用柔和的 Catppuccin Mocha 风格配色：命令名（`say`、`tellraw`、`data`、`function`、`execute`、`return`、`random`、`gamerule`）为粗体柔和蓝 `#89B4FA`，常用子命令/操作符/类型/布尔关键字为淡紫 `#CBA6F7`，字符串（含 `say`/`tellraw` 的整段消息）为柔和绿 `#A6E3A1`，数字（带 `b/s/L/f/d` 等后缀）为桃色 `#FAB387`，仅行首第一个字符为 `#` 的注释为灰紫 `#7F849C`，`$(宏参数)` 为淡黄 `#F9E2AF`。**`function` 后面的完整函数 id（包括 `execute ... run function id`、`return run function id`、`execute if/unless function id` 里的 id）用粗体亮青 `#74C7EC` 单独高亮**；字符串消息里的 `function` 不会误判。暂停行的整行淡蓝背景会覆盖普通语法配色，但函数 id 改用同背景上的粗体深青 `#00698C`，因此暂停在函数调用行时仍能清楚看到被调函数名。颜色使用 24-bit ANSI SGR，由 JLine 按终端能力降级；其他类型的文件和目录列表不着色。高亮只改变颜色，不改变文本、显示宽度、光标位置、水平滚动、补全或 Dired 行为。
+- 打开 `.mcfunction` 文件时会启用简单的语法高亮，采用柔和的 Catppuccin Mocha 风格配色：命令名（`say`、`tellraw`、`data`、`function`、`execute`、`return`、`random`、`gamerule`）为粗体柔和蓝 `#89B4FA`，常用子命令/操作符/类型/布尔关键字为淡紫 `#CBA6F7`，字符串（含 `say`/`tellraw` 的整段消息）为柔和绿 `#A6E3A1`，数字（带 `b/s/L/f/d` 等后缀）为桃色 `#FAB387`，仅行首第一个字符为 `#` 的注释为灰紫 `#7F849C`，`$(宏参数)` 为淡黄 `#F9E2AF`，`@e[...]` 目标选择器整个 token（含 `type=!#...`、`tag=!...`、`nbt=!{...}`）为青绿 `#94E2D5`，其中 `type=#...`/`type=!#...` 引用的实体类型标签 `#namespace:path` 额外使用亮青下划线（与函数超链接相同）；`execute as/at/positioned/entity` 关键字为淡紫。数据包 `data/<namespace>/tags/...` 下的函数标签/实体类型标签 `.json` 文件启用只读 JSON 语法高亮：对象键为粗体蓝、字符串值为柔和绿、数字为桃色、`true/false/null` 为淡紫、注释为灰紫，不改变文本、宽度、光标或滚动。**`function` 后面的完整函数 id（包括 `execute ... run function id`、`return run function id`、`execute if/unless function id` 里的 id）用粗体亮青 `#74C7EC` 单独高亮**；字符串消息里的 `function` 不会误判。暂停行的整行淡蓝背景会覆盖普通语法配色，但函数 id 改用同背景上的粗体深青 `#00698C`，因此暂停在函数调用行时仍能清楚看到被调函数名。颜色使用 24-bit ANSI SGR，由 JLine 按终端能力降级；其他类型的文件和目录列表不着色。高亮只改变颜色，不改变文本、显示宽度、光标位置、水平滚动、补全或 Dired 行为。
 - 断点：在访问 `.mcfunction` 文件时，把光标移到目标行并按 `C-x space`（先 `C-x`，再空格）即可切换该行的断点。已设置断点的行在最左侧显示一个柔和红色 `●`，echo area 显示 `Breakpoint set at 文件名:行号` 或 `Breakpoint cleared at ...`。红色圆点占用独立的左侧断点栏，不改变文本内容；光标列、水平滚动和 mode line 的 `C` 列仍按文本列计算。断点按规范化绝对路径和 1 起始的行号保存在查看器会话中，用 `C-x C-f` 切换文件/目录后再回来仍然存在；并立即写入断点持久化文件，重启编辑器后自动恢复。
 - 设置断点只允许在普通 `.mcfunction` 文件缓冲区中进行：`.txt`、`*scratch*`、目录列表等会拒绝 `C-x space` 并显示 `Breakpoints are only supported in .mcfunction files`，不会添加圆点。调试模式中的 `C-c C-r` 会使用这些断点暂停，`C-c s`（下一步）和 `C-c C-n`（继续）已接入；详细的暂停/高亮行为见“调试模式”，普通模式的一次性运行见“普通模式模拟运行结果窗口”。
 - `ConsoleMain` 需要真实的交互式终端（TTY）。在重定向输出、CI 等非交互环境会提示并返回退出码 `2`。Gradle 的 `run` 任务或 IDE 运行窗口若没有分配真正终端，请在 Windows Terminal / PowerShell 里直接运行 `java -cp ...` 或 `java -jar ...`。
@@ -287,7 +289,7 @@ language=zh_cn
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.1.1-api.jar"))
+    implementation(files("libs/RedTrace-1.1.2-api.jar"))
 }
 ```
 
@@ -327,7 +329,7 @@ session.stepOver();       // 例如在 Stopped 事件中由编辑器按钮调用
 
 ## 批处理命令行（BatchMain）
 
-原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.1.1-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
+原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.1.2-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
 
 ```text
 io.github.bxwbb.cli.BatchMain [选项] <function-file>
@@ -362,6 +364,31 @@ io.github.bxwbb.cli.BatchMain [选项] <function-file>
 
 注释只在行首第一个字符就是 `#` 时生效；前导空白后的 `#` 和行中其他位置的 `#` 不是注释（例如 `say` 消息里的 `#` 仍是消息内容，其他命令中的行中 `#` 会产生语法错误）。
 
+### 目标选择器
+
+命令目标参数现在是实体选择器，基于 `GameContext.entities` 中的纯数据实体列表：
+
+```mcfunction
+@e
+@a
+@p
+@r
+@s
+@e[type=minecraft:pig,distance=..5,limit=1,sort=nearest]
+@e[x=0,y=64,z=0,dx=10,dy=5,dz=10,nbt={data:{owner:"Alice"}}]
+```
+
+- 变量：`@e` 所有实体、`@a` 所有玩家（`id` 为 `minecraft:player`）、`@p` 最近玩家、`@r` 随机玩家、`@s` 当前执行者
+- `distance=<range>`：到选择器原点的三维欧氏距离，支持 `..5`、`3..`、`2..8`、精确值；负数/非法范围报错
+- `x/y/z`：选择器原点坐标，可写绝对数字或 `~` 相对当前执行位置；`dx/dy/dz`：以该原点为角的包围盒（包含边界）
+- `type=<实体ID>` / `type=!<实体ID>`：按实体 `id` 匹配，可省略 `minecraft:` 命名空间；`type=!#namespace:path` / `type=#namespace:path` 读取 `data/<namespace>/tags/entity_type/<path>.json`（兼容 `entity_types`）并递归展开嵌套标签、支持 `required:false`
+- `nbt=<SNBT复合标签>` / `nbt=!<SNBT>`：按 NBT 子集匹配（复用 `NbtMatcher`：复合标签要求模式键都存在并递归匹配；列表/数组长度与顺序一致；标量类型和值严格相等）
+- `limit=<正整数>` 与 `sort=nearest|furthest|random|arbitrary`；`@p/@r` 默认 `limit=1`，`@p` 默认最近排序，`@r` 默认随机
+- `tag=<标签>` / `tag=!<标签>`：匹配实体 NBT `Tags` 字符串列表中的记分板标签（可同时与 type/nbt/距离等组合）；暂不支持 `team`、`scores`、`name`、`level`、`gamemode`、`advancements`、`predicate`、`x_rotation`、`y_rotation`、`haspermission` 等参数，会输出明确的“尚未实现”命令错误\n- 示例：`execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn` 会选所有不在 `no_hostil` 类型标签中、没有 `spawn_afijo_setup` 标签且不满足 `Invulnerable:1b` 的实体，并各执行一次目标函数
+- 顶层没有显式执行者时，默认执行者是实体列表中第一个玩家（位置取其 `Pos`）；列表里没有玩家时使用世界原点、无执行实体。`execute as/at/positioned` 可以派生执行来源
+- 目标选择器当前接入 `tellraw`、`title`、`scoreboard players`、`execute as/at/if entity/unless entity`；`say` 仍是固定 `[Unknow]` 发送者
+- 实体记分板持有者键为 UUID 的字符串形式；没有 `UUID` 时使用 `@e[实体列表下标]`。真实玩家名（不以 `@` 开头）仍作为记分板虚拟持有者/玩家名文本使用
+
 ### `say`
 
 ```mcfunction
@@ -378,14 +405,14 @@ tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
 tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 ```
 
-`tellraw` 的语法是目标选择器加一个 JSON 文本组件；RedTrace 模拟发送消息的可见文本与可呈现的样式，不处理任何真实接收者。目标选择器（`@a`、`@p`、`@s`、`@r`、玩家名等）会被接受但不影响输出；组件中的 `text`、`extra` 与 `children`（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，**不再添加 `[聊天]` 前缀**（批处理 CLI 和编辑器 `*RedTrace Output*` 输出窗口均如此）。
+`tellraw` 的语法是目标选择器加一个 JSON 文本组件；目标选择器会解析实体列表并确定接收者，匹配不到目标时该命令失败，成功返回匹配的接收者数量。RedTrace 只输出一次可见文本与可呈现的样式，不模拟逐接收者独立的消息；组件中的 `text`、`extra` 与 `children`（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，**不再添加 `[聊天]` 前缀**（批处理 CLI 和编辑器 `*RedTrace Output*` 输出窗口均如此）。
 
 当前支持的文本组件（同时接受传统字段形式和带 `type` 的写法）：
 
 - `text`：字符串、数字、布尔值或嵌套组件；`extra` / `children` 在主体后按顺序递归拼接。根组件可以是字符串、数字、布尔值、数组或对象。
 - `translate` / `translatable`：支持 `with` 参数列表、`fallback`，以及 `%s`、`%1$s`、`%2$s`、`%%` 格式化；内置少量常见聊天翻译键（如 `chat.type.text`、`multiplayer.player.joined`），找不到翻译时回退到 `fallback` 或键名本身。未提供 `with` 时保留键名文本，并会继续解析其中的 `§` 格式码和继承组件样式（例如测试用的彩色翻译键）。
 - `score`：`{"score":{"name":"Alice","objective":"points"}}` 从当前调试/模拟记分板读取；分数不存在时输出空字符串。`score` 的 `name` 按字面持有者处理，不做实体选择器解析。
-- `selector`：接受选择器字符串（如 `@s`、`@a`）；没有实体/世界模型，因此保留选择器字面文本作为可见输出，`separator` 等选择器显示规则不模拟。
+- `selector`：接受选择器字符串（如 `@s`、`@a`）；文本组件中的选择器当前仍保留字面文本，不展开为实体名称，`separator` 等显示规则不模拟。
 - `keybind`：接受按键绑定 id（如 `key.jump`）；没有客户端按键布局，因此输出按键绑定 id 本身。
 - `nbt`：支持 storage 来源，如 `{"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "}`（也支持 `path` 字段和带 `type:"nbt"` 的写法）。`interpret:true` 会把选中的字符串当作文本组件递归求值；`interpret:false` 时字符串输出原始文本，其他 NBT 标签输出 SNBT。多选结果用 `separator` 连接（默认 `, `）；不带命名空间的 storage id 默认补 `minecraft:`。
 - `storage`：`{"type":"storage","storage":"demo:data","path":"message","interpret":true}` 等价于 storage 来源的 NBT 文本组件。
@@ -408,7 +435,7 @@ title @a reset
 - `times` 接受三个非负整数（tick），更新该目标参数的标题时间；默认淡入 10、停留 70、淡出 20 tick。
 - `title`、`subtitle`、`actionbar` 接受文本组件或纯字符串，并应用组件样式及 Java 版 `§` 格式码。标题的 `subtitle` 与 `actionbar` 共用同一组当前时间参数。
 - `clear` 清除标题；`reset` 重置标题并把该目标的时间参数恢复为默认值。
-- RedTrace 没有真实玩家接收者，目标选择器/玩家名只作为标题状态的字面键，不进行实体解析。
+- 目标选择器会解析实体列表并用于确认接收者；`title times/reset` 状态仍以原始目标参数文本为键。匹配不到目标时命令失败，成功返回接收者数量。
 - `title` 也支持放在 `execute ... run` 后面；它本身不调用函数。
 
 命令**不会**伪装成普通聊天消息，而是输出带独立深紫背景的事件行；`[事件]` 用黄色粗体和深紫背景强调，普通元数据为浅灰文字，标题文本保留自己的颜色/字体样式并整体铺上事件背景。示例：
@@ -540,7 +567,7 @@ Java 版语法 `gamerule <rule> [<value>]`：
 - 带值：按规则表类型严格校验，布尔规则只接受 `true`/`false`，整数规则只接受 32 位十进制整数；写入当前 `GameContext.gameRules` 并反馈 `Gamerule <rule> is now set to: <value>`，命令成功返回 1
 - 未知规则名（大小写敏感）、类型不符或整数越界产生该条命令错误，规则值保持不变
 - 修改后的值会立即用于后续函数运行、调试树“游戏规则”分支和上下文快照/保存；`execute store result ... run gamerule ...` 可捕获成功返回的 1
-- 规则值可被查询/修改不代表规则行为已实现：目前只有 `max_command_sequence_length`（函数执行链）和 `max_command_forks`（函数标签多目标，有限建模）接入行为，其余规则只保存为数据
+- 规则值可被查询/修改不代表规则行为已实现：目前只有 `max_command_sequence_length`（函数执行链）和 `max_command_forks`（函数标签多目标与 `execute as/at` 分支）接入行为，其余规则只保存为数据
 
 ### `random`
 
@@ -609,7 +636,8 @@ execute <子命令>... (if|unless) <condition>
   - `execute store ... run return ...` 会先按 `return` 自身的 success/result 写入，再让所在函数立即结束。
   - `store` 的目标使用与 `data modify ... set` 相同的规则：纯键路径不存在会创建，带下标的路径必须已存在。
 - `execute` 自身的状态和结果来自结尾条件或内部命令；中途中断返回失败 0，结尾条件按上述匹配数量/1/0 输出。
-- **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（内联 SNBT，见下）、`if/unless function`、`store result/success storage` 和 `run`，以及这些子命令的任意顺序/重复组合。`align`、`anchored`、`as`、`at`、`facing`、`in`、`on`、`positioned`、`rotated`、`summon` 等上下文修饰，`store block/bossbar/entity/score`，以及 `biome`、`block`、`blocks`、`data block/entity`、`dimension`、`entity`、`items`、`loaded`、`score`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。
+- `execute` 按 Java 版广度优先语义处理：先为所有命令上下文处理完 `if/unless`、`as/at/positioned` 和 `store` 记录，再执行 `run`，最后应用 `store`；因此某个分支 `run` 的内部副作用不会影响同一条 `execute` 其他分支的前置条件或选择器求值。
+- **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（内联 SNBT，见下）、`if/unless function`、`store result/success storage` 和 `run`，以及这些子命令的任意顺序/重复组合。已支持 `as/at/positioned` 上下文修饰与 `if/unless entity`；`align`、`anchored`、`facing`、`in`、`on`、`rotated`、`summon` 等上下文修饰，`store block/bossbar/entity/score`，以及 `biome`、`block`、`blocks`、`data block/entity`、`dimension`、`items`、`loaded`、`score`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。
 
 #### 内联谓词
 
@@ -749,6 +777,21 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ## 更新日志
 
+### v1.1.2
+
+- 选择器中的实体类型标签引用（`type=#namespace:path` / `type=!#namespace:path`）现在是亮青色下划线超链接：`C-c g` 打开 `data/<namespace>/tags/entity_type/<path>.json`，支持悬停预览、Find file 历史和每文件光标恢复。
+- 语法高亮支持 `execute as/at/positioned/entity` 关键字与整个 `@e[...]` 目标选择器 token（青绿色，选择器内 `type=!#...`、`tag=!...`、`nbt=!{...}` 中的 `#` 不再被当作注释）；同时修复选择器内 `#` 会截断后续高亮的问题。
+- 每个文件保存独立的光标与滚动位置：超链接来回跳转、Find file 打开和窗口缓冲区替换时记录离开文件的位置，再打开时恢复（行、字符偏移、topLine、leftColumn、goalColumn）；首次打开的新文件仍使用默认起点。
+- Find file 路径历史不再出现连续重复项：规范化后相同的路径只保留一份，重复提交会移到最前；`C-p`/`C-n` 跳过与当前草稿或当前显示项相同的相邻历史条目。
+- 函数超链接新增悬停代码预览：光标在可解析链接上停留约 650ms 后，在当前行下方用字符边框窗口显示目标 `mcfunction`/标签 JSON 的前几行；离开链接、按键、切换模式或空间不足时隐藏，不修改缓冲区和窗口布局。
+- 悬停预览内容按目标类型进行语法高亮：函数文件使用命令/关键字/字符串/数字/宏/函数超链接配色，标签 JSON 使用键/字符串/数字/布尔/null 配色，并保持弹窗背景色。
+- 函数超链接跳转快捷键从 `M-.` 改为 `C-c g`（`Ctrl-C` 后按小写 `g`），避免终端无法可靠读取 `Esc` 前缀；`M-.` 不再触发跳转。
+- 数据包 `data/<namespace>/tags/...` 下的函数标签与实体类型标签 JSON 文件启用 JSON 语法高亮（键、字符串、数字、布尔/null、注释），布局、光标与滚动保持不变。
+- 新增基于 `GameContext.entities` 的目标选择器：`@e/@a/@p/@r/@s` 以及 `distance`、`x/y/z`、`dx/dy/dz`、`type`、`nbt`、`limit`、`sort`；支持 `tag`/`tag=!` 匹配实体 `Tags`，以及 `type=#/!#entity_type` 递归读取实体类型标签；`team`、`scores` 等其余参数明确报“尚未实现”。
+- `tellraw`、`title`、`scoreboard players` 改为解析目标选择器；实体记分板持有者使用 UUID（没有 UUID 时用 `@e[列表下标]`）。
+- `execute` 改为两阶段广度优先处理：先为所有 `as/at` 分支求值条件、选择器并记录 `store`，再执行各上下文的 `run`，最后应用 `store`；增加回归测试确保某个分支的 `run` 不会影响另一分支的条件，且 `run` 对 `store` 目标的修改会被最终写入的结果覆盖。
+- `execute` 新增 `as <选择器>`、`at <选择器>`、`positioned <x> <y> <z>` 与 `if/unless entity <选择器>`；顶层默认执行者为实体列表中的第一个玩家，`execute as/at` 每个目标分支计入 `max_command_forks`。
+
 ### v1.1.1
 
 - `GameContext` 新增纯数据实体列表 `entities`（`List<NbtCompound>`，遵循 Minecraft 实体 NBT 格式）：支持深拷贝、`withEntities`、上下文 JSON `entities` SNBT 数组保存/加载，并在调试树“游戏上下文 → 实体”分支展示每个实体的字段层级；暂不实现任何实体行为或实体命令。
@@ -775,8 +818,6 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 - 为所有模拟输出记录增加可注入时钟的日志式时间戳 `[0:0:0#0] `：按级别使用蓝色背景（信息）、黄色背景（警告）、红色背景（错误），默认固定 tick 0，通过 `SimulationClock` / `MinecraftContext.clock(...)` 预留未来按刻延迟的输出接口。
 - 支持 Minecraft Java 版 `§` 格式化代码（颜色、RGB、粗体、斜体、下划线、删除线、混淆和重置），遵循 Java 版“颜色码清除此前格式”的语义（需写成 `§c§l` 才能得到红色粗体），聊天输出在批量 CLI 与编辑器右侧输出窗口显示为 ANSI 样式；不把基岩版独有代码当作格式码。
 - 中英文 README 顶部醒目标注模拟目标为 Minecraft Java 版 26.3。
-- GitHub Actions 发版去重：普通 `master`/`main` push 不再触发构建；推送 `v*` 标签时只构建一次，并自动创建带编辑器 jar 和 API jar 的 GitHub Release。
-
 ## 参与改进
 
 RedTrace 仍在持续完善，很多命令边界和调试交互都是在实际使用中一点点补齐的。使用过程中如果遇到异常、发现模拟结果与预期不符，或对编辑器体验有新的想法，欢迎通过 Issue 一起讨论；如果你愿意直接动手改进，也欢迎提交 PR。

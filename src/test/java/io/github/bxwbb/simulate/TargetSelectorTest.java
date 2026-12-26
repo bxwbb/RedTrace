@@ -1,0 +1,223 @@
+package io.github.bxwbb.simulate;
+
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.storage.NbtCompound;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TargetSelectorTest {
+    @TempDir
+    Path tempDir;
+
+    private static NbtCompound entity(String snbt) {
+        return (NbtCompound) SnbtParser.parse(snbt);
+    }
+
+    private static List<NbtCompound> entities() {
+        return List.of(
+                entity("{id:\"minecraft:pig\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,0,0,0],Tags:[\"farm\"],data:{owner:\"Alice\"}}"),
+                entity("{id:\"minecraft:cow\",Pos:[10.0d,0.0d,0.0d],UUID:[I;2,0,0,0],Tags:[\"farm\",\"animal\"]}"),
+                entity("{id:\"minecraft:player\",Pos:[2.0d,0.0d,0.0d],UUID:[I;3,0,0,0],CustomName:\"Alice\"}"),
+                entity("{id:\"minecraft:player\",Pos:[20.0d,0.0d,0.0d],UUID:[I;4,0,0,0],CustomName:\"Bob\"}"));
+    }
+
+    private static List<Integer> indexes(List<TargetSelector.Target> targets) {
+        List<Integer> result = new ArrayList<>();
+        for (TargetSelector.Target target : targets) result.add(target.index());
+        return result;
+    }
+
+    @Test
+    void selectorVariablesAndDistancePositionNbtTypeSortLimit() {
+        List<NbtCompound> entities = entities();
+        TargetSelector.Source origin = TargetSelector.Source.ORIGIN;
+        assertEquals(List.of(0, 1, 2, 3), indexes(TargetSelector.select("@e", entities, origin)));
+        assertEquals(List.of(2, 3), indexes(TargetSelector.select("@a", entities, origin)));
+        assertEquals(List.of(2), indexes(TargetSelector.select("@p", entities, origin)));
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select("@e[distance=..5]", entities, origin)));
+        assertEquals(List.of(1, 3), indexes(TargetSelector.select("@e[distance=3..]", entities, origin)));
+        assertEquals(List.of(1), indexes(TargetSelector.select("@e[type=cow]", entities, origin)));
+        assertEquals(List.of(1, 2, 3), indexes(TargetSelector.select("@e[type=!minecraft:pig]", entities, origin)));
+        assertEquals(List.of(0), indexes(TargetSelector.select("@e[nbt={data:{owner:\"Alice\"}}]", entities, origin)));
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select(
+                "@e[x=0,y=0,z=0,dx=5,dy=0,dz=0]", entities, origin)));
+        assertEquals(List.of(1, 3), indexes(TargetSelector.select(
+                "@e[x=10,y=0,z=0,dx=10,dy=0,dz=0]", entities, origin)));
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select(
+                "@e[sort=nearest,limit=2]", entities, origin)));
+        assertEquals(List.of(3), indexes(TargetSelector.select(
+                "@a[sort=furthest,limit=1]", entities, origin)));
+        assertEquals(List.of(0), indexes(TargetSelector.select("@s", entities, origin.withExecutor(0))));
+        assertTrue(TargetSelector.select("@s", entities, origin).isEmpty());
+        assertEquals(1, TargetSelector.select("@r", entities, origin).size());
+        assertEquals(2, TargetSelector.parse("@r[limit=2]").select(
+                List.of(entity("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d]}"),
+                        entity("{id:\"minecraft:player\",Pos:[1.0d,0.0d,0.0d]}"),
+                        entity("{id:\"minecraft:player\",Pos:[2.0d,0.0d,0.0d]}")),
+                origin).size());
+        assertTrue(TargetSelector.parse("@e[distance=..1]").select(entities,
+                new TargetSelector.Source(10, 0, 0, -1)).stream().anyMatch(target -> target.index() == 1));
+        CommandExecutionException unsupported = assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@e[team=red]"));
+        assertTrue(unsupported.getMessage().contains("team"), unsupported.getMessage());
+        assertFalse(TargetSelector.isSelector("Alice"));
+    }
+
+    @Test
+    void selectorsSupportEntityScoreboardTagsAndNegatedEntityTypeTags() {
+        List<NbtCompound> entities = entities();
+        var parsed = TargetSelector.parse("@e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}]");
+        java.util.function.Function<String, List<String>> resolver = tag -> {
+            if (tag.equals("luisb1202:no_hostil")) return List.of("minecraft:pig", "minecraft:cow");
+            throw new CommandExecutionException("missing " + tag);
+        };
+        assertEquals(List.of(2, 3), indexes(parsed.select(entities, TargetSelector.Source.ORIGIN, resolver)),
+                "type=!#tag 应排除标签中的 pig/cow，保留其余实体");
+        assertEquals(List.of(1), indexes(TargetSelector.select("@e[tag=animal]", entities, TargetSelector.Source.ORIGIN)));
+        assertEquals(List.of(1), indexes(TargetSelector.select("@e[tag=!spawn_afijo_setup,type=cow]", entities,
+                TargetSelector.Source.ORIGIN)));
+    }
+
+    private record Run(MinecraftContext context, FunctionSimulator simulator, Recorder recorder, CommandResult result) {
+    }
+
+    private static final class Recorder implements SimulationListener {
+        final List<String> says = new ArrayList<>();
+        final List<String> errors = new ArrayList<>();
+        final List<String> tellraws = new ArrayList<>();
+        final List<CommandResult> results = new ArrayList<>();
+
+        @Override public void onSay(String message, SourceLocation location) { says.add(message); }
+        @Override public void onFormattedSay(FormattedText message, SourceLocation location) {
+            String plain = message.plain();
+            if (plain.startsWith("[0:0:0#0] ")) plain = plain.substring("[0:0:0#0] ".length());
+            says.add(plain.startsWith("[Unknow] ") ? plain.substring("[Unknow] ".length()) : plain);
+        }
+        @Override public void onFormattedTellraw(String targets, FormattedText message, SourceLocation location) {
+            tellraws.add(targets + ":" + message.plain().replace("[0:0:0#0] ", ""));
+            onFormattedSay(message, location);
+        }
+        @Override public void afterCommand(CommandCall call, CommandResult result) {
+            results.add(result);
+            if (result.error() != null) errors.add(result.error());
+        }
+    }
+
+    private Run run(MinecraftContext context, String source) throws IOException {
+        Path file = Files.createTempFile(tempDir, "selector-", ".mcfunction");
+        Files.writeString(file, source, StandardCharsets.UTF_8);
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder,
+                SimulationOptions.defaults());
+        return new Run(context, simulator, recorder, simulator.run());
+    }
+
+    @Test
+    void tellrawTitleScoreboardAndExecuteUseResolvedSelectorTargets() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(entities());
+        Run run = run(context, """
+                tellraw @a {"text":"hello"}
+                scoreboard objectives add pts dummy
+                scoreboard players set @e[type=pig,limit=1] pts 7
+                execute store result storage demo:data recipients int 1 run tellraw @a {"text":"counted"}
+                execute as @a at @s run say player
+                execute as @e[type=pig] run tellraw @s {"text":"oink"}
+                execute if entity @e[type=pig,nbt={data:{owner:"Alice"}}] run say found
+                execute positioned 10 0 0 if entity @e[type=cow,distance=..1] run say cow
+                """);
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().tellraws.contains("@a:hello"), run.recorder().tellraws.toString());
+        assertTrue(run.recorder().says.contains("hello"));
+        assertTrue(run.recorder().says.contains("counted"));
+        assertEquals(1, run.recorder().says.stream().filter("counted"::equals).count(),
+                "tellraw @a 应只输出一次，但接收者数量为 2");
+        assertTrue(run.recorder().says.stream().filter("player"::equals).count() == 2,
+                "execute as @a 应对两个玩家分支各执行一次 say");
+        assertTrue(run.recorder().tellraws.stream().anyMatch(item -> item.endsWith(":oink")));
+        assertTrue(run.recorder().says.contains("found"));
+        assertTrue(run.recorder().says.contains("cow"));
+
+        TargetSelector.Target pig = TargetSelector.select("@e[type=pig,limit=1]", context.entities(),
+                TargetSelector.Source.ORIGIN).getFirst();
+        String pigKey = FunctionSimulator.scoreHolderKey(pig);
+        assertEquals(7, context.scoreboard().get(pigKey, "pts"));
+        assertEquals(2, ((io.github.bxwbb.storage.NbtInt) context.storage()
+                .findRoot("demo:data").get("recipients")).value());
+    }
+
+    @Test
+    void executeEvaluatesAllBranchesBeforeAnyRunCommand() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(entities());
+        Run branches = run(context, """
+                scoreboard objectives add pts dummy
+                scoreboard players set Bob pts 0
+                execute as @a if score Bob pts matches 0 run scoreboard players add Bob pts 1
+                """);
+        assertEquals(0, branches.simulator().getFailedCommandCount(), branches.recorder().errors.toString());
+        CommandResult lastExecute = branches.recorder().results.getLast();
+        assertTrue(lastExecute.success(), lastExecute.toString());
+        assertEquals(2, lastExecute.result(),
+                "两个 @a 分支都应在任何 run 前看到 Bob=0，因此各执行一次加 1；实际 Bob="
+                        + context.scoreboard().get("Bob", "pts") + " result=" + lastExecute);
+        assertEquals(2, context.scoreboard().get("Bob", "pts"));
+
+        MinecraftContext storeContext = new MinecraftContext();
+        storeContext.entities(entities());
+        Run stored = run(storeContext, """
+                scoreboard objectives add pts dummy
+                scoreboard players set Bob pts 0
+                execute store result score Bob pts run scoreboard players set Bob pts 7
+                """);
+        assertEquals(0, stored.simulator().getFailedCommandCount(), stored.recorder().errors.toString());
+        assertEquals(1, storeContext.scoreboard().get("Bob", "pts"),
+                "store 在 run 之后写入结果，run 设置的 7 被 store 的结果 1 覆盖");
+    }
+
+    @Test
+    void executeAsResolvesNegatedEntityTypeTagScoreboardTagAndNbt() throws IOException {
+        Path pack = Files.createTempDirectory(tempDir, "as-tag-pack-");
+        Path main = pack.resolve("data/luisb1202/function/main.mcfunction");
+        Path setup = pack.resolve("data/luisb1202/function/afijos/setup_spawn.mcfunction");
+        Path tagDir = pack.resolve("data/luisb1202/tags/entity_type");
+        Files.createDirectories(main.getParent());
+        Files.createDirectories(setup.getParent());
+        Files.createDirectories(tagDir);
+        Files.writeString(main,
+                "execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}]"
+                        + " run function luisb1202:afijos/setup_spawn\n", StandardCharsets.UTF_8);
+        Files.writeString(setup, "say spawned\n", StandardCharsets.UTF_8);
+        Files.writeString(tagDir.resolve("no_hostil.json"),
+                "{\"values\":[\"minecraft:pig\",{\"id\":\"#luisb1202:passive\",\"required\":true}]}",
+                StandardCharsets.UTF_8);
+        Files.writeString(tagDir.resolve("passive.json"), "{\"values\":[\"minecraft:cow\"]}",
+                StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:pig\",Tags:[\"animal\"]}"),
+                entity("{id:\"minecraft:cow\",Tags:[\"spawn_afijo_setup\"]}"),
+                entity("{id:\"minecraft:cow\"}"),
+                entity("{id:\"minecraft:zombie\",Tags:[\"animal\"]}"),
+                entity("{id:\"minecraft:pig\",Invulnerable:1b}")));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, pack, recorder,
+                SimulationOptions.defaults());
+        simulator.run();
+        assertEquals(0, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertEquals(List.of("spawned"), recorder.says,
+                "pig 被直接列入类型标签、cow 被嵌套标签列入，因此都因 type=! 被排除；只有 zombie 执行函数");
+    }
+}

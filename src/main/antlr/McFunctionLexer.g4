@@ -7,6 +7,36 @@ lexer grammar McFunctionLexer;
     private boolean atLineStartComment() {
         return getCharPositionInLine() == 0;
     }
+
+    /** 扫描目标选择器的 [...] 部分，允许 NBT/列表里嵌套的方括号与引号。 */
+    private void scanSelectorArguments() {
+        if (_input.LA(1) != '[') return;
+        int depth = 0;
+        int quote = 0;
+        boolean escaped = false;
+        while (true) {
+            int c = _input.LA(1);
+            if (c == org.antlr.v4.runtime.Token.EOF || c == '\n' || c == '\r') return;
+            if (quote != 0) {
+                _input.consume();
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+                _input.consume();
+            } else if (c == '[') {
+                depth++;
+                _input.consume();
+            } else if (c == ']') {
+                depth--;
+                _input.consume();
+                if (depth == 0) return;
+            } else {
+                _input.consume();
+            }
+        }
+    }
 }
 
 NL      : '\r'? '\n' ;
@@ -14,6 +44,7 @@ WS      : [ \t]+ -> skip ;
 // 函数标签名（#namespace:path）。带冒号才识别为标签，避免吞掉普通 # 注释。
 TAG_ID  : '#' [a-zA-Z0-9_.-]+ ':' [a-zA-Z0-9_./-]+ ;
 COMMENT : {atLineStartComment()}? '#' ~[\r\n]* -> skip ;
+SELECTOR : '@' [aespdr] { scanSelectorArguments(); } ;
 
 // ---- 结构性符号 ----
 LBRACE : '{' ;
@@ -78,6 +109,11 @@ KW_RANDOM     : 'random' ;
 KW_ROLL       : 'roll' ;
 KW_RESET      : 'reset' ;
 KW_FAIL       : 'fail' ;
+KW_AS         : 'as' ;
+KW_AT         : 'at' ;
+KW_POSITIONED : 'positioned' ;
+KW_ENTITY     : 'entity' ;
+TILDE         : '~' ;
 
 // ---- 字面量 ----
 // 1、-2、3.5、.5、1e3、12b、34L、5.0f 等

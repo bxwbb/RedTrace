@@ -51,6 +51,7 @@ public final class EmacsTerminal {
 
             while (!session.isQuitRequested()) {
                 session.processDebugEvents();
+                session.tickHover(System.currentTimeMillis());
                 Size size = terminal.getSize();
                 int rows = size.getRows() > 0 ? size.getRows() : 24;
                 int columns = size.getColumns() > 0 ? size.getColumns() : 80;

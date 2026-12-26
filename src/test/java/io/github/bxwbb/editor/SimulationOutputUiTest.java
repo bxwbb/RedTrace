@@ -29,6 +29,9 @@ class SimulationOutputUiTest {
 
     private static EmacsSession session(Path file) throws IOException {
         EmacsSession session = new EmacsSession(EditorBuffer.open(file));
+        session.loadGameContext(io.github.bxwbb.simulate.GameContext.blank().withEntities(List.of(
+                (io.github.bxwbb.storage.NbtCompound) io.github.bxwbb.parser.SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"))));
         session.resize(24, 80);
         return session;
     }
@@ -251,7 +254,10 @@ class SimulationOutputUiTest {
                 tellraw @a [{"text":"part "},{"text":"two"}]
                 tellraw @s {"translate":"chat.type.text"}
                 """);
-        SimulationRunner.Result result = SimulationRunner.run(file);
+        var context = new io.github.bxwbb.simulate.MinecraftContext();
+        context.entities(List.of((io.github.bxwbb.storage.NbtCompound) io.github.bxwbb.parser.SnbtParser.parse(
+                "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}")));
+        SimulationRunner.Result result = SimulationRunner.run(file, context);
         assertTrue(result.success(), result.bufferText());
         assertTrue(result.bufferText().contains("part two\n"), result.bufferText());
         assertTrue(result.bufferText().contains("chat.type.text\n"), result.bufferText());

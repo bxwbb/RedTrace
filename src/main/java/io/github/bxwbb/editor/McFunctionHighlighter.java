@@ -16,6 +16,7 @@ final class McFunctionHighlighter {
     static final int COMMENT = 5;
     static final int MACRO = 6;
     static final int FUNCTION_NAME = 7;
+    static final int SELECTOR = 8;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
     "scoreboard", "gamerule");
@@ -24,12 +25,15 @@ final class McFunctionHighlighter {
             "from", "value", "compute", "run", "if", "unless", "predicate", "with", "store",
             "result", "success", "add", "sub", "mul", "div", "mod", "fail", "roll", "reset",
             "score", "objectives", "players", "matches", "operation", "display", "string", "default", "integer",
-            "byte", "short", "int", "long", "float", "double", "true", "false");
+            "byte", "short", "int", "long", "float", "double", "true", "false",
+            "as", "at", "positioned", "entity");
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile(
             "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[bBsSlLfFdD]?");
     private static final Pattern RANGE_PATTERN = Pattern.compile(
             "[+-]?\\d+\\.\\.[+-]?\\d+|[+-]?\\d+\\.\\.|\\.\\.[+-]?\\d+|\\.\\.");
+    private static final Pattern SELECTOR_TYPE_TAG = Pattern.compile(
+            "[\\[,]\\s*type\\s*=\\s*!?(#[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+)");
 
     private McFunctionHighlighter() {
     }
@@ -60,6 +64,17 @@ final class McFunctionHighlighter {
                 index = end;
                 expectFunctionName = false;
                 atCommandStart = false;
+                continue;
+            }
+            if (c == '@' && index + 1 < length && "aeprs".indexOf(line.charAt(index + 1)) >= 0) {
+                int end = scanSelector(line, index);
+                Arrays.fill(styles, index, end, SELECTOR);
+                Matcher typeTagMatcher = SELECTOR_TYPE_TAG.matcher(line);
+                typeTagMatcher.region(index, end);
+                while (typeTagMatcher.find()) {
+                    Arrays.fill(styles, typeTagMatcher.start(1), typeTagMatcher.end(1), FUNCTION_NAME);
+                }
+                index = end;
                 continue;
             }
             // 注释只允许以行首第一个字符的 # 开始；行中/前导空白后的 # 不是注释。
@@ -175,6 +190,36 @@ final class McFunctionHighlighter {
             }
         }
         return index;
+    }
+
+    /** 识别 @e[...] 选择器 token（括号内可嵌套 NBT 列表、复合标签和引号）。 */
+    private static int scanSelector(String line, int start) {
+        int length = line.length();
+        int index = start + 2;
+        if (index >= length) return length;
+        if (line.charAt(index) != '[') {
+            while (index < length && !Character.isWhitespace(line.charAt(index))) index++;
+            return index;
+        }
+        int depth = 0;
+        char quote = 0;
+        boolean escaped = false;
+        while (index < length) {
+            char c = line.charAt(index++);
+            if (quote != 0) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '[') {
+                depth++;
+            } else if (c == ']') {
+                depth--;
+                if (depth == 0) return index;
+            }
+        }
+        return length;
     }
 
     /** 识别 $(key) 宏占位符；格式不合法时返回 start。 */

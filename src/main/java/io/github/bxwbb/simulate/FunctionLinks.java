@@ -41,6 +41,32 @@ public final class FunctionLinks {
         return Optional.empty();
     }
 
+    /** 解析 type=#namespace:path / type=!#namespace:path 中的实体类型标签文件。 */
+    public static Optional<Path> resolveEntityTypeTag(Path sourceFile, Path packRootHint, String token) {
+        if (sourceFile == null || token == null || !token.startsWith("#")) return Optional.empty();
+        Path source = sourceFile.toAbsolutePath().normalize();
+        Path packRoot = packRootHint != null ? packRootHint.toAbsolutePath().normalize() : inferPackRoot(source);
+        String id = token.substring(1);
+        int separator = id.indexOf(':');
+        if (separator <= 0 || separator == id.length() - 1) return Optional.empty();
+        String namespace = id.substring(0, separator);
+        String path = id.substring(separator + 1);
+        List<Path> candidates = new ArrayList<>();
+        for (String dataRoot : List.of("data", "")) {
+            for (String kind : List.of("entity_type", "entity_types")) {
+                Path base = dataRoot.isEmpty() ? packRoot : packRoot.resolve(dataRoot);
+                candidates.add(base.resolve(namespace).resolve("tags").resolve(kind).resolve(path + ".json"));
+            }
+        }
+        for (Path candidate : candidates) {
+            Path normalized = candidate.normalize();
+            if (normalized.startsWith(packRoot) && Files.isRegularFile(normalized)) {
+                return Optional.of(normalized);
+            }
+        }
+        return Optional.empty();
+    }
+
     private static Path inferPackRoot(Path functionFile) {
         for (Path current = functionFile.getParent(); current != null; current = current.getParent()) {
             Path name = current.getFileName();
