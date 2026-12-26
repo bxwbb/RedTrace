@@ -44,6 +44,9 @@ WS      : [ \t]+ -> skip ;
 // 函数标签名（#namespace:path）。带冒号才识别为标签，避免吞掉普通 # 注释。
 TAG_ID  : '#' [a-zA-Z0-9_.-]+ ':' [a-zA-Z0-9_./-]+ ;
 COMMENT : {atLineStartComment()}? '#' ~[\r\n]* -> skip ;
+// 记分板隐藏虚拟玩家名（例如 #leafdecay_hook）；放在 COMMENT 之后，
+// 行首的 # 仍优先作为整行注释，只有参数位置的 #name 才是持有者。
+HASH_HOLDER : '#' [a-zA-Z0-9_.+-]+ ;
 SELECTOR : '@' [aespdr] { scanSelectorArguments(); } ;
 
 // ---- 结构性符号 ----

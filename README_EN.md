@@ -524,6 +524,7 @@ RedTrace provides an in-memory scoreboard subset:
 `scoreboard players set <targets> <objective> <score>`:
 
 - `<targets>` may be a selector matching multiple entities (`@a`, `@e[type=pig]`, ...), and every selected entity gets the score; a literal fake-player/entity name such as `Alex` or `#test` is also accepted
+- Hidden fake-player names beginning with `#` (such as `#leafdecay_hook` or `#installed`) are valid score holders in `scoreboard players set/add/remove/get/reset`, `execute if/unless score`, and `execute store result/success score`; a `#` at the start of a line still comments out the whole line
 - For plural targets, `*` expands to every score holder currently tracked by the scoreboard; `set`, `add`, `remove` and `reset` support multiple targets and `*`. Plural operations return 1 on success (`reset` returns the number handled)
 - `<objective>` is an existing objective name and supports dotted names such as `vmr.run`
 - `<score>` is a 32-bit integer (`-2147483648..2147483647`); out-of-range/non-integer values or a missing objective produce command errors
@@ -672,6 +673,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Fixed hash-prefixed hidden fake-player names such as `#leafdecay_hook` being rejected by the lexer: added a `HASH_HOLDER` token to `name`, enabling holders in all existing `scoreboard players` subcommands as well as `execute if/unless score` and `execute store result/success score`, while line-start `#` comments keep priority.
 - Fixed `M-w` only updating the editor's internal clipboard without changing the system clipboard: the system clipboard bridge now retains the AWT owner, retries when busy and confirms by reading back; when AWT is unavailable it falls back to Windows PowerShell `Set-Clipboard` (UTF-8) or `pbcopy`/`wl-copy`/`xclip`/`xsel`. If every backend fails the command explicitly warns that only the internal clipboard contains the text; `C-y` with an empty kill ring also reads the system clipboard, including native fallback.
 - Fixed stale external `language/*.json` files missing newly added keys (such as `Mark set`) falling back to English: startup/language switching now merges new bundled keys into existing external files (preserving existing custom translations and never overwriting user values), and fallback prefers the current bundled language, so older installations show the localized `已设置标记`.
 - The GitHub Actions `Build JAR` workflow now builds on every `push` (no longer limited to `v*` tags) and still uploads the CLI all-in-one JAR and API JAR artifacts; the release job still runs only for `v*` tag pushes and uploads the same `release/*.jar` assets to the GitHub Release.

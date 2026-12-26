@@ -594,6 +594,7 @@ scoreboard players set <targets> <objective> <score>
 ```
 
 - `<targets>`：选择器（如 `@a`、`@e[type=pig]`）可以匹配多个实体，`set` 会逐个设置所有选中实体的分数；也支持单个虚拟玩家/实体名字面量，如 `Alex`、`#test`
+- 以 `#` 开头的隐藏虚拟玩家名（如 `#leafdecay_hook`、`#installed`）是合法记分板持有者，可用于 `scoreboard players set/add/remove/get/reset` 以及 `execute if/unless score`、`execute store result/success score`；行首的 `#` 整行仍是注释
 - 复数目标 `*` 表示当前记分板追踪的所有持有者；`set`、`add`、`remove`、`reset` 均支持多目标和 `*`。复数目标操作成功返回 1（`reset` 返回处理数量）
 - `<objective>`：已存在的记分项名称，支持 `vmr.run` 这类带点名称
 - `<score>`：32 位整数（`-2147483648..2147483647`）；越界、非整数或目标记分项不存在会产生命令错误
@@ -827,6 +828,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复记分板隐藏虚拟玩家名 `#name`（如 `#leafdecay_hook`）被 lexer 当非法字符的问题：新增 `HASH_HOLDER` token 并加入 `name`，支持 `scoreboard players` 全部现有子命令中的持有者以及 `execute if/unless score`、`execute store result/success score`；保持行首 `#` 注释优先。
 - 修复 `M-w` 的文本只进入编辑器内部剪贴板、系统剪贴板没有更新的问题：系统剪贴板桥现在保留 AWT owner、对占用重试并回读确认，AWT 不可用时自动回退 Windows PowerShell `Set-Clipboard`（UTF-8）或 `pbcopy`/`wl-copy`/`xclip`/`xsel`；全部失败时命令明确提示仅进入内部剪贴板；`C-y` 的内部剪贴板为空时也会尝试系统剪贴板（含原生回读）。
 - 修复旧版同目录 `language/*.json` 缺少新增键（如 `Mark set`）时回退英文的问题：启动/切换语言时把内置语言的新键合并进已有外部文件（保留已有同名自定义翻译，不覆盖用户文件），并按当前内置语言优先回退，因此旧配置下也会显示“已设置标记”等中文。
 - GitHub Actions 的 `Build JAR` 工作流改为任意 `push` 触发构建（不再限定 `v*` 标签），构建后照常上传 CLI 全量 JAR 和 API JAR 两个 artifact；release job 仍只在 `v*` 标签推送时运行并上传 `release/*.jar` 到 GitHub Release，资源不变。

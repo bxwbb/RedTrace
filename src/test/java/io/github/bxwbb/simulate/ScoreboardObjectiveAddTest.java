@@ -170,4 +170,19 @@ class ScoreboardObjectiveAddTest {
         assertTrue(run.recorder().errors.get(0).contains("* 无效"), run.recorder().errors.get(0));
         assertTrue(run.recorder().errors.get(1).contains("* 无效"), run.recorder().errors.get(1));
     }
+
+    @Test
+    void hashPrefixedFakePlayersWorkInScoreboardAndExecuteScoreConditions() throws IOException {
+        Run run = run("""
+                #leafdecay_hook
+                scoreboard objectives add points dummy
+                scoreboard players set #leafdecay_hook points 5
+                execute if score #leafdecay_hook points matches 5 run scoreboard players add #leafdecay_hook points 2
+                execute store result score #stored points run scoreboard players get #leafdecay_hook points
+                """);
+        assertEquals(List.of(), run.recorder().errors, run.recorder().errors.toString());
+        Scoreboard board = run.context().scoreboard();
+        assertEquals(7, board.get("#leafdecay_hook", "points"));
+        assertEquals(7, board.get("#stored", "points"));
+    }
 }
