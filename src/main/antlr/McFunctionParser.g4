@@ -39,6 +39,7 @@ command
     | com_say
     | com_tellraw
     | com_title
+    | com_tag
     | com_gamerule
     | com_function
     | com_execute
@@ -207,6 +208,10 @@ com_title
     : COM_TITLE MESSAGE?
     ;
 
+com_tag
+    : COM_TAG MESSAGE?
+    ;
+
 com_gamerule
     : COM_GAMERULE ID (ID | KW_TRUE | KW_FALSE | NUMBER)?
     ;
@@ -222,7 +227,7 @@ name
     | KW_PREDICATE | KW_FUNCTION | KW_WITH | KW_STORE | KW_TRUE | KW_FALSE
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
-    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY
+    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY | COM_TAG
     ;
 
 // ==================== 资源位置 ====================

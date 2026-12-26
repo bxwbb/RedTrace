@@ -458,6 +458,22 @@ execute store result storage demo:data out int 1 run return run data get storage
 
 `return <int32>` must be a 32-bit integer literal; `return fail` is an explicit failure with result 0 (no `[错误]`); `return run <command>` runs one inner command and ends the function with its success/result. `return` is itself a command with success/result, so outer `execute store` can capture it. `return run execute ... run ...` always returns and ends the function; an outer `execute ... run return run ...` does not execute `return` if the outer condition fails. `execute if/unless function` treats a value as true only when the function returns a result and it is non-zero.
 
+### `tag`
+
+```mcfunction
+tag @e[type=pig] add farm
+tag @e[tag=farm] remove farm
+tag @e[type=pig] list
+```
+
+Java syntax: `tag <targets> add|remove|list [<name>]`.
+
+- Resolves targets over the current `GameContext.entities` and directly edits the selected entities' NBT `Tags` string list, so later `tag`/`type`/`nbt` selectors, context snapshots, context-file saves and the debug tree all observe the change.
+- `add <name>` adds the tag when absent and the entity has fewer than 1024 tags, returning the number of entities that gained the tag; if every target already has it or is at the limit, fails with result 0.
+- `remove <name>` removes the tag and returns the number of entities whose tag was removed; removes the `Tags` field when the list becomes empty; fails with result 0 when nothing was removed.
+- `list` prints `"<name or @e[index]> has the following tags: <comma-separated tags>"` per tagged entity and returns the total number of tags across selected entities; fails with result 0 when there are no tags.
+- Tag names are single whitespace-free strings; adding an existing tag does not duplicate it.
+
 ### `gamerule`
 
 Java syntax: `gamerule <rule> [<value>]`.
@@ -629,6 +645,10 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
 ## Changelog
+
+### Unreleased
+
+- Added `/tag <targets> add|remove|list [<name>]`: directly edits the current game context entities' NBT `Tags` list, supporting multiple targets, duplicate-free add, the 1024-tag per-entity limit, removing empty `Tags` fields and listing tags; changes are visible to selectors, context saves and the debug tree.
 
 ### v1.1.2
 

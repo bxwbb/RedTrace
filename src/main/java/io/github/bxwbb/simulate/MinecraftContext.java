@@ -67,6 +67,11 @@ public final class MinecraftContext {
         return Collections.unmodifiableList(copies);
     }
 
+    /** 供同一模拟器包内命令读取和原地修改实体 NBT；外部仍通过深拷贝 API 访问。 */
+    List<NbtCompound> entityData() {
+        return entities;
+    }
+
     /** 替换实体列表（纯数据，不触发任何实体行为）。 */
     public void entities(List<NbtCompound> newEntities) {
         List<NbtCompound> copied = new ArrayList<>();

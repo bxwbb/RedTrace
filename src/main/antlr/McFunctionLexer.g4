@@ -80,6 +80,7 @@ COM_SAY       : 'say' -> pushMode(MESSAGE_MODE) ;
 COM_TELLRAW   : 'tellraw' -> pushMode(MESSAGE_MODE) ;
 COM_TITLE     : 'title' -> pushMode(MESSAGE_MODE) ;
 COM_GAMERULE  : 'gamerule' ;
+COM_TAG       : 'tag' -> pushMode(MESSAGE_MODE) ;
 CH_MODIFY     : 'modify' ;
 CH_REMOVE     : 'remove' ;
 CH_GET        : 'get' ;

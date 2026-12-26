@@ -313,6 +313,9 @@ public final class FunctionSimulator {
         if (command.com_gamerule() != null) {
             return executeGamerule(command.com_gamerule(), call);
         }
+        if (command.com_tag() != null) {
+            return executeTag(command.com_tag(), call);
+        }
         if (command.com_data() != null) {
             return executeData(command.com_data(), call);
         }
@@ -581,7 +584,7 @@ public final class FunctionSimulator {
 
     /** 解析并求值当前来源下的目标选择器。 */
     private List<TargetSelector.Target> selectTargets(String raw, CommandCall call) {
-        return TargetSelector.select(raw, context.entities(), source, this::resolveEntityTypeTag);
+        return TargetSelector.select(raw, context.entityData(), source, this::resolveEntityTypeTag);
     }
 
     /** 从数据包 tags/entity_type 读取实体类型标签并展开嵌套标签，结果按实体类型 ID 去重。 */
@@ -826,6 +829,102 @@ public final class FunctionSimulator {
             }
             return FormattedText.fromLegacy(rest);
         }
+    }
+
+    /** Java 版 /tag <targets> add|remove|list [<name>]，直接修改当前上下文中实体的 Tags 列表。 */
+    private CommandResult executeTag(McFunctionParser.Com_tagContext tag, CommandCall call) {
+        String raw = tag.MESSAGE() == null ? "" : tag.MESSAGE().getText().stripLeading();
+        if (raw.isBlank()) throw new CommandExecutionException("tag 需要目标选择器和 add/remove/list 操作");
+        int targetEnd = targetTokenEnd(raw);
+        String targetText = raw.substring(0, targetEnd);
+        int index = targetEnd;
+        while (index < raw.length() && Character.isWhitespace(raw.charAt(index))) index++;
+        int actionStart = index;
+        while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) index++;
+        String action = raw.substring(actionStart, index);
+        String rest = raw.substring(index).strip();
+        if (targetText.isEmpty() || action.isEmpty()) {
+            throw new CommandExecutionException("tag 需要目标选择器和 add/remove/list 操作");
+        }
+        List<TargetSelector.Target> targets = requireTargets(targetText, call);
+        if (action.equals("list")) {
+            if (!rest.isEmpty()) throw new CommandExecutionException("tag list 不接受额外参数");
+            int total = 0;
+            for (TargetSelector.Target target : targets) {
+                List<String> tags = tagStrings(target.entity());
+                if (tags.isEmpty()) continue;
+                total += tags.size();
+                String label = entityTagLabel(target);
+                listener.onFormattedSay(timestamped(FormattedText.fromLegacy(
+                        label + " has the following tags: " + String.join(", ", tags))), call.location());
+            }
+            return total > 0 ? CommandResult.success(total) : CommandResult.failed();
+        }
+        if (!action.equals("add") && !action.equals("remove")) {
+            throw new CommandExecutionException("不支持的 tag 子命令：" + action);
+        }
+        if (rest.isEmpty()) throw new CommandExecutionException("tag " + action + " 需要标签名称");
+        if (rest.codePoints().anyMatch(Character::isWhitespace)) {
+            throw new CommandExecutionException("tag 名称不能包含空白：" + rest);
+        }
+        String tagName = rest;
+        int changed = 0;
+        for (TargetSelector.Target target : targets) {
+            NbtCompound entity = target.entity();
+            NbtTag existing = entity.get("Tags");
+            if (existing != null && !(existing instanceof NbtList)) {
+                throw new CommandExecutionException("实体 Tags 必须是字符串列表");
+            }
+            NbtList tags = existing instanceof NbtList list ? list : null;
+            if (action.equals("add")) {
+                if (tags == null) {
+                    tags = new NbtList();
+                    entity.put("Tags", tags);
+                }
+                if (tags.size() >= 1024) continue;
+                boolean present = false;
+                for (int i = 0; i < tags.size(); i++) {
+                    if (tags.get(i) instanceof NbtString value && value.value().equals(tagName)) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (present) continue;
+                tags.addLast(new NbtString(tagName));
+                changed++;
+            } else if (tags != null) {
+                int found = -1;
+                for (int i = 0; i < tags.size(); i++) {
+                    if (tags.get(i) instanceof NbtString value && value.value().equals(tagName)) {
+                        found = i;
+                        break;
+                    }
+                }
+                if (found >= 0) {
+                    tags.remove(found);
+                    changed++;
+                    if (tags.isEmpty()) entity.remove("Tags");
+                }
+            }
+        }
+        return changed > 0 ? CommandResult.success(changed) : CommandResult.failed();
+    }
+
+    private static List<String> tagStrings(NbtCompound entity) {
+        if (!(entity.get("Tags") instanceof NbtList tags)) return List.of();
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < tags.size(); i++) {
+            if (tags.get(i) instanceof NbtString value) result.add(value.value());
+        }
+        return result;
+    }
+
+    private static String entityTagLabel(TargetSelector.Target target) {
+        NbtCompound entity = target.entity();
+        if (entity.get("CustomName") instanceof NbtString custom && !custom.value().isBlank()) {
+            return custom.value();
+        }
+        return "@e[" + target.index() + "]";
     }
 
     /** 读取 tellraw/title 的第一个目标参数；允许选择器的 NBT 参数内部包含空格。 */

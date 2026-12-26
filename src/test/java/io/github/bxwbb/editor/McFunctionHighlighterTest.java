@@ -25,6 +25,17 @@ class McFunctionHighlighterTest {
                 "type=!#... 的实体类型标签应作为可跳转超链接高亮，而不是注释");
     }
 
+    @Test
+    void highlightsTagCommandSelectorAndSubcommand() {
+        String line = "tag @e[tag=farm,type=pig] add farm";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "tag", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "@e[tag=farm,type=pig]", 0, McFunctionHighlighter.SELECTOR);
+        int add = line.lastIndexOf(" add");
+        assertEquals(McFunctionHighlighter.KEYWORD, styles[add + 1],
+                "tag 的 add 子命令应高亮为关键字");
+    }
+
     private static void assertStyle(int[] styles, String line, String token, int fromIndex, int expected) {
         int start = line.indexOf(token, fromIndex);
         assertTrue(start >= 0, "测试文本中找不到 token: " + token);
