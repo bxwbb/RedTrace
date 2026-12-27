@@ -19,6 +19,7 @@ final class McFunctionHighlighter {
     static final int SELECTOR = 8;
     static final int OBJECTIVE = 9;
     static final int CRITERIA = 10;
+    static final int GAME_RULE = 11;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
     "scoreboard", "gamerule", "tag");
@@ -51,6 +52,7 @@ final class McFunctionHighlighter {
         boolean inExecute = false;
         boolean expectFunctionName = false;
         boolean expectConditionFunctionKeyword = false;
+        boolean expectGameRuleName = false;
         boolean firstCommand = true;
 
         while (index < length) {
@@ -58,6 +60,18 @@ final class McFunctionHighlighter {
             if (c == ' ' || c == '\t') {
                 index++;
                 continue;
+            }
+            if (expectGameRuleName) {
+                expectGameRuleName = false;
+                if (isWordChar(c)) {
+                    int end = index;
+                    while (end < length && isWordChar(line.charAt(end))) {
+                        end++;
+                    }
+                    Arrays.fill(styles, index, end, GAME_RULE);
+                    index = end;
+                    continue;
+                }
             }
             if (expectFunctionName) {
                 int end = index;
@@ -139,6 +153,8 @@ final class McFunctionHighlighter {
                     Arrays.fill(styles, start, index, COMMAND);
                     if (word.equals("function")) {
                         expectFunctionName = true;
+                    } else if (word.equals("gamerule")) {
+                        expectGameRuleName = true;
                     } else if (word.equals("execute") || word.equals("return")) {
                         inExecute = true;
                     } else if (first && (word.equals("say") || word.equals("tellraw"))) {
@@ -173,6 +189,9 @@ final class McFunctionHighlighter {
                 }
                 if (COMMANDS.contains(word)) {
                     Arrays.fill(styles, start, index, COMMAND);
+                    if (word.equals("gamerule")) {
+                        expectGameRuleName = true;
+                    }
                 } else if (KEYWORDS.contains(word)) {
                     Arrays.fill(styles, start, index, KEYWORD);
                 }

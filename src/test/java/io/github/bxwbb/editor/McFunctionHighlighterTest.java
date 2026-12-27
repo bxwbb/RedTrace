@@ -239,4 +239,39 @@ class McFunctionHighlighterTest {
                 McFunctionHighlighter.FUNCTION_NAME);
         assertStyle(commentedStyles, commented, "# tail", 0, McFunctionHighlighter.PLAIN);
     }
+
+    @Test
+    void highlightsGameRuleNameAfterDirectAndNestedGameruleCommands() {
+        String camel = "gamerule keepInventory true";
+        int[] camelStyles = McFunctionHighlighter.highlight(camel);
+        assertStyle(camelStyles, camel, "gamerule", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(camelStyles, camel, "keepInventory", 0, McFunctionHighlighter.GAME_RULE);
+        assertStyle(camelStyles, camel, "true", 0, McFunctionHighlighter.KEYWORD);
+
+        String snake = "gamerule keep_inventory false";
+        int[] snakeStyles = McFunctionHighlighter.highlight(snake);
+        assertStyle(snakeStyles, snake, "keep_inventory", 0, McFunctionHighlighter.GAME_RULE);
+        assertStyle(snakeStyles, snake, "false", 0, McFunctionHighlighter.KEYWORD);
+
+        String nested = "execute run gamerule random_tick_speed 5";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "gamerule", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "random_tick_speed", 0, McFunctionHighlighter.GAME_RULE);
+        assertStyle(nestedStyles, nested, "5", 0, McFunctionHighlighter.NUMBER);
+
+        String unknown = "gamerule not_a_rule true";
+        int[] unknownStyles = McFunctionHighlighter.highlight(unknown);
+        assertStyle(unknownStyles, unknown, "not_a_rule", 0, McFunctionHighlighter.GAME_RULE);
+
+        String macroName = "gamerule $(rule) true";
+        int[] macroStyles = McFunctionHighlighter.highlight(macroName);
+        assertStyle(macroStyles, macroName, "$(rule)", 0, McFunctionHighlighter.MACRO);
+        assertStyle(macroStyles, macroName, "true", 0, McFunctionHighlighter.KEYWORD);
+
+        String message = "say gamerule keepInventory";
+        int[] messageStyles = McFunctionHighlighter.highlight(message);
+        for (int i = message.indexOf(' '); i < message.length(); i++) {
+            assertEquals(McFunctionHighlighter.STRING, messageStyles[i]);
+        }
+    }
 }

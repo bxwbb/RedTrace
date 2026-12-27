@@ -260,7 +260,7 @@ System.out.println(output.text());   // The game is frozen
 - 单独 `C-s` **不是保存**：按 Emacs 原版它是增量搜索的前缀，本实现暂未提供搜索，因此提示 `C-s is undefined; save with C-x C-s`。**Windows Terminal 的限制**：实测 Windows Terminal 1.25 会在终端层把 `Ctrl+S` 当作 XOFF 吞掉；即使 raw 模式里 `ISIG=false`、`IXON=false`，`Ctrl+S` 也不会作为字节进入 JLine，反而会暂停输出，`Ctrl+Q` 只恢复输出、不会补发这个按键。因此在 Windows Terminal 中保存必须使用不带 Ctrl 的 `C-x s`，或者使用不经过 `Ctrl+S` 的 `C-x C-w` 另存为。`C-c C-d`、`C-c C-q`、`C-x C-c`、`C-x C-w` 不经过 `Ctrl+S`。
 - echo area 还显示 `Opened ...`、`Wrote ...`、`Save failed: ...`、`(No changes need to be saved)`、`End of buffer` 等消息。在目录列表中按普通字符、`Backspace`、`Delete` 等只读键会提示 `Buffer is read-only`；在文本缓冲区它们执行正常的编辑/删除操作。
 - 整个终端最底行始终是全局 echo area；每个 Emacs 窗口有自己的 mode line，其最左端显示彩色模式徽标。各窗口长行独立水平滚动，制表符按 8 列展开，wide 字符按两列处理，控制字符（包括 ESC）会显示成 `^X` 形式而不会发给终端。目录列表也可以与普通文件并排/上下显示在不同窗口中。
-- 打开 `.mcfunction` 文件时会启用简单的语法高亮，采用柔和的 Catppuccin Mocha 风格配色：命令名（`say`、`tellraw`、`data`、`function`、`execute`、`return`、`random`、`gamerule`）为粗体柔和蓝 `#89B4FA`，常用子命令/操作符/类型/布尔关键字为淡紫 `#CBA6F7`，字符串（含 `say`/`tellraw` 的整段消息）为柔和绿 `#A6E3A1`，数字（带 `b/s/L/f/d` 等后缀）为桃色 `#FAB387`，仅行首第一个字符为 `#` 的注释为灰紫 `#7F849C`，`$(宏参数)` 为淡黄 `#F9E2AF`，`@e[...]` 目标选择器整个 token（含 `type=!#...`、`tag=!...`、`nbt=!{...}`）为青绿 `#94E2D5`，其中 `type=#...`/`type=!#...` 引用的实体类型标签 `#namespace:path` 额外使用亮青下划线（与函数超链接相同）；`execute as/at/positioned/entity` 关键字为淡紫。数据包 `data/<namespace>/tags/...` 下的函数标签/实体类型标签 `.json` 文件启用只读 JSON 语法高亮：对象键为粗体蓝、字符串值为柔和绿、数字为桃色、`true/false/null` 为淡紫、注释为灰紫，不改变文本、宽度、光标或滚动。**`function` 后面的完整函数 id（包括 `execute ... run function id`、`return run function id`、`execute if/unless function id` 里的 id）用粗体亮青 `#74C7EC` 单独高亮**；字符串消息里的 `function` 不会误判。暂停行的整行淡蓝背景会覆盖普通语法配色，但函数 id 改用同背景上的粗体深青 `#00698C`，因此暂停在函数调用行时仍能清楚看到被调函数名。颜色使用 24-bit ANSI SGR，由 JLine 按终端能力降级；其他类型的文件和目录列表不着色。高亮只改变颜色，不改变文本、显示宽度、光标位置、水平滚动、补全或 Dired 行为。
+- 打开 `.mcfunction` 文件时会启用简单的语法高亮，采用柔和的 Catppuccin Mocha 风格配色：命令名（`say`、`tellraw`、`data`、`function`、`execute`、`return`、`random`、`gamerule`）为粗体柔和蓝 `#89B4FA`，`gamerule` 后面的规则名（包括 `execute ... run gamerule` 内的规则名）为粗体亮天蓝 `#89DCEB`，仅按语法位置着色、不校验规则是否存在；常用子命令/操作符/类型/布尔关键字为淡紫 `#CBA6F7`，字符串（含 `say`/`tellraw` 的整段消息）为柔和绿 `#A6E3A1`，数字（带 `b/s/L/f/d` 等后缀）为桃色 `#FAB387`，仅行首第一个字符为 `#` 的注释为灰紫 `#7F849C`，`$(宏参数)` 为淡黄 `#F9E2AF`，`@e[...]` 目标选择器整个 token（含 `type=!#...`、`tag=!...`、`nbt=!{...}`）为青绿 `#94E2D5`，其中 `type=#...`/`type=!#...` 引用的实体类型标签 `#namespace:path` 额外使用亮青下划线（与函数超链接相同）；`execute as/at/positioned/entity` 关键字为淡紫。数据包 `data/<namespace>/tags/...` 下的函数标签/实体类型标签 `.json` 文件启用只读 JSON 语法高亮：对象键为粗体蓝、字符串值为柔和绿、数字为桃色、`true/false/null` 为淡紫、注释为灰紫，不改变文本、宽度、光标或滚动。**`function` 后面的完整函数 id（包括 `execute ... run function id`、`return run function id`、`execute if/unless function id` 里的 id）用粗体亮青 `#74C7EC` 单独高亮**；字符串消息里的 `function` 不会误判。暂停行的整行淡蓝背景会覆盖普通语法配色，但函数 id 改用同背景上的粗体深青 `#00698C`，因此暂停在函数调用行时仍能清楚看到被调函数名。颜色使用 24-bit ANSI SGR，由 JLine 按终端能力降级；其他类型的文件和目录列表不着色。高亮只改变颜色，不改变文本、显示宽度、光标位置、水平滚动、补全或 Dired 行为。
 - 当前仍未实现撤销/重做、增量搜索或可配置的窗口布局持久化；区域选择、剪切/复制/粘贴、软换行和断点持久化已在上文实现。`Delete` 与 `C-d` 作用相同，都是向后删除。
 
 ### 终端与退出码
@@ -700,6 +700,7 @@ Java 版语法 `gamerule <rule> [<value>]`：
 - 省略值：查询当前值并以 `Gamerule <rule> is currently set to: <value>` 反馈，命令成功返回 1
 - 带值：按规则表类型严格校验，布尔规则只接受 `true`/`false`，整数规则只接受 32 位十进制整数；写入当前 `GameContext.gameRules` 并反馈 `Gamerule <rule> is now set to: <value>`，命令成功返回 1
 - 未知规则名（大小写敏感）、类型不符或整数越界产生该条命令错误，规则值保持不变
+- 26.3 的规则名使用蛇形写法（如 `keep_inventory`）；`keepInventory` 不是合法规则名，会按未知规则报错。语法高亮只按 `gamerule` 后的参数位置着色，不代表规则存在或参数合法
 - 修改后的值会立即用于后续函数运行、调试树“游戏规则”分支和上下文快照/保存；`execute store result ... run gamerule ...` 可捕获成功返回的 1
 - 规则值可被查询/修改不代表规则行为已实现：目前只有 `max_command_sequence_length`（函数执行链）和 `max_command_forks`（函数标签多目标与 `execute as/at` 分支）接入行为，其余规则只保存为数据
 
@@ -917,6 +918,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- `gamerule` 后面的规则名新增语法高亮（含 `execute ... run gamerule` 内的规则名）；高亮只按参数位置着色，不校验规则是否存在。Minecraft 26.3 仍只接受 `keep_inventory` 这类蛇形规则名，`keepInventory` 会按未知规则报错。
 - 游戏上下文新增维度列表：默认包含主世界、下界、末地三个原版维度；每次模拟/调试开始递归加载当前数据包 `data/<namespace>/dimension/**.json`，并与上下文已有维度按 ID 合并（数据包可覆盖同名维度）；维度定义保存为 `NbtCompound` 并通过上下文 JSON 的 `dimensions` 字段保存/恢复，调试树新增“维度”分支。
 - 调试模式的 `M-x mts` / `M-x minecraft_test_server` 改为在同一个 `M-x` 输入中携带参数，不再二次打开提示：单独输入显示用法；`-c "..."` 经后台串行线程执行服务端命令（`\"` 转义双引号、`\\` 转义反斜杠）；`-ue`（update_entity）重新执行 `execute as @e run data get entity @s` 并刷新游戏上下文的实体列表，结果包括玩家；启动实体快照与 `-ue` 共用实体查询和玩家 UUID 补全查询。
 - 修复从 Minecraft 服务端刷新实体后 `@a`/`@p`/`@r` 找不到玩家的问题：`/data get entity` 不返回 `id`，RedTrace 现在会在启动快照和 `-ue` 发现缺少 `id` 的实体时追加 `execute as @a run data get entity @s UUID`，仅按 UUID 给玩家补上 `id:"minecraft:player"`；`@e` 仍匹配所有实体，其他缺少 `id` 的实体不会被当作玩家。

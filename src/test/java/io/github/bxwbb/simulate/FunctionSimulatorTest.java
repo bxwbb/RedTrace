@@ -1506,14 +1506,16 @@ class FunctionSimulatorTest {
                 gamerule random_tick_speed true
                 gamerule random_tick_speed 2147483648
                 gamerule not_a_rule
+                gamerule keepInventory true
                 """);
-        assertEquals(4, invalid.simulator().getFailedCommandCount(), invalid.recorder().errors.toString());
+        assertEquals(5, invalid.simulator().getFailedCommandCount(), invalid.recorder().errors.toString());
         assertEquals(false, invalid.context().gameRule("keep_inventory").asBoolean());
         assertEquals(3, invalid.context().gameRule("random_tick_speed").asInteger());
         assertTrue(invalid.recorder().errors.get(0).contains("boolean"), invalid.recorder().errors.toString());
         assertTrue(invalid.recorder().errors.get(1).contains("32-bit integer"), invalid.recorder().errors.toString());
         assertTrue(invalid.recorder().errors.get(2).contains("32-bit integer"), invalid.recorder().errors.toString());
         assertTrue(invalid.recorder().errors.get(3).contains("Unknown game rule"), invalid.recorder().errors.toString());
+        assertTrue(invalid.recorder().errors.get(4).contains("Unknown game rule"), invalid.recorder().errors.toString());
     }
 
     @Test
