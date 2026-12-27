@@ -208,7 +208,7 @@ language=zh_cn
 ### 基本编辑与保存
 
 - 普通文本文件（包括 `.mcfunction`、`.txt` 等）和 `*scratch*` 都是可编辑缓冲区。输入可打印字符会插入到光标处，`Enter` 在当前光标位置拆行，`Backspace` / `Delete` / `C-d` 删除相邻字符并支持跨行合并；光标可以按前述 Emacs 按键自由移动。目录列表（Dired）保持只读。
-- mode line 最左端显示 Vim 风格模式徽标：普通文本为蓝底 `-- NORMAL --`、调试模式为绿底 `-- DEBUG --`、只读目录列表为淡紫底 `-- DIRED --`；这三个徽标文本走语言文件，中文分别显示 `-- 普通模式 --`、`-- 调试模式 --`、`-- 目录模式 --`，颜色不受翻译影响。选中窗口徽标之后的 mode line 保持原来的反显白底，未选中窗口为暗灰色。`-:**-` 表示缓冲区自打开/上次保存后已修改，`-:---` 表示未修改；右侧 `[RW]` 表示可编辑，`[RO]` 仅用于只读目录列表。echo area 只显示消息或前缀提示。语法高亮会随编辑后的文本立即重新计算。
+- mode line 最左端显示 Vim 风格模式徽标：普通文本为蓝底 `-- NORMAL --`、调试模式为绿底 `-- DEBUG --`、只读目录列表为淡紫底 `-- DIRED --`；这三个徽标文本走语言文件，中文分别显示 `-- 普通模式 --`、`-- 调试模式 --`、`-- 目录模式 --`，颜色不受翻译影响。mode line 最右端显示 `▣` 表示 Minecraft 服务器状态：灰色=未运行、黄色=启动中、绿色=运行；当前未实现启动逻辑，所以默认为灰色，后续启动代码通过 `MinecraftServerStatus` 更新。选中窗口徽标之后的 mode line 保持原来的反显白底，未选中窗口为暗灰色。`-:**-` 表示缓冲区自打开/上次保存后已修改，`-:---` 表示未修改；右侧 `[RW]` 表示可编辑，`[RO]` 仅用于只读目录列表。echo area 只显示消息或前缀提示。语法高亮会随编辑后的文本立即重新计算。
 - `C-x C-s` 保存当前缓冲区：有文件名时写回当前路径并清除已修改标记，echo area 显示 `Wrote <路径>`；未修改时显示 `(No changes need to be saved)`；`*scratch*` 没有文件名时会转入 `Write file: ` 提示。保存使用 UTF-8，尽量保留打开文件时的 BOM 以及换行风格（LF、CRLF 或 CR）并把内存中的行按原风格写回；保存失败（例如目标是目录或无写权限）时保留修改状态并显示 `Save failed: ...`。
 - `C-x C-w` 打开 `Write file: ` minibuffer，已有路径会预填为当前文件路径，和 `C-x C-f` 一样支持 `Tab` 补全。目标不存在时直接写入并把缓冲区绑定到新路径，原文件保持不变；目标已存在且不是当前路径时，会在 minibuffer 询问 `File exists; overwrite? (yes or no) `，只有输入 `yes`（或 `y`）才覆盖。另存为成功后，当前文件的断点会迁移到新路径。
 - 有未保存修改时，`C-x C-f` / `openFile` 打开其他文件会被拒绝并提示 `Unsaved changes; save with C-x C-s or C-x C-w first`，防止当前单缓冲区模型悄悄丢掉修改；`C-x C-c` 会询问 `Modified buffer; really quit? (yes or no) `，回答 `yes` / `y` 才退出。
@@ -845,7 +845,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
-- （暂无新改动）
+- mode line 最右端新增 Minecraft 服务器状态指示 `▣`：灰色未运行、黄色启动中、绿色运行；新增 `MinecraftServerStatus`（`STOPPED` / `STARTING` / `RUNNING`）及设置接口，当前默认始终为 `STOPPED`，实际启动服务器与状态切换代码尚未实现。
 
 ### v1.2.2
 

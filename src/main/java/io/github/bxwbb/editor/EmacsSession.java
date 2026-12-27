@@ -4,6 +4,7 @@ import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerDownloadTask;
 import io.github.bxwbb.server.MinecraftServerInstaller;
 import io.github.bxwbb.server.MinecraftServerSettings;
+import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.server.ProxyConfig;
 
 import io.github.bxwbb.debug.Breakpoint;
@@ -104,6 +105,7 @@ public final class EmacsSession {
     private String lastExtendedCommand;
     private MinecraftServerDownloadTask serverDownloadTask;
     private String lastServerDownloadMessage = "";
+    private MinecraftServerStatus minecraftServerStatus = MinecraftServerStatus.STOPPED;
     private EditorWindow markWindow;
     private EditorBuffer markBuffer;
     private int markLineIndex = -1;
@@ -247,6 +249,15 @@ public final class EmacsSession {
 
     public boolean isQuitRequested() {
         return quitRequested;
+    }
+
+    public MinecraftServerStatus minecraftServerStatus() {
+        return minecraftServerStatus;
+    }
+
+    /** 供后续服务器启动/停止代码调用；目前没有入口会把它改成 STARTING/RUNNING。 */
+    public void setMinecraftServerStatus(MinecraftServerStatus status) {
+        minecraftServerStatus = Objects.requireNonNull(status, "status");
     }
 
     /** 终端尺寸变化时由渲染器调用：rows/columns 是整个终端，包含所有 mode line 和 echo area。 */

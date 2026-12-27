@@ -47,7 +47,7 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 
 [ConsoleMain.java](src/main/java/io/github/bxwbb/cli/ConsoleMain.java) opens a multi-window editor in a single terminal. The mode line is at the bottom of each window and the globally shared echo area/minibuffer is the last terminal row.
 
-Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. These badge texts come from the language files; Chinese displays `-- 普通模式 --`, `-- 调试模式 --`, and `-- 目录模式 --` with the same colors. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
+Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. These badge texts come from the language files; Chinese displays `-- 普通模式 --`, `-- 调试模式 --`, and `-- 目录模式 --` with the same colors. At the far right of the mode line, `▣` indicates Minecraft server status: gray = stopped, yellow = starting, green = running. Server launch logic is not implemented yet, so it remains gray; future launch code updates it through `MinecraftServerStatus`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
 java -jar build\libs\RedTrace-1.2.2-cli-all.jar examples\hello.mcfunction
@@ -691,7 +691,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
-- (No new changes yet.)
+- Added the Minecraft server status indicator `▣` at the far right of the mode line: gray stopped, yellow starting, green running. Added `MinecraftServerStatus` (`STOPPED` / `STARTING` / `RUNNING`) and a setter; it currently stays `STOPPED` because actual server launch/state-transition code is not implemented yet.
 
 ### v1.2.2
 

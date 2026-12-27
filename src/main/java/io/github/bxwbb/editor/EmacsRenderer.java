@@ -1,6 +1,7 @@
 package io.github.bxwbb.editor;
 
 import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.server.MinecraftServerStatus;
 
 import io.github.bxwbb.debug.StorageMutation;
 import org.jline.utils.AttributedString;
@@ -21,6 +22,10 @@ public final class EmacsRenderer {
     static final String NORMAL_MODE_STYLE = "\u001b[48;2;137;180;250m\u001b[38;2;30;30;46m";
     static final String DEBUG_MODE_STYLE = "\u001b[48;2;166;227;161m\u001b[38;2;30;30;46m";
     static final String DIRED_MODE_STYLE = "\u001b[48;2;203;166;247m\u001b[38;2;30;30;46m";
+    static final String SERVER_STATUS_INDICATOR = "▣";
+    static final String SERVER_STATUS_STOPPED_STYLE = "\u001b[38;2;127;132;156m";
+    static final String SERVER_STATUS_STARTING_STYLE = "\u001b[38;2;249;226;175m";
+    static final String SERVER_STATUS_RUNNING_STYLE = "\u001b[38;2;166;227;161m";
     /** 相对行号栏中光标所在行的绝对行号：橙色底、白色加粗文字。 */
     static final String CURRENT_LINE_NUMBER_STYLE =
             "\u001b[1;48;2;250;179;135m\u001b[38;2;255;255;255m";
@@ -117,7 +122,8 @@ public final class EmacsRenderer {
                     ? "DIRED" : session.isDebugMode() ? "DEBUG" : "NORMAL";
             windowRows.get(placement.row() + contentRows).add(new RowSegment(
                     placement.column(), placement.columns(), styleModeLine(
-                    modeLine, session.modeBadge(window), window == session.selectedWindow(), modeBadgeKind)));
+                    modeLine, session.modeBadge(window), window == session.selectedWindow(), modeBadgeKind,
+                    session.minecraftServerStatus())));
         }
 
         boolean[][] verticalLines = new boolean[rows - 1][columns];
@@ -1014,17 +1020,26 @@ private static int lineNumberFieldWidth(EditorWindow window) {
     }
 
     /** mode line 最左端的 Vim 风格模式徽标单独着色；选中窗口其余部分反显，非选中窗口为暗灰。 */
-    private static String styleModeLine(String modeLine, String badge, boolean active, String badgeKind) {
+    private static String styleModeLine(String modeLine, String badge, boolean active, String badgeKind,
+                                        MinecraftServerStatus serverStatus) {
         int badgeLength = Math.min(badge.length(), modeLine.length());
         String displayedBadge = modeLine.substring(0, badgeLength);
-        String rest = modeLine.substring(badgeLength);
+        boolean hasIndicator = modeLine.length() > badgeLength && modeLine.endsWith(SERVER_STATUS_INDICATOR);
+        int restEnd = hasIndicator ? modeLine.length() - SERVER_STATUS_INDICATOR.length() : modeLine.length();
+        String rest = modeLine.substring(badgeLength, Math.max(badgeLength, restEnd));
         String style = switch (badgeKind) {
             case "DEBUG" -> DEBUG_MODE_STYLE;
             case "DIRED" -> DIRED_MODE_STYLE;
             default -> NORMAL_MODE_STYLE;
         };
         String restStyle = active ? REVERSE_VIDEO : INACTIVE_MODE_LINE_STYLE;
-        return style + displayedBadge + RESET + restStyle + rest + RESET;
+        String indicatorStyle = switch (serverStatus) {
+            case STARTING -> SERVER_STATUS_STARTING_STYLE;
+            case RUNNING -> SERVER_STATUS_RUNNING_STYLE;
+            default -> SERVER_STATUS_STOPPED_STYLE;
+        };
+        return style + displayedBadge + RESET + restStyle + rest + RESET
+                + (hasIndicator ? indicatorStyle + SERVER_STATUS_INDICATOR + RESET : "");
     }
 
     private static String buildModeLine(EmacsSession session, EditorWindow window, int columns, int textRows) {
@@ -1048,7 +1063,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         String access = buffer.isEditable() ? "[RW]" : "[RO]";
         int visualColumn = DisplayWidth.columnAt(buffer.line(window.lineIndex), window.charOffset);
         String right = EditorLocalization.t("%s L%d C%d", position, window.lineIndex + 1, visualColumn)
-                + "  " + access;
+                + "  " + access + "  " + SERVER_STATUS_INDICATOR;
         int leftWidth = DisplayWidth.widthOf(left);
         int rightWidth = DisplayWidth.widthOf(right);
         if (leftWidth + rightWidth <= columns) {
