@@ -102,6 +102,18 @@ The `language` value is a language filename under `language/` without `.json`. T
 
 To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.json`, translate its JSON key/value pairs, and set `language=ja_jp` in the ini — no jar rebuild is required. Keys are UI message identifiers/English source text; values are the displayed text for that language.
 
+### Minecraft server settings
+
+The startup menu’s `Settings… → Minecraft server…` configures parameters for the future debug server and stores them in `RedTrace.ini`:
+
+- server IP/host (default `127.0.0.1`) and port (default `25565`);
+- Java 25 executable path; when empty, `JAVA_HOME` / `PATH` is searched for Java 25+. Minecraft 26.3’s official server requires Java 25 even though RedTrace itself uses Java 21;
+- download proxy: empty means direct; `http://host:port` is an unauthenticated HTTP proxy (using CONNECT for HTTPS downloads); `socks5://host:port` is an unauthenticated SOCKS5 proxy (`socks://` is also accepted). Proxy authentication and an `https://` proxy scheme are not supported;
+- EULA: not accepted by default; selecting it requires an explicit `yes` or `no`. Only acceptance writes `minecraft-server/26.3/eula.txt` with `eula=true`; declining writes `eula=false`. Official agreement: <https://aka.ms/MinecraftEULA>;
+- “Download and verify Minecraft 26.3 server”: requires EULA acceptance; resolves 26.3 from Mojang’s official version manifest, downloads the official `server.jar` (~62.3 MB), verifies its size and Mojang SHA-1, then atomically writes `minecraft-server/26.3/server.jar` plus `server.jar.sha1`. Failures delete the partial file. The download runs on a background thread; the echo area shows metadata/download progress/result and refreshes the menu to “installed and verified” when done.
+
+Configuration keys are `mc_server_ip`, `mc_server_port`, `mc_server_java`, `mc_server_proxy`, and `mc_server_eula`. This stage implements settings, download/verification and the EULA file only; launching the server or connecting over RCON is not implemented yet. The official server jar is not redistributed with RedTrace and is downloaded from Mojang only after the user accepts the EULA.
+
 ### Function hyperlinks
 
 - Jumpable function names in `.mcfunction` files (direct `function`, `execute ... run function`, `return run function`, `if/unless function`, and `#tags`) are bright cyan and underlined; function names on paused debug lines are underlined too.
@@ -679,6 +691,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added `Settings… → Minecraft server…` to the start menu: IP, port, Java 25 path (auto-detected when empty), unauthenticated HTTP/SOCKS5 download proxy, explicit EULA acceptance/decline (`minecraft-server/26.3/eula.txt`), and a background download of the official Mojang Minecraft 26.3 server with size and SHA-1 verification and partial-file cleanup on failure. Settings persist in `RedTrace.ini`; launching or connecting to the server is not implemented yet.
 - Implemented Emacs `M-x` command input in the bottom minibuffer: enter a command name and press Enter; `Tab` completion (unique match, common prefix, paginated candidates), `C-p`/`C-n` command history, and empty input repeats the last command. Added a command registry covering file, character/line/word movement, region/clipboard, window, game-context and RedTrace debugging commands.
 - Split GitHub Actions workflows to avoid duplicate builds: `build.yml` builds and uploads both artifacts only for branch pushes, pull requests and manual dispatches; tag pushes are handled by `release.yml`, which waits for and downloads the successful branch-build artifacts for that commit, falling back to one release-only build only when no reusable build exists. Release summaries and both JAR assets are unchanged.
 

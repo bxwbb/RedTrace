@@ -161,6 +161,18 @@ language=zh_cn
 
 想贡献新语言时，只需复制 `zh_cn.json` 或 `en_us.json` 为例如 `ja_jp.json`，翻译其中的 JSON 键值对，并把配置改成 `language=ja_jp`；无需重新构建 jar。JSON 的键是界面文案标识/英文原文，值是当前语言的实际显示文本。
 
+### Minecraft 服务器设置
+
+启动菜单的 `设置… → Minecraft 服务器…` 可配置后续调试服务器所需参数，并保存到 `RedTrace.ini`：
+
+- 服务器 IP / 主机（默认 `127.0.0.1`）和端口（默认 `25565`）
+- Java 25 可执行文件路径；留空时从 `JAVA_HOME` / `PATH` 自动查找 Java 25+。Minecraft 26.3 官方服务端要求 Java 25，RedTrace 自身仍用 Java 21
+- 下载代理：留空直连；`http://host:port` 为无认证 HTTP 代理（访问 HTTPS 下载地址时使用 CONNECT）；`socks5://host:port` 为无认证 SOCKS5 代理（`socks://` 也接受）；不支持代理认证和 `https://` 代理本身
+- EULA：默认未同意；选择后必须明确输入 `yes` 或 `no`。只有同意后才写入 `minecraft-server/26.3/eula.txt` 的 `eula=true`，拒绝则写 `eula=false`；官方协议地址 <https://aka.ms/MinecraftEULA>
+- “下载并校验 Minecraft 26.3 服务端”：需先同意 EULA；读取 Mojang 官方 version manifest 定位 26.3，下载官方 `server.jar`（约 62.3 MB），校验大小和 Mojang SHA-1 后原子写入 `minecraft-server/26.3/server.jar` 并留下 `server.jar.sha1`；下载失败或校验失败会删除临时文件。下载在后台线程进行，echo area 显示解析/下载进度/结果，完成后刷新菜单为“已安装并校验”
+
+对应配置键为 `mc_server_ip`、`mc_server_port`、`mc_server_java`、`mc_server_proxy`、`mc_server_eula`。本阶段只实现设置、下载校验和 EULA 文件；尚未启动服务端或建立 RCON 连接。官方服务端 jar 不随本项目分发，由用户在同意 EULA 后从 Mojang 官方地址下载。
+
 ### 函数超链接
 
 - `.mcfunction` 中可跳转的函数名（直接 `function`、`execute ... run function`、`return run function`、`if/unless function` 等语法高亮标记的函数名/`#标签`）以亮青色加下划线显示；暂停行上的函数名同样加下划线
@@ -833,6 +845,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 启动菜单 `设置… → Minecraft 服务器…`：IP、端口、Java 25 路径（留空自动检测）、无认证 HTTP/SOCKS5 下载代理、EULA 明确同意/拒绝（写入 `minecraft-server/26.3/eula.txt`），以及后台下载并校验 Mojang 官方 Minecraft 26.3 服务端（校验大小和 SHA-1，失败清理临时文件）；配置保存到 `RedTrace.ini`，暂不启动或连接服务器。
 - 实现底部 minibuffer 的 Emacs `M-x` 命令输入：输入命令名并回车执行，`Tab` 补全（唯一匹配、公共前缀、分页候选）、`C-p`/`C-n` 命令历史、空输入重复上次命令；接入文件、行/字符/单词移动、region/剪贴板、窗口、游戏上下文和 RedTrace 调试命令的命令注册表。
 - 拆分 GitHub Actions 工作流避免重复构建：`build.yml` 只在分支 push、PR 和手动触发时构建并上传两个 artifact；tag 推送由 `release.yml` 发布，优先等待并下载该提交已成功的分支构建 artifact，只有没有可用构建时才在发布任务里兜底构建一次；Release 摘要与两个 JAR 资源保持不变。
 

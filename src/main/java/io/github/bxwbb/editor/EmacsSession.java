@@ -1,6 +1,10 @@
 package io.github.bxwbb.editor;
 
 import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.server.MinecraftServerDownloadTask;
+import io.github.bxwbb.server.MinecraftServerInstaller;
+import io.github.bxwbb.server.MinecraftServerSettings;
+import io.github.bxwbb.server.ProxyConfig;
 
 import io.github.bxwbb.debug.Breakpoint;
 import io.github.bxwbb.debug.DebugEvent;
@@ -59,7 +63,7 @@ public final class EmacsSession {
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
-        EXTENDED_COMMAND
+        EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_EULA
     }
 
     private EditorWindow selected;
@@ -98,6 +102,8 @@ public final class EmacsSession {
     private int extendedCommandHistoryIndex = -1;
     private String extendedCommandHistoryDraft = "";
     private String lastExtendedCommand;
+    private MinecraftServerDownloadTask serverDownloadTask;
+    private String lastServerDownloadMessage = "";
     private EditorWindow markWindow;
     private EditorBuffer markBuffer;
     private int markLineIndex = -1;
@@ -668,6 +674,13 @@ public final class EmacsSession {
             case "scratch" -> startScratchBuffer();
             case "settings" -> openSubmenu(StartMenus.SETTINGS);
             case "language" -> openSubmenu(StartMenus.LANGUAGE);
+            case "minecraft-server" -> openSubmenu(StartMenus.SERVER);
+            case "server-ip" -> beginServerSettingMinibuffer("server-ip");
+            case "server-port" -> beginServerSettingMinibuffer("server-port");
+            case "server-java" -> beginServerSettingMinibuffer("server-java");
+            case "server-proxy" -> beginServerSettingMinibuffer("server-proxy");
+            case "server-eula" -> beginServerEulaMinibuffer();
+            case "server-download" -> startServerDownload();
             case "back" -> menuBack();
             case "quit" -> {
                 terminateActiveDebugSession(false);
@@ -705,14 +718,203 @@ public final class EmacsSession {
     }
 
     private void showStartMenu(String screenId) {
+        showStartMenu(screenId, null);
+    }
+
+    private void showStartMenu(String screenId, String selectedActionId) {
         selected.buffer = StartMenus.create(screenId);
-        selected.lineIndex = 0;
+        int selectedIndex = 0;
+        if (selectedActionId != null) {
+            for (int i = 0; i < selected.buffer.menu().items().size(); i++) {
+                if (selected.buffer.menu().items().get(i).id().equals(selectedActionId)) {
+                    selectedIndex = i;
+                    break;
+                }
+            }
+            selected.buffer.menu().select(selectedIndex);
+        }
+        selected.lineIndex = selectedIndex;
         selected.charOffset = 0;
         selected.topLine = 0;
         selected.leftColumn = 0;
         selected.goalColumn = -1;
         clearMark();
         message = "";
+    }
+
+    private void beginServerSettingMinibuffer(String actionId) {
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        if (applicationDir == null) {
+            message = EditorLocalization.t("Configuration directory is unavailable");
+            return;
+        }
+        MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
+        switch (actionId) {
+            case "server-ip" -> beginMinibuffer(EditorLocalization.t("Server IP: "),
+                    MinibufferAction.SERVER_IP, settings.ip());
+            case "server-port" -> beginMinibuffer(EditorLocalization.t("Server port (1-65535): "),
+                    MinibufferAction.SERVER_PORT, Integer.toString(settings.port()));
+            case "server-java" -> beginMinibuffer(
+                    EditorLocalization.t("Java 25 executable path (empty = auto-detect): "),
+                    MinibufferAction.SERVER_JAVA, settings.javaPath());
+            case "server-proxy" -> beginMinibuffer(
+                    EditorLocalization.t("Download proxy (http://host:port or socks5://host:port, empty = direct): "),
+                    MinibufferAction.SERVER_PROXY, settings.proxy());
+            default -> {
+            }
+        }
+    }
+
+    private void beginServerEulaMinibuffer() {
+        beginMinibuffer(EditorLocalization.t("Accept Minecraft EULA? Type yes or no (EULA: %s): ",
+                MinecraftServerInstaller.EULA_URL), MinibufferAction.SERVER_EULA, "");
+    }
+
+    private boolean saveServerSettings(MinecraftServerSettings settings, String selectedActionId) {
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        if (applicationDir == null) {
+            message = EditorLocalization.t("Configuration directory is unavailable");
+            return false;
+        }
+        try {
+            settings.save(applicationDir);
+            showStartMenu(StartMenus.SERVER, selectedActionId);
+            message = EditorLocalization.t("Minecraft server settings saved");
+            return true;
+        } catch (IOException exception) {
+            message = EditorLocalization.t("Failed to save Minecraft server settings: %s", detailOf(exception));
+            return false;
+        }
+    }
+
+    private void applyServerIp(String input) {
+        String value = input.strip();
+        if (value.isEmpty() || value.length() > 253
+                || value.chars().anyMatch(Character::isWhitespace)) {
+            message = EditorLocalization.t("Invalid server IP or host name");
+            return;
+        }
+        saveServerSettings(MinecraftServerSettings.load(EditorLocalization.applicationDirectory())
+                .withIp(value), "server-ip");
+    }
+
+    private void applyServerPort(String input) {
+        int port;
+        try {
+            port = Integer.parseInt(input.strip());
+        } catch (NumberFormatException exception) {
+            message = EditorLocalization.t("Invalid port: use 1..65535");
+            return;
+        }
+        if (port < 1 || port > 65535) {
+            message = EditorLocalization.t("Invalid port: use 1..65535");
+            return;
+        }
+        saveServerSettings(MinecraftServerSettings.load(EditorLocalization.applicationDirectory())
+                .withPort(port), "server-port");
+    }
+
+    private void applyServerJava(String input) {
+        saveServerSettings(MinecraftServerSettings.load(EditorLocalization.applicationDirectory())
+                .withJavaPath(input.strip()), "server-java");
+    }
+
+    private void applyServerProxy(String input) {
+        ProxyConfig proxy;
+        try {
+            proxy = ProxyConfig.parse(input);
+        } catch (IllegalArgumentException exception) {
+            message = EditorLocalization.t("Invalid proxy: %s", exception.getMessage());
+            return;
+        }
+        saveServerSettings(MinecraftServerSettings.load(EditorLocalization.applicationDirectory())
+                .withProxy(proxy.display()), "server-proxy");
+    }
+
+    private void confirmServerEula(String input) {
+        String value = input.strip().toLowerCase(java.util.Locale.ROOT);
+        boolean accepted;
+        if (value.equals("yes") || value.equals("y") || value.equals("是") || value.equals("同意")) {
+            accepted = true;
+        } else if (value.equals("no") || value.equals("n") || value.equals("否") || value.equals("不同意")) {
+            accepted = false;
+        } else {
+            message = EditorLocalization.t("Please type yes or no");
+            return;
+        }
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        if (applicationDir == null) {
+            message = EditorLocalization.t("Configuration directory is unavailable");
+            return;
+        }
+        try {
+            MinecraftServerInstaller.writeEula(applicationDir, accepted);
+            MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir).withEula(accepted);
+            settings.save(applicationDir);
+            showStartMenu(StartMenus.SERVER, "server-eula");
+            message = accepted
+                    ? EditorLocalization.t("Minecraft EULA accepted; eula.txt written with eula=true")
+                    : EditorLocalization.t("Minecraft EULA declined; eula.txt set to false");
+        } catch (IOException exception) {
+            message = EditorLocalization.t("Failed to save Minecraft EULA setting: %s", detailOf(exception));
+        }
+    }
+
+    private void startServerDownload() {
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        if (applicationDir == null) {
+            message = EditorLocalization.t("Configuration directory is unavailable");
+            return;
+        }
+        MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
+        if (!settings.eulaAccepted()) {
+            message = EditorLocalization.t("Accept the Minecraft EULA in server settings before downloading");
+            return;
+        }
+        if (serverDownloadTask != null && serverDownloadTask.active()) {
+            message = EditorLocalization.t("Minecraft server download is already in progress");
+            return;
+        }
+        ProxyConfig proxy;
+        try {
+            proxy = ProxyConfig.parse(settings.proxy());
+        } catch (IllegalArgumentException exception) {
+            message = EditorLocalization.t("Invalid proxy: %s", exception.getMessage());
+            return;
+        }
+        serverDownloadTask = new MinecraftServerDownloadTask(applicationDir, proxy);
+        lastServerDownloadMessage = "";
+        message = EditorLocalization.t("Resolving Minecraft 26.3 server metadata...");
+        serverDownloadTask.start();
+    }
+
+    /** 由终端循环周期调用：把后台下载状态同步到 echo area；完成后刷新服务器菜单。 */
+    public void tickServerDownload() {
+        MinecraftServerDownloadTask task = serverDownloadTask;
+        if (task == null) return;
+        String status = switch (task.state()) {
+            case RESOLVING -> EditorLocalization.t("Resolving Minecraft 26.3 server metadata...");
+            case DOWNLOADING -> {
+                long receivedMb = Math.round(task.received() / 1048576.0);
+                long totalMb = Math.round(task.total() / 1048576.0);
+                if (task.total() > 0) {
+                    int percent = (int) Math.min(100, task.received() * 100 / task.total());
+                    yield EditorLocalization.t("Downloading Minecraft 26.3 server... %d%% (%d / %d MB)",
+                            percent, receivedMb, totalMb);
+                }
+                yield EditorLocalization.t("Downloading Minecraft 26.3 server... %d MB", receivedMb);
+            }
+            case DONE -> EditorLocalization.t("Minecraft 26.3 server downloaded and verified (SHA-1: %s)",
+                    task.sha1());
+            case FAILED -> EditorLocalization.t("Minecraft 26.3 server download failed: %s", task.error());
+        };
+        if (status.equals(lastServerDownloadMessage)) return;
+        lastServerDownloadMessage = status;
+        if (task.state() == MinecraftServerDownloadTask.State.DONE
+                && selected.buffer.isMenu() && StartMenus.SERVER.equals(selected.buffer.menu().id())) {
+            showStartMenu(StartMenus.SERVER, "server-download");
+        }
+        message = status;
     }
 
     private void startScratchBuffer() {
@@ -2698,6 +2900,11 @@ public final class EmacsSession {
             case SAVE_CONTEXT -> saveContextToInput(input);
             case GOTO_LINE -> gotoLine(input);
             case EXTENDED_COMMAND -> executeExtendedCommand(input);
+            case SERVER_IP -> applyServerIp(input);
+            case SERVER_PORT -> applyServerPort(input);
+            case SERVER_JAVA -> applyServerJava(input);
+            case SERVER_PROXY -> applyServerProxy(input);
+            case SERVER_EULA -> confirmServerEula(input);
         }
     }
 

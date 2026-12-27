@@ -1,7 +1,11 @@
 package io.github.bxwbb.editor;
 
 import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.server.MinecraftServerInstaller;
+import io.github.bxwbb.server.MinecraftServerJava;
+import io.github.bxwbb.server.MinecraftServerSettings;
 
+import java.nio.file.Path;
 import java.util.List;
 
 /** 启动菜单的主页、设置页和语言页；供启动入口和语言切换后的重建共用。 */
@@ -9,6 +13,7 @@ public final class StartMenus {
     public static final String MAIN = "main";
     public static final String SETTINGS = "settings";
     public static final String LANGUAGE = "language";
+    public static final String SERVER = "minecraft-server";
 
     private StartMenus() {
     }
@@ -17,6 +22,7 @@ public final class StartMenus {
         return switch (screenId) {
             case SETTINGS -> settings();
             case LANGUAGE -> language();
+            case SERVER -> server();
             default -> main();
         };
     }
@@ -43,6 +49,38 @@ public final class StartMenus {
                 List.of(
                         new ChoiceMenu.Item("language",
                                 EditorLocalization.t("Language: %s", languageName(EditorLocalization.currentLanguage()))),
+                        new ChoiceMenu.Item("minecraft-server", EditorLocalization.t("Minecraft server…")),
+                        new ChoiceMenu.Item("back", EditorLocalization.t("← Back")))));
+    }
+
+    public static EditorBuffer server() {
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
+        String java = settings.javaPath().isBlank() ? MinecraftServerJava.configuredOrDetected("") : settings.javaPath();
+        if (java.isBlank()) java = EditorLocalization.t("auto (Java 25 not found)");
+        String proxy = settings.proxy().isBlank()
+                ? EditorLocalization.t("direct") : settings.proxy();
+        String eula = settings.eulaAccepted()
+                ? EditorLocalization.t("accepted") : EditorLocalization.t("not accepted");
+        String download = applicationDir != null && MinecraftServerInstaller.isInstalled(applicationDir)
+                ? EditorLocalization.t("Minecraft 26.3 server installed and verified")
+                : EditorLocalization.t("Download and verify Minecraft 26.3 server");
+        return EditorBuffer.menu(new ChoiceMenu(
+                SERVER, List.of(), EditorLocalization.t("Minecraft server"),
+                EditorLocalization.t("Minecraft Java Edition 26.3 server settings"),
+                hint(),
+                List.of(
+                        new ChoiceMenu.Item("server-ip",
+                                EditorLocalization.t("Server IP: %s", settings.ip())),
+                        new ChoiceMenu.Item("server-port",
+                                EditorLocalization.t("Port: %d", settings.port())),
+                        new ChoiceMenu.Item("server-java",
+                                EditorLocalization.t("Java 25 path: %s", java)),
+                        new ChoiceMenu.Item("server-proxy",
+                                EditorLocalization.t("Download proxy: %s", proxy)),
+                        new ChoiceMenu.Item("server-eula",
+                                EditorLocalization.t("EULA: %s", eula)),
+                        new ChoiceMenu.Item("server-download", download),
                         new ChoiceMenu.Item("back", EditorLocalization.t("← Back")))));
     }
 

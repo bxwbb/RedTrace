@@ -37,7 +37,7 @@ class StartMenuSettingsUiTest {
             session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
             assertEquals(StartMenus.SETTINGS, session.buffer().menu().id());
             assertEquals("设置", session.buffer().menu().title());
-            assertEquals(List.of("language", "back"),
+            assertEquals(List.of("language", "minecraft-server", "back"),
                     session.buffer().menu().items().stream().map(ChoiceMenu.Item::id).toList());
             assertEquals("语言：简体中文", session.buffer().menu().selected().label());
 
@@ -60,6 +60,7 @@ class StartMenuSettingsUiTest {
             assertTrue(config.contains("custom=keep"));
             assertTrue(config.startsWith("# test config"));
 
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
             session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
             assertEquals("back", session.buffer().menu().selected().id());
             session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
