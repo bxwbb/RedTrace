@@ -760,6 +760,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Fixed the underlined function-name highlight on a paused debug line extending to the end of the row: terminal attributes are now reset before switching between the function-name style and the normal paused-line style, then the paused-line background and foreground colors are applied again.
 - In debug server mode, `scoreboard objectives remove <objective>` now sends the full command first and then removes the local objective and its display name and scores; if the local target does not exist, nothing changes and the command returns failure 0 without an error. Callbacks without synchronous server execution keep the local path; the `<objective>` token gets the same highlighting as `objectives add`.
 - A target selector that matches no entities is now a warning: it prints `[警告]`, returns failure 0, is excluded from the failed-command count, and does not pause as an error; this covers the shared paths in `tellraw`, `title`, `scoreboard players`, `tag`, and `execute as/at`. Debug events gained `DebugEvent.Warning`, and ordinary simulation reports and the CLI also show warnings.
 - Added syntax highlighting for the rule name after `gamerule` (including inside `execute ... run gamerule`); highlighting is positional and does not validate whether the rule exists. Minecraft 26.3 still accepts only snake_case names such as `keep_inventory`; `keepInventory` is reported as an unknown rule.

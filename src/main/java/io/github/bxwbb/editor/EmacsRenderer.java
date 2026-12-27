@@ -935,7 +935,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
     /** 暂停行仍保留淡蓝底和深色普通文字，但把 function 后面的函数名用深青色加粗显示。 */
     private static String renderDebugHighlightedText(String text, int leftColumn, int width, int[] styles) {
         StringBuilder out = new StringBuilder();
-        out.append(DEBUG_LINE_HIGHLIGHT_STYLE);
+        out.append(RESET).append(DEBUG_LINE_HIGHLIGHT_STYLE);
         boolean functionStyle = false;
         int used = 0;
         int column = 0;
@@ -949,7 +949,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
                 int take = Math.min(remaining, width - used);
                 if (take > 0) {
                     if (functionStyle) {
-                        out.append(DEBUG_LINE_HIGHLIGHT_STYLE);
+                        out.append(RESET).append(DEBUG_LINE_HIGHLIGHT_STYLE);
                         functionStyle = false;
                     }
                     out.append(" ".repeat(take));
@@ -964,7 +964,8 @@ private static int lineNumberFieldWidth(EditorWindow window) {
             boolean functionName = styles != null && glyph.sourceOffset() < styles.length
                     && styles[glyph.sourceOffset()] == McFunctionHighlighter.FUNCTION_NAME;
             if (functionName != functionStyle) {
-                out.append(functionName ? DEBUG_FUNCTION_NAME_STYLE : DEBUG_LINE_HIGHLIGHT_STYLE);
+                out.append(RESET)
+                        .append(functionName ? DEBUG_FUNCTION_NAME_STYLE : DEBUG_LINE_HIGHLIGHT_STYLE);
                 functionStyle = functionName;
             }
             out.append(glyph.text());
@@ -973,7 +974,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         }
         if (used < width) {
             if (functionStyle) {
-                out.append(DEBUG_LINE_HIGHLIGHT_STYLE);
+                out.append(RESET).append(DEBUG_LINE_HIGHLIGHT_STYLE);
             }
             out.append(" ".repeat(width - used));
         }

@@ -930,6 +930,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复调试暂停行的函数名高亮下划线向右延伸到行尾的问题：在函数名样式与普通暂停行样式切换时先重置终端属性，再重新设置暂停行背景和文字颜色。
 - `scoreboard objectives remove <objective>` 在调试服务端模式下改为先发送完整命令，再删除本地计分项及其显示名和分数；本地目标不存在时不做任何修改并返回失败 0（不报错）。没有同步服务端通道时保留本地实现；该命令的 `<objective>` 新增与 `objectives add` 相同的语法高亮。
 - 目标选择器没有匹配任何实体时改为警告：输出 `[警告]`，命令返回失败 0，不计入失败命令数，也不触发错误暂停；覆盖 `tellraw`、`title`、`scoreboard players`、`tag` 和 `execute as/at` 等共用路径。调试事件新增 `DebugEvent.Warning`，普通模拟报告与 CLI 也会显示警告。
 - `gamerule` 后面的规则名新增语法高亮（含 `execute ... run gamerule` 内的规则名）；高亮只按参数位置着色，不校验规则是否存在。Minecraft 26.3 仍只接受 `keep_inventory` 这类蛇形规则名，`keepInventory` 会按未知规则报错。

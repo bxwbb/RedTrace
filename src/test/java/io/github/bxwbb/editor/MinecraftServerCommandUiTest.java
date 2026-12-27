@@ -173,6 +173,47 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void pausedFunctionNameUnderlineDoesNotExtendIntoLinePadding() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        Path helper = tempDir.resolve("data/demo/function/lib/helper.mcfunction");
+        Files.createDirectories(helper.getParent());
+        Files.writeString(helper, "say helper\n", StandardCharsets.UTF_8);
+        session = session(write("function-call.mcfunction", """
+                say start
+                function demo:lib/helper
+                say end
+                """), server);
+
+        press(session, 'c', 'd');
+        press(session, 'n');
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        session.handleKey(KeyEvent.meta('<'));
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 1);
+
+        Screen screen = EmacsRenderer.render(session, 24, 120);
+        int row = -1;
+        for (int i = 0; i < screen.lines().size(); i++) {
+            if (screen.plainLine(i).contains("function demo:lib/helper")) {
+                row = i;
+                break;
+            }
+        }
+        assertTrue(row >= 0, "应渲染暂停的函数调用行");
+        String rawRow = screen.lines().get(row);
+        String functionSegment = EmacsRenderer.DEBUG_FUNCTION_NAME_STYLE + "demo:lib/helper";
+        int segment = rawRow.indexOf(functionSegment);
+        assertTrue(segment >= 0, rawRow);
+        int afterFunction = segment + functionSegment.length();
+        assertTrue(rawRow.startsWith("\u001b[0m" + EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE, afterFunction),
+                "函数名之后应先重置终端属性，再切回暂停行样式，避免下划线延伸到行尾：" + rawRow);
+    }
+
+    @Test
     void updateEntityRefreshesContextAndKeepsPlayers() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
