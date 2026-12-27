@@ -50,16 +50,21 @@ public final class ConsoleMain {
 
     /** 不直接调用 System.exit 的入口，便于测试帮助、版本和参数错误。 */
     public static int run(String[] args, PrintStream out, PrintStream err) {
+        return run(args, out, err, applicationDirectory());
+    }
+
+    /** 指定配置目录的入口，供测试隔离 RedTrace.ini 与语言选择。 */
+    static int run(String[] args, PrintStream out, PrintStream err, Path applicationDir) {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {
-            return runLocalized(args, out, err);
+            return runLocalized(args, out, err, applicationDir);
         } finally {
             EditorLocalization.restore(snapshot);
         }
     }
 
-    private static int runLocalized(String[] args, PrintStream out, PrintStream err) {
-        EditorLocalization.initialize(applicationDirectory());
+    private static int runLocalized(String[] args, PrintStream out, PrintStream err, Path applicationDir) {
+        EditorLocalization.initialize(applicationDir);
         String file = null;
         boolean help = false;
         boolean version = false;

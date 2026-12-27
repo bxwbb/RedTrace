@@ -1,16 +1,29 @@
 package io.github.bxwbb.cli;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EmacsConsoleMainTest {
+
+    @TempDir
+    Path configDir;
+
+    @BeforeEach
+    void selectChineseForDeterministicHelpAssertions() throws IOException {
+        Files.writeString(configDir.resolve("RedTrace.ini"), "language=zh_cn\n", StandardCharsets.UTF_8);
+    }
 
     private record CliRun(int exitCode, String out, String err) {
     }
@@ -20,7 +33,7 @@ class EmacsConsoleMainTest {
         ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
         PrintStream out = new PrintStream(outBytes, true, StandardCharsets.UTF_8);
         PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8);
-        int exitCode = ConsoleMain.run(args, out, err);
+        int exitCode = ConsoleMain.run(args, out, err, configDir);
         out.flush();
         err.flush();
         return new CliRun(exitCode, outBytes.toString(StandardCharsets.UTF_8),

@@ -32,13 +32,22 @@ class FormattedOutputUiTest {
         EmacsSession session = new EmacsSession(report);
         session.resize(24, 80);
         Screen screen = EmacsRenderer.render(session, 24, 80);
-        String chatRow = screen.lines().get(5);
+        int chatIndex = -1;
+        for (int row = 0; row < screen.lines().size(); row++) {
+            if (screen.plainLine(row).contains("<!> v1.0.17")) {
+                chatIndex = row;
+                break;
+            }
+        }
+        assertTrue(chatIndex >= 0, "report should contain the rendered chat line");
+        String chatRow = screen.lines().get(chatIndex);
+        String chatPlain = screen.plainLine(chatIndex);
         assertTrue(chatRow.contains("38;2;251;189;255"), chatRow);
         assertTrue(chatRow.contains(";1;3") || chatRow.contains(";3;1"), chatRow);
         assertTrue(chatRow.contains("38;2;255;255;255"), chatRow);
-        assertFalse(screen.plainLine(5).contains("[聊天]"), screen.plainLine(5));
-        assertFalse(screen.plainLine(5).contains("§"), screen.plainLine(5));
-        assertTrue(screen.plainLine(5).contains("<!> v1.0.17"), screen.plainLine(5));
+        assertFalse(chatPlain.contains("[聊天]"), chatPlain);
+        assertFalse(chatPlain.contains("§"), chatPlain);
+        assertTrue(chatPlain.contains("<!> v1.0.17"), chatPlain);
     }
 
     @Test

@@ -848,6 +848,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复 CI 暴露的测试环境依赖：CLI 帮助测试改用临时 `RedTrace.ini` 固定中文并隔离配置目录，报告窗口测试按内容定位聊天行，避免受系统默认语言和 Windows 临时路径换行影响。
 - 完善 CI / Release 质量门禁：`build.yml` 运行 `ciTest` 稳定回归套件（排除 12 个已知断言过时的历史 UI 测试类，`test` 全量入口仍保留），新增 Windows 回归 job，并按 ref 自动取消过时构建；`release.yml` 只复用同一提交的分支 push 成功构建、不再在发布 job 内兜底编译，发布前用 `.github/scripts/check_release.py` 校验 tag、`build.gradle.kts` / `BatchMain.VERSION`、中英文更新日志段落和两个 JAR 文件名；新增 Dependabot 每周检查 Gradle 与 GitHub Actions 依赖。
 - GitHub Release 的更新摘要末尾恢复“完整更新日志 / Full Changelog”链接，指向相邻版本的 GitHub compare 页面（如 `v1.2.1...v1.2.2`）；发布脚本从更新日志版本顺序自动推断前一个版本，摘要正文仍不显示文件或提交列表。
 - mode line 最右端新增 Minecraft 服务器状态指示 `▣`：灰色未运行、黄色启动中、绿色运行；新增 `MinecraftServerStatus`（`STOPPED` / `STARTING` / `RUNNING`）及设置接口，当前默认始终为 `STOPPED`，实际启动服务器与状态切换代码尚未实现。
