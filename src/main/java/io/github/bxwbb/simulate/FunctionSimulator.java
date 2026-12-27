@@ -292,6 +292,7 @@ public final class FunctionSimulator {
                 CommandResult result;
                 ReturnSignal returned = null;
                 try {
+                    syncServerStateBeforeCommand();
                     result = executeCommand(line.command(), call);
                 } catch (ReturnSignal signal) {
                     returned = signal;
@@ -322,6 +323,15 @@ public final class FunctionSimulator {
         }
         // 函数正常执行到末尾但没有执行过 return：这是没有 success/result 输出的 Void 结果。
         return CommandResult.voidResult();
+    }
+
+    private void syncServerStateBeforeCommand() {
+        try {
+            serverCommandMirror.syncBeforeCommand(context);
+        } catch (IOException exception) {
+            throw new CommandExecutionException(EditorLocalization.t(
+                    "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+        }
     }
 
     private static String messageOf(Throwable throwable) {

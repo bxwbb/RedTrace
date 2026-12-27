@@ -143,6 +143,8 @@
     "Gamerule %s is currently set to: %s":  "游戏规则 %s 当前值为：%s",
     "Gamerule %s is now set to: %s":  "游戏规则 %s 现在设置为：%s",
     "Failed to sync command to Minecraft server: %s":  "同步命令到 Minecraft 服务端失败：%s",
+    "Failed to sync game state from Minecraft server: %s":  "从 Minecraft 服务端同步游戏状态失败：%s",
+    "Minecraft server timed out while synchronizing game state":  "从 Minecraft 服务端同步游戏状态超时",
     "Entities":  "实体",
     "Dimensions":  "维度",
     "(empty)":  "(空文件)",

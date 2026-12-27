@@ -10,7 +10,9 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -31,6 +33,8 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     final List<String> executedCommands = new CopyOnWriteArrayList<>();
     volatile List<String> executeOutputLines = List.of();
     final Map<String, List<String>> executeOutputLinesByCommand = new ConcurrentHashMap<>();
+    final Map<String, Queue<List<String>>> executeOutputSequencesByCommand =
+            new ConcurrentHashMap<>();
     volatile boolean executeTimedOut;
     volatile String executeError = "";
     private Consumer<MinecraftServerCommandOutput> readyOutputListener = ignored -> { };
@@ -83,8 +87,19 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
         if (!executeError.isEmpty()) {
             throw new IOException(executeError);
         }
-        List<String> lines = executeOutputLinesByCommand.getOrDefault(command, executeOutputLines);
+        Queue<List<String>> sequence = executeOutputSequencesByCommand.get(command);
+        List<String> lines = sequence == null ? null : sequence.poll();
+        if (lines == null) {
+            lines = executeOutputLinesByCommand.getOrDefault(command, executeOutputLines);
+        }
         return new MinecraftServerCommandOutput(command, lines, executeTimedOut);
+    }
+
+    /** 为同一命令按执行次数依次返回不同输出；队列耗尽后回退到固定输出。 */
+    void queueExecuteOutput(String command, List<String> lines) {
+        executeOutputSequencesByCommand
+                .computeIfAbsent(command, ignored -> new ConcurrentLinkedQueue<>())
+                .add(List.copyOf(lines));
     }
 
     @Override

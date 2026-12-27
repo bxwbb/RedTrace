@@ -594,7 +594,7 @@ RedTrace provides an in-memory scoreboard subset:
 - `<objective>` is one whitespace-free token using `- + . _ A-Z a-z 0-9`
 - `<criteria>` accepts `dummy`, `trigger`, `deathCount`, `playerKillCount`, `totalKillCount`, `health`, `xp`, `level`, `food`, `air`, `armor`, and statistics compounds such as `minecraft.mined:minecraft.oak_log` / `minecraft.killed_by:minecraft.zombie`. `teamkill.<color>` and `killedByTeam.<color>` are syntax-checked with TODO markers; team-event scoring is not simulated
 - optional `<displayName>` is a text component (JSON/SNBT object, array or string), stored as raw component text and persisted in context JSON under `scoreboard.displayNames`; display slots such as sidebars are still not simulated
-- duplicate objectives, invalid names/criteria/display components fail with command errors; non-dummy criteria are validated/stored only and do not auto-update from game events
+- duplicate objectives, invalid names/criteria/display components fail with command errors; in ordinary simulation, non-dummy criteria are validated/stored only and do not auto-update from game events; in debug server mode, non-dummy scores are synchronized from the server before every command (see below)
 - Syntax highlighting: `scoreboard` is command blue, `objectives`/`add` are keyword purple, `<objective>` is bold bright sky blue, `<criteria>` peach, and `[<displayName>]` uses JSON coloring; a name such as `vmr.run` is colored as one objective token and its `run` is no longer mistaken for an execute subcommand keyword
 
 `scoreboard players set <targets> <objective> <score>`:
@@ -615,6 +615,14 @@ RedTrace provides an in-memory scoreboard subset:
 - In debug mode with a complete command, the full command is sent to the server first; only after it completes is the objective removed locally, together with its display name and all holders' scores.
 - When the local objective does not exist, nothing changes and the command returns failure 0 without a command error or warning.
 - Without a synchronous server channel, the local removal path is used. Highlighting matches `objectives add`: `<objective>` is bold bright sky blue, and a name such as `vmr.run` is colored as one objective token rather than treating `run` as an execute subcommand.
+
+### Non-dummy score synchronization
+
+- Enabled only in debug server mode, and only when the local scoreboard has at least one objective whose criteria is not `dummy`; with only dummy objectives no extra server queries are sent.
+- Before every function command, all entities are refreshed first (`execute as @e run data get entity @s`; if any entity data lacks `id`, `execute as @a run data get entity @s UUID` restores player types), then `scoreboard players get <UUID> <objective>` runs for every context entity with a UUID and every non-dummy objective.
+- A `<holder> has <score> [<objective>]` response writes the score back to that UUID's local holder; explicit "none is set", an unknown objective, a missing entity, or empty feedback clears that UUID's old record.
+- Virtual holders (not context entities, such as `Alice` or `#test`) do not change automatically and are neither queried nor modified.
+- A query timeout or communication failure reports a synchronization error for the current command; ordinary simulation and callbacks without synchronous server support are unaffected.
 
 ### `compute`
 
@@ -752,7 +760,7 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 .\gradlew.bat ciTest
 ```
 
-`test` is the full test entry point; 12 historical UI test classes (45 assertion failures) are currently known to be stale and remain unfixed. CI gates use `ciTest`, which runs the other 44 stable test classes; these historical tests should be brought back into the full gate once repaired.
+`test` is the full test entry point; 12 historical UI test classes (45 assertion failures) are currently known to be stale and remain unfixed. CI gates use `ciTest`, which runs the other 45 stable test classes; these historical tests should be brought back into the full gate once repaired.
 
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
@@ -760,6 +768,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Non-dummy objectives are now synchronized before every function command in debug server mode: entities (and player types) are refreshed first, then `scoreboard players get <UUID> <objective>` runs for every context entity UUID and every non-dummy objective. Scores are written back on success; explicit "none is set", unknown objectives, missing entities, or empty feedback clear that entity's old record, while virtual holders remain unchanged. No synchronization queries run when only dummy objectives exist; `ServerCommandMirror` gained a default no-op `syncBeforeCommand` callback.
 - Fixed the underlined function-name highlight on a paused debug line extending to the end of the row: terminal attributes are now reset before switching between the function-name style and the normal paused-line style, then the paused-line background and foreground colors are applied again.
 - In debug server mode, `scoreboard objectives remove <objective>` now sends the full command first and then removes the local objective and its display name and scores; if the local target does not exist, nothing changes and the command returns failure 0 without an error. Callbacks without synchronous server execution keep the local path; the `<objective>` token gets the same highlighting as `objectives add`.
 - A target selector that matches no entities is now a warning: it prints `[警告]`, returns failure 0, is excluded from the failed-command count, and does not pause as an error; this covers the shared paths in `tellraw`, `title`, `scoreboard players`, `tag`, and `execute as/at`. Debug events gained `DebugEvent.Warning`, and ordinary simulation reports and the CLI also show warnings.

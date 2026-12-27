@@ -213,6 +213,97 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
+    void debugNonDummyScoresSyncBeforeEveryCommandAndKeepVirtualHolders() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            String entityQuery = "execute as @e run data get entity @s";
+            String playerQuery = "execute as @a run data get entity @s UUID";
+            String pigUuid = "00000005-0000-0006-0000-000700000008";
+            String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.executeOutputLinesByCommand.put(entityQuery, List.of(
+                    "Pig has the following entity data: "
+                            + "{Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}"));
+            server.queueExecuteOutput(scoreQuery, List.of("Pig has 10 [break_spawner]"));
+            server.queueExecuteOutput(scoreQuery, List.of("Pig has 11 [break_spawner]"));
+            server.queueExecuteOutput(scoreQuery, List.of("Pig has 11 [break_spawner]"));
+            server.queueExecuteOutput(scoreQuery, List.of("Pig has 20 [break_spawner]"));
+            Path file = write("sync-non-dummy.mcfunction", """
+                    scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
+                    scoreboard objectives add pts dummy
+                    scoreboard players set Virtual break_spawner 7
+                    scoreboard players set @e break_spawner 1
+                    scoreboard players add @e break_spawner 1
+                    """);
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertEquals(List.of(
+                    entityQuery, playerQuery, scoreQuery,
+                    entityQuery, playerQuery, scoreQuery,
+                    entityQuery, playerQuery, scoreQuery,
+                    entityQuery, playerQuery, scoreQuery), server.executedCommands);
+            assertFalse(server.executedCommands.stream().anyMatch(command -> command.endsWith(" pts")),
+                    "dummy 计分项不应查询服务端：" + server.executedCommands);
+            GameContext loaded = session.gameContextSnapshot();
+            assertEquals(Integer.valueOf(21), loaded.scoreboard().get(pigUuid, "break_spawner"),
+                    "最后一条命令执行前应先同步到服务端的最新分数 20，再加 1");
+            assertEquals(Integer.valueOf(7), loaded.scoreboard().get("Virtual", "break_spawner"),
+                    "虚拟持有者不随服务端实体分数同步变化");
+            assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugNonDummySyncDropsScoresTheServerNoLongerHas() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            String entityQuery = "execute as @e run data get entity @s";
+            String pigUuid = "00000005-0000-0006-0000-000700000008";
+            String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.executeOutputLinesByCommand.put(entityQuery, List.of(
+                    "Pig has the following entity data: "
+                            + "{Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}"));
+            server.executeOutputLinesByCommand.put(scoreQuery,
+                    List.of("Can't get value of break_spawner for Pig; none is set"));
+            Path file = write("sync-no-score.mcfunction", """
+                    scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
+                    scoreboard players set @e break_spawner 7
+                    scoreboard players set Virtual break_spawner 3
+                    say done
+                    """);
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertEquals(List.of(
+                    entityQuery, "execute as @a run data get entity @s UUID", scoreQuery,
+                    entityQuery, "execute as @a run data get entity @s UUID", scoreQuery,
+                    entityQuery, "execute as @a run data get entity @s UUID", scoreQuery),
+                    server.executedCommands);
+            GameContext loaded = session.gameContextSnapshot();
+            assertNull(loaded.scoreboard().get(pigUuid, "break_spawner"),
+                    "服务端未赋分的实体不应保留旧分数");
+            assertEquals(Integer.valueOf(3), loaded.scoreboard().get("Virtual", "break_spawner"));
+            assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
     void debugCompletionStopsAndCleansServer() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {

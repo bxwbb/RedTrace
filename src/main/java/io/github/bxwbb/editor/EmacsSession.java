@@ -24,6 +24,7 @@ import io.github.bxwbb.simulate.GameRuleValue;
 import io.github.bxwbb.simulate.GameRules;
 import io.github.bxwbb.simulate.FunctionLinks;
 import io.github.bxwbb.simulate.MinecraftContext;
+import io.github.bxwbb.simulate.Scoreboard;
 import io.github.bxwbb.simulate.CommandInvocationPredictor;
 import io.github.bxwbb.debug.StorageMutation;
 import io.github.bxwbb.debug.TerminationInfo;
@@ -1046,6 +1047,11 @@ public final class EmacsSession {
     }
 
     private int updateGameContextEntitiesFromServer(MinecraftServerCommandOutput output) {
+        return updateGameContextEntitiesFromServer(gameContext, output);
+    }
+
+    private int updateGameContextEntitiesFromServer(MinecraftContext target,
+                                                    MinecraftServerCommandOutput output) {
         List<NbtCompound> entities = new ArrayList<>();
         Set<UUID> playerUuids = new HashSet<>();
         if (output != null) {
@@ -1083,7 +1089,7 @@ public final class EmacsSession {
                 }
             }
         }
-        gameContext.entities(entities);
+        target.entities(entities);
         return entities.size();
     }
 
@@ -1155,7 +1161,112 @@ public final class EmacsSession {
                 }
                 return Optional.of(lifecycle.execute(command).lines());
             }
+
+            @Override
+            public void syncBeforeCommand(MinecraftContext context) throws IOException {
+                syncDebugContextBeforeCommand(context);
+            }
         };
+    }
+
+    /**
+     * 每条函数命令执行前，把真实服务端的实体列表和非 dummy 计分项分数同步进调试上下文。
+     * 没有非 dummy 计分项时完全不查询服务端，避免只使用 dummy 目标的调试运行承担额外等待。
+     */
+    private void syncDebugContextBeforeCommand(MinecraftContext context) throws IOException {
+        Scoreboard scoreboard = context.scoreboard();
+        List<String> trackedObjectives = new ArrayList<>();
+        for (String objective : scoreboard.objectiveNames()) {
+            if (!"dummy".equals(scoreboard.criteria(objective))) {
+                trackedObjectives.add(objective);
+            }
+        }
+        if (trackedObjectives.isEmpty()) {
+            return;
+        }
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null) {
+            throw new IOException(EditorLocalization.t("Minecraft server is not running"));
+        }
+        MinecraftServerCommandOutput entitiesOutput =
+                lifecycle.execute(MINECRAFT_ENTITY_QUERY_COMMAND);
+        if (entitiesOutput.timedOut()) {
+            throw new IOException(EditorLocalization.t(
+                    "Minecraft server timed out while synchronizing game state"));
+        }
+        if (hasEntityDataWithoutId(entitiesOutput)) {
+            MinecraftServerCommandOutput playersOutput =
+                    lifecycle.execute(MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND);
+            if (playersOutput.timedOut()) {
+                throw new IOException(EditorLocalization.t(
+                        "Minecraft server timed out while synchronizing game state"));
+            }
+            List<String> combinedLines = new ArrayList<>(entitiesOutput.lines());
+            combinedLines.addAll(playersOutput.lines());
+            entitiesOutput = new MinecraftServerCommandOutput(MINECRAFT_ENTITY_QUERY_COMMAND,
+                    combinedLines, false);
+        }
+        updateGameContextEntitiesFromServer(context, entitiesOutput);
+        for (NbtCompound entity : context.entities()) {
+            UUID uuid = uuidOfEntity(entity);
+            if (uuid == null) {
+                continue;
+            }
+            String holder = uuid.toString();
+            for (String objective : trackedObjectives) {
+                MinecraftServerCommandOutput scoreOutput = lifecycle.execute(
+                        "scoreboard players get " + holder + " " + objective);
+                if (scoreOutput.timedOut()) {
+                    throw new IOException(EditorLocalization.t(
+                            "Minecraft server timed out while synchronizing game state"));
+                }
+                Integer score = scoreFromServerFeedback(scoreOutput.lines(), objective);
+                if (score != null) {
+                    scoreboard.set(holder, objective, score);
+                } else if (scoreOutput.lines().isEmpty()
+                        || isNoScoreServerFeedback(scoreOutput.lines(), objective)) {
+                    // 未赋分（或服务端目标已不存在）的实体不保留旧分数；虚拟持有者不在此循环内。
+                    scoreboard.reset(holder, objective);
+                }
+            }
+        }
+    }
+
+    /** 解析 `&lt;holder&gt; has &lt;score&gt; [&lt;objective&gt;]`，目标名必须与查询目标完全一致。 */
+    private static Integer scoreFromServerFeedback(List<String> lines, String objective) {
+        String suffix = " [" + objective + "]";
+        for (String line : lines) {
+            if (!line.endsWith(suffix)) {
+                continue;
+            }
+            int has = line.lastIndexOf(" has ", line.length() - suffix.length());
+            if (has < 0) {
+                continue;
+            }
+            String value = line.substring(has + " has ".length(), line.length() - suffix.length())
+                    .strip();
+            try {
+                return Integer.valueOf(value);
+            } catch (NumberFormatException ignored) {
+                // 继续检查其余行，避免把无关输出误当成分数。
+            }
+        }
+        return null;
+    }
+
+    /** 服务端明确表示该实体未赋分、实体已不存在或该目标在服务端不存在时，应清除旧记录。 */
+    private static boolean isNoScoreServerFeedback(List<String> lines, String objective) {
+        String noValuePrefix = "Can't get value of " + objective + " for ";
+        String unknownObjective = "Unknown scoreboard objective '" + objective + "'";
+        for (String line : lines) {
+            if (line.startsWith(noValuePrefix) && line.endsWith("; none is set")) {
+                return true;
+            }
+            if (line.contains(unknownObjective) || line.contains("No entity was found")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 在原来的 M-x 输入中解析 mts / minecraft_test_server 的参数，不打开新的提示。 */
