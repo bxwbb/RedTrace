@@ -45,4 +45,8 @@ public interface SimulationListener {
 
     default void onData(String path, NbtTag value, SourceLocation location) {
     }
+
+    /** 非命令错误的警告（例如目标选择器没有匹配实体）；默认不输出。 */
+    default void onWarning(String message, SourceLocation location) {
+    }
 }

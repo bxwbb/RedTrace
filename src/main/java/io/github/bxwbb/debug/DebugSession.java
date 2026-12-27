@@ -917,6 +917,15 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         }
     }
 
+    @Override
+    public void onWarning(String message, SourceLocation location) {
+        synchronized (lock) {
+            if (!abortRequested) {
+                publishLocked(new DebugEvent.Warning(this, message, location));
+            }
+        }
+    }
+
     private void waitWhilePausedLocked() {
         try {
             while (state == DebugState.PAUSED && !abortRequested) {

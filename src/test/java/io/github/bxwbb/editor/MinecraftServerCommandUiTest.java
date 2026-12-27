@@ -154,6 +154,25 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void missingTargetSelectorIsShownAsWarningWithoutFailingTheDebugRun() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("no-target.mcfunction",
+                "tag @e[tag=missing] remove missing\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+
+        assertTrue(outputText().contains("[警告] 没有找到匹配目标选择器的实体：@e[tag=missing]"),
+                outputText());
+        assertFalse(outputText().contains("[错误] 没有找到匹配目标选择器的实体：@e[tag=missing]"));
+
+        press(session, 'c', 'n');
+        pumpUntil(() -> session.debugSession() == null
+                && session.message().startsWith("Debug simulation finished"));
+        assertTrue(session.message().startsWith("Debug simulation finished: commands=1;"),
+                session.message());
+    }
+
+    @Test
     void updateEntityRefreshesContextAndKeepsPlayers() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;

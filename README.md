@@ -280,6 +280,7 @@ System.out.println(output.text());   // The game is frozen
   - 直接显示聊天可见文本（无 `[聊天]` 前缀）：`say` 消息以及 `tellraw` 文本组件的可见文本，颜色/粗体/斜体等以 ANSI 样式显示
   - `[数据] <path> = <SNBT>`：`data get` 产生的结果
   - `[错误] <位置> | <原因>`：命令错误；普通命令出错后仍继续执行后续行，与模拟器一致
+  - `[警告] <位置> | <原因>`：非命令错误警告，目前包括目标选择器没有匹配实体；不计入 `Failed`，普通模拟仍继续执行后续行
   - `[中止] ...` 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
   - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
 - 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令，也不会把 `say`/`tellraw` 发到任何真实客户端。
@@ -362,7 +363,7 @@ System.out.println(output.text());   // The game is frozen
 - 调试会话活动期间（运行或暂停）会拒绝编辑源文本、用 `C-x C-f`/Dired 打开文件、`C-x C-w` 另存为、删除/替换窗口，避免磁盘文件、断点和行号失配；`C-c C-n` 运行到结束、`C-c C-r` 重新开始或 `C-c C-q` 退出后恢复这些普通操作。`C-x C-s` 在没有改动时只显示无需保存。
 #### 调试输出与限制
 
-- 调试模式的输出报告开头是 `RedTrace debug simulation`，状态为 `running` / `paused` / `finished` / `finished with errors` / `cancelled` / `failed: ...`；结束时给出 `Commands: N  Failed: M`。正文只收集实际的聊天可见文本（`say`/`tellraw`，不加 `[聊天]` 前缀，保留颜色/格式样式）、`[数据]`（`data get`）和 `[错误]`，**不会输出 `[暂停]` 之类的暂停日志**；当前停止位置只由源窗口的淡蓝高亮、摘要块、黄色箭头和 echo area 提示表示。由于断点行和单步行都是执行完成后才暂停，报告里已经包含当前暂停行产生的输出/错误。结果窗口的复用、右侧拆分、只读属性和空间不足报错与普通 `C-c C-r` 相同。
+- 调试模式的输出报告开头是 `RedTrace debug simulation`，状态为 `running` / `paused` / `finished` / `finished with errors` / `cancelled` / `failed: ...`；结束时给出 `Commands: N  Failed: M`。正文只收集实际的聊天可见文本（`say`/`tellraw`，不加 `[聊天]` 前缀，保留颜色/格式样式）、`[数据]`（`data get`）、`[警告]`和 `[错误]`，**不会输出 `[暂停]` 之类的暂停日志**；当前停止位置只由源窗口的淡蓝高亮、摘要块、黄色箭头和 echo area 提示表示。由于断点行和单步行都是执行完成后才暂停，报告里已经包含当前暂停行产生的输出/错误。结果窗口的复用、右侧拆分、只读属性和空间不足报错与普通 `C-c C-r` 相同。
 - 控制台编辑器当前已实现 `C-c i` 步入和 `C-c s` step over：`C-c s` 会执行整个被调函数，只是不进入其内部逐行调试；尚未提供 step out 快捷键、变量/栈检查面板、条件断点编辑框或 GUD 命令缓冲区。已删除的 `C-c C-c` 和 `C-c C-p` 仍然是 undefined。
 
 ### 手动服务端命令
@@ -476,6 +477,7 @@ io.github.bxwbb.cli.BatchMain [选项] <function-file>
 - `limit=<正整数>` 与 `sort=nearest|furthest|random|arbitrary`；`@p/@r` 默认 `limit=1`，`@p` 默认最近排序，`@r` 默认随机
 - `tag=<标签>` / `tag=!<标签>`：匹配实体 NBT `Tags` 字符串列表中的记分板标签（可同时与 type/nbt/距离等组合）；暂不支持 `team`、`scores`、`name`、`level`、`gamemode`、`advancements`、`predicate`、`x_rotation`、`y_rotation`、`haspermission` 等参数，会输出明确的“尚未实现”命令错误
 - 示例：`execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn` 会选所有不在 `no_hostil` 类型标签中、没有 `spawn_afijo_setup` 标签且不满足 `Invulnerable:1b` 的实体，并各执行一次目标函数
+- 选择器没有匹配任何实体时，命令返回失败 0（不记录命令错误、不计入 `Failed`），并产生 `[警告] 没有找到匹配目标选择器的实体：<选择器>`；调试输出使用警告级别，不触发错误暂停
 - 顶层没有显式执行者时，默认执行者是实体列表中第一个玩家（位置取其 `Pos`）；列表里没有玩家时使用世界原点、无执行实体。`execute as/at/positioned` 可以派生执行来源
 - 目标选择器当前接入 `tellraw`、`title`、`scoreboard players`、`execute as/at/if entity/unless entity`；`say` 仍是固定 `[Unknow]` 发送者
 - 实体记分板持有者键为 UUID 的字符串形式；没有 `UUID` 时使用 `@e[实体列表下标]`。真实玩家名（不以 `@` 开头）仍作为记分板虚拟持有者/玩家名文本使用
@@ -496,7 +498,7 @@ tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
 tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 ```
 
-`tellraw` 的语法是目标选择器加一个 JSON 文本组件；目标选择器会解析实体列表并确定接收者，匹配不到目标时该命令失败，成功返回匹配的接收者数量。RedTrace 只输出一次可见文本与可呈现的样式，不模拟逐接收者独立的消息；组件中的 `text`、`extra` 与 `children`（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，**不再添加 `[聊天]` 前缀**（批处理 CLI 和编辑器 `*RedTrace Output*` 输出窗口均如此）。
+`tellraw` 的语法是目标选择器加一个 JSON 文本组件；目标选择器会解析实体列表并确定接收者，匹配不到目标时该命令返回失败 0 并输出警告，成功返回匹配的接收者数量。RedTrace 只输出一次可见文本与可呈现的样式，不模拟逐接收者独立的消息；组件中的 `text`、`extra` 与 `children`（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，**不再添加 `[聊天]` 前缀**（批处理 CLI 和编辑器 `*RedTrace Output*` 输出窗口均如此）。
 
 当前支持的文本组件（同时接受传统字段形式和带 `type` 的写法）：
 
@@ -526,7 +528,7 @@ title @a reset
 - `times` 接受三个非负整数（tick），更新该目标参数的标题时间；默认淡入 10、停留 70、淡出 20 tick。
 - `title`、`subtitle`、`actionbar` 接受文本组件或纯字符串，并应用组件样式及 Java 版 `§` 格式码。标题的 `subtitle` 与 `actionbar` 共用同一组当前时间参数。
 - `clear` 清除标题；`reset` 重置标题并把该目标的时间参数恢复为默认值。
-- 目标选择器会解析实体列表并用于确认接收者；`title times/reset` 状态仍以原始目标参数文本为键。匹配不到目标时命令失败，成功返回接收者数量。
+- 目标选择器会解析实体列表并用于确认接收者；`title times/reset` 状态仍以原始目标参数文本为键。匹配不到目标时命令返回失败 0 并输出警告，成功返回接收者数量。
 - `title` 也支持放在 `execute ... run` 后面；它本身不调用函数。
 
 命令**不会**伪装成普通聊天消息，而是输出带独立深紫背景的事件行；`[事件]` 用黄色粗体和深紫背景强调，普通元数据为浅灰文字，标题文本保留自己的颜色/字体样式并整体铺上事件背景。示例：
@@ -543,7 +545,7 @@ title @a reset
 
 ### 输出时间戳
 
-每条模拟输出记录（`say`/`tellraw` 聊天、`title` 事件、`[数据]`、`[错误]`、`[中止]`，以及批量 CLI 的 `--trace` 与诊断）前面都会加上日志式时间：
+每条模拟输出记录（`say`/`tellraw` 聊天、`title` 事件、`[数据]`、`[警告]`、`[错误]`、`[中止]`，以及批量 CLI 的 `--trace` 与诊断）前面都会加上日志式时间：
 
 ```text
 [0:0:0#0] [Unknow] 你好
@@ -552,7 +554,7 @@ title @a reset
 ```
 
 - 格式为 `[时:分:秒#刻]`，每秒 20 刻；当前所有命令在同一刻执行，所以默认时钟的当前输出固定为 `[0:0:0#0]`
-- 时间戳是粗体文字，按输出级别使用不同背景：**信息**为蓝色 `#1565C0` 底白字，**警告**为黄色 `#F9E2AF` 底深色字，**错误**为红色 `#B71C1C` 底白字；后接一个空格再接实际输出。聊天、标题事件、`[数据]`、`--trace` 归为信息；`[中止]`/取消归为警告；`[错误]`、语法诊断与执行失败归为错误。`title` 事件行的时间戳后仍保留其独立的深紫事件背景
+- 时间戳是粗体文字，按输出级别使用不同背景：**信息**为蓝色 `#1565C0` 底白字，**警告**为黄色 `#F9E2AF` 底深色字，**错误**为红色 `#B71C1C` 底白字；后接一个空格再接实际输出。聊天、标题事件、`[数据]`、`--trace` 归为信息；`[中止]`/取消以及 `[警告]` 归为警告；`[错误]`、语法诊断与执行失败归为错误。`title` 事件行的时间戳后仍保留其独立的深紫事件背景
 - 时钟通过 `SimulationClock` 接口和 `MinecraftContext.clock(SimulationClock)` 注入，默认 `SimulationClock.fixedZero()`；可用 `SimulationClock.fromGameTicks(LongSupplier)` 或自定义实现为之后的延迟调度、不同刻执行预留接口
 - 报告标题、帮助/版本、参数用法提示和编辑器界面状态不是模拟输出记录，不添加时间戳
 
@@ -918,6 +920,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 目标选择器没有匹配任何实体时改为警告：输出 `[警告]`，命令返回失败 0，不计入失败命令数，也不触发错误暂停；覆盖 `tellraw`、`title`、`scoreboard players`、`tag` 和 `execute as/at` 等共用路径。调试事件新增 `DebugEvent.Warning`，普通模拟报告与 CLI 也会显示警告。
 - `gamerule` 后面的规则名新增语法高亮（含 `execute ... run gamerule` 内的规则名）；高亮只按参数位置着色，不校验规则是否存在。Minecraft 26.3 仍只接受 `keep_inventory` 这类蛇形规则名，`keepInventory` 会按未知规则报错。
 - `tag <targets> remove <name>` 在调试服务端模式下改为服务端优先：先发送完整命令，再按本地目标选择器筛选出的 UUID 逐个执行 `data get entity <uuid> Tags`，用服务端结果替换实体的 `Tags`；`Found no elements matching Tags` 清空标签，`No entity was found` 从游戏上下文删除该实体，后续适配器沿用这一约定。`ServerCommandMirror` 新增可选的同步 `execute` 回调；普通模拟或没有同步服务端通道时保留原本地实现。`tag` 的 `add`/`remove` 标签名新增语法高亮。
 - 游戏上下文新增维度列表：默认包含主世界、下界、末地三个原版维度；每次模拟/调试开始递归加载当前数据包 `data/<namespace>/dimension/**.json`，并与上下文已有维度按 ID 合并（数据包可覆盖同名维度）；维度定义保存为 `NbtCompound` 并通过上下文 JSON 的 `dimensions` 字段保存/恢复，调试树新增“维度”分支。

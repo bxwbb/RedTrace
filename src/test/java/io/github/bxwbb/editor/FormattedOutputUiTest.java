@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,5 +62,20 @@ class FormattedOutputUiTest {
         assertTrue(screen.lines().getFirst().contains(";1"), screen.lines().getFirst());
         assertTrue(screen.plainLine(0).contains("Red"), screen.plainLine(0));
         assertFalse(screen.plainLine(0).contains("§c"), screen.plainLine(0));
+    }
+
+    @Test
+    void missingTargetSelectorAppearsAsWarningInNormalSimulationReport() throws IOException {
+        Path file = tempDir.resolve("warning.mcfunction");
+        Files.writeString(file, "tag @e[tag=missing] remove missing\n", StandardCharsets.UTF_8);
+
+        SimulationRunner.Result result = SimulationRunner.run(file, new io.github.bxwbb.simulate.MinecraftContext());
+
+        assertTrue(result.success());
+        assertEquals(0, result.failedCommands());
+        assertTrue(result.bufferText().contains("[警告] "), result.bufferText());
+        assertTrue(result.bufferText().contains("没有找到匹配目标选择器的实体：@e[tag=missing]"),
+                result.bufferText());
+        assertFalse(result.bufferText().contains("[错误]"), result.bufferText());
     }
 }

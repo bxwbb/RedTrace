@@ -9,8 +9,8 @@ import io.github.bxwbb.storage.NbtTag;
 
 /** 调试会话产生的所有事件。监听器收到事件后可以调用 session 上的控制与检查方法。 */
 public sealed interface DebugEvent permits DebugEvent.Started, DebugEvent.Resumed, DebugEvent.Stopped,
-        DebugEvent.Chat, DebugEvent.Data, DebugEvent.Error, DebugEvent.Command, DebugEvent.BreakpointUpdated,
-        DebugEvent.Terminated {
+        DebugEvent.Chat, DebugEvent.Data, DebugEvent.Warning, DebugEvent.Error, DebugEvent.Command,
+        DebugEvent.BreakpointUpdated, DebugEvent.Terminated {
 
     DebugSession session();
 
@@ -37,6 +37,10 @@ public sealed interface DebugEvent permits DebugEvent.Started, DebugEvent.Resume
 
     /** data get 的输出；value 是事件创建时的深拷贝。 */
     record Data(DebugSession session, String path, NbtTag value, SourceLocation location) implements DebugEvent {
+    }
+
+    /** 非命令错误的警告，例如目标选择器没有匹配到实体。 */
+    record Warning(DebugSession session, String message, SourceLocation location) implements DebugEvent {
     }
 
     record Error(DebugSession session, String message, SourceLocation location) implements DebugEvent {

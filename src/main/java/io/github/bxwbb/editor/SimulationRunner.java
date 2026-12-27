@@ -69,6 +69,14 @@ final class SimulationRunner {
                         outputLines.add(line);
                         styledOutputLines.add(timestamped(context, line));
                     }
+
+                    @Override
+                    public void onWarning(String message,
+                                          io.github.bxwbb.simulate.SourceLocation location) {
+                        String line = "[警告] " + location + " | " + message;
+                        outputLines.add(line);
+                        styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.WARNING));
+                    }
                 },
                 options);
 

@@ -2310,6 +2310,13 @@ public final class EmacsSession {
                     pendingDebugOutputs.add(line);
                     debugReportDirty = true;
                 }
+                case DebugEvent.Warning warning -> {
+                    String line = "[警告] " + warning.message();
+                    addDebugOutputLine(FormattedText.plain(line)
+                            .withTimestamp(debugClock.current(), SimulationOutputLevel.WARNING));
+                    pendingDebugOutputs.add(line);
+                    debugReportDirty = true;
+                }
                 case DebugEvent.Error error -> {
                     addDebugOutputLine(FormattedText.plain("[错误] " + error.message())
                             .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));

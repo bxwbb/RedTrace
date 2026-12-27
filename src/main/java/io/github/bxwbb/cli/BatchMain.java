@@ -225,6 +225,12 @@ public final class BatchMain {
         }
 
         @Override
+        public void onWarning(String message, io.github.bxwbb.simulate.SourceLocation location) {
+            err.println(stamped("[警告] " + location + " | " + message,
+                    SimulationOutputLevel.WARNING).toAnsi());
+        }
+
+        @Override
         public void onSay(String message, SourceLocation location) {
             onFormattedSay(FormattedText.fromLegacy(message).withTimestamp(clock.current()), location);
         }

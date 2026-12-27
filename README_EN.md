@@ -315,7 +315,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 - `*RedTrace Output*` is a read-only virtual buffer with no file, modification state or persistence. The selected/source window remains focused.
 - `C-c C-r` in normal mode runs once synchronously using a fresh `MinecraftContext`, ignores breakpoints and does not pause. In debug mode it runs asynchronously with breakpoints.
 - Repeated runs reuse and refresh the right-hand output window. If it was closed/replaced or there is insufficient space, RedTrace recreates it or reports an error.
-- Reports start with `RedTrace simulation run` / `RedTrace debug simulation`, `File:`, `Status:` and `Commands: N  Failed: M`, followed by chat output (directly shown, with ANSI styles and no `[聊天]` prefix), `[数据]` and `[错误]` records. Debug reports do not contain pause-log spam.
+- Reports start with `RedTrace simulation run` / `RedTrace debug simulation`, `File:`, `Status:` and `Commands: N  Failed: M`, followed by chat output (directly shown, with ANSI styles and no `[聊天]` prefix), `[数据]`, `[警告]` and `[错误]` records. Debug reports do not contain pause-log spam.
 - Normal mode rejects unsaved buffers or non-`.mcfunction` files.
 - Editing, opening another file, Save As, deleting windows or replacing buffers while a debug session is active is rejected to prevent source/breakpoint mismatch.
 
@@ -409,6 +409,7 @@ Command targets are now selectors over the pure-data entity list in `GameContext
 - `limit=<positive int>` and `sort=nearest|furthest|random|arbitrary`; `@p/@r` default to `limit=1`, `@p` defaults to nearest and `@r` to random.
 - `tag=<tag>` / `tag=!<tag>` matches the entity NBT `Tags` string list (scoreboard tags); it composes with type/nbt/distance/etc. `team`, `scores`, `name`, `level`, `gamemode`, `advancements`, `predicate`, `x_rotation`, `y_rotation` and `haspermission` remain unimplemented and produce a clear "not implemented" command error.
 - Example: `execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn` selects every entity outside the `no_hostil` type tag, without the `spawn_afijo_setup` tag and not matching `Invulnerable:1b`, then runs the target function once per selected entity.
+- When a selector matches no entities, the command returns failure 0 (not a command error and not counted in `Failed`) and emits `[警告] 没有找到匹配目标选择器的实体：<selector>`; debug output uses warning severity and does not trigger error pausing.
 - At top level the default executor is the first player in the entity list (at its `Pos`), or world origin with no executor if there is no player. `execute as/at/positioned` derives a new execution source.
 - Selectors are used by `tellraw`, `title`, `scoreboard players`, and `execute as/at/if entity/unless entity`; `say` still uses the fixed `[Unknow]` sender.
 - Entity scoreboard holders use the UUID string; entities without `UUID` use `@e[list-index]`. Non-`@` names remain literal fake-player holders.
@@ -427,7 +428,7 @@ The rest of the line after `say` is the message; leading message separator white
 tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
 ```
 
-The target selector is resolved against the entity list to determine recipients; no matching target fails the command and success returns the recipient count. RedTrace emits the visible text and terminal-renderable styles once rather than simulating per-recipient messages. Both legacy field style and typed components (`type: "text"`, `"translatable"`, `"score"`, `"selector"`, `"keybind"`, `"nbt"`, `"storage"`) are accepted. Chat output is shown directly with **no `[聊天]` prefix** in both the batch CLI and the editor's `*RedTrace Output*` window:
+The target selector is resolved against the entity list to determine recipients; no matching target fails the command with result 0 and a warning, and success returns the recipient count. RedTrace emits the visible text and terminal-renderable styles once rather than simulating per-recipient messages. Both legacy field style and typed components (`type: "text"`, `"translatable"`, `"score"`, `"selector"`, `"keybind"`, `"nbt"`, `"storage"`) are accepted. Chat output is shown directly with **no `[聊天]` prefix** in both the batch CLI and the editor's `*RedTrace Output*` window:
 
 - `text`: strings, numbers, booleans or nested components; `extra` / `children` append child components recursively. Roots may be objects, arrays, strings or primitive scalars.
 - `translate` / `translatable`: supports a `with` argument list, `fallback`, and `%s`, `%1$s`, `%2$s`, `%%` formatting. A small set of common chat keys (such as `chat.type.text` and `multiplayer.player.joined`) is built in; otherwise the fallback, or the key itself, is used. With no `with` arguments the key text is kept and its `§` formatting codes and inherited component styles are still parsed (useful for colored translation-key test strings).
@@ -455,7 +456,7 @@ title @a reset
 - `times` takes three non-negative integer ticks and updates the title timing for those targets; defaults are 10 fade-in, 70 stay and 20 fade-out ticks.
 - `title`, `subtitle` and `actionbar` take a text component or plain string, applying component styles and Java Edition `§` formatting codes. `subtitle` and `actionbar` share the target's current timing settings.
 - `clear` clears the title; `reset` resets the title and restores that target's timing to defaults.
-- Selectors are resolved against the entity list to validate recipients; `title times/reset` state remains keyed by the raw target text. No matching target fails the command, and success returns the recipient count.
+- Selectors are resolved against the entity list to validate recipients; `title times/reset` state remains keyed by the raw target text. No matching target fails the command with result 0 and a warning, and success returns the recipient count.
 - `title` also works after `execute ... run`; it does not call a function itself.
 
 The command does **not** pretend to be an ordinary chat message. It emits a distinct event line with a dark purple background; `[事件]` is emphasized in bold yellow on that background, metadata is light gray, and the title text keeps its own colors/font styles while the whole line receives the event background. Example:
@@ -471,7 +472,7 @@ The event background uses ANSI RGB `#3B2E5A` (SGR `48;2;59;46;90`), clearly dist
 
 ### Output timestamps
 
-Every simulation output record (`say`/`tellraw` chat, `title` events, `[数据]`, `[错误]`, `[中止]`, batch `--trace` lines and diagnostics) is prefixed with a log-style timestamp:
+Every simulation output record (`say`/`tellraw` chat, `title` events, `[数据]`, `[警告]`, `[错误]`, `[中止]`, batch `--trace` lines and diagnostics) is prefixed with a log-style timestamp:
 
 ```text
 [0:0:0#0] [Unknow] Hello
@@ -751,6 +752,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- A target selector that matches no entities is now a warning: it prints `[警告]`, returns failure 0, is excluded from the failed-command count, and does not pause as an error; this covers the shared paths in `tellraw`, `title`, `scoreboard players`, `tag`, and `execute as/at`. Debug events gained `DebugEvent.Warning`, and ordinary simulation reports and the CLI also show warnings.
 - Added syntax highlighting for the rule name after `gamerule` (including inside `execute ... run gamerule`); highlighting is positional and does not validate whether the rule exists. Minecraft 26.3 still accepts only snake_case names such as `keep_inventory`; `keepInventory` is reported as an unknown rule.
 - In debug server mode, `tag <targets> remove <name>` now sends the full command first, then uses UUIDs from locally selected targets to run `data get entity <uuid> Tags` for each and replaces the entity's `Tags` with the server result; `Found no elements matching Tags` clears the tags, and `No entity was found` removes that entity from the game context. Future adapters follow the same convention. `ServerCommandMirror` gained an optional synchronous `execute` callback; ordinary simulation or callbacks without it keep the old local path. Tag names after `tag ... add|remove` now have syntax highlighting.
 - Added a dimension list to the game context: it contains the three vanilla dimensions (overworld, the nether and the end) by default; each simulation/debug run recursively loads `data/<namespace>/dimension/**.json` from the current data pack and merges it by ID with the context's existing dimensions (the pack may override same-ID definitions). Dimension definitions are stored as `NbtCompound` and saved/restored through the context JSON `dimensions` field; the debug tree gains a `Dimensions` branch.
@@ -829,7 +831,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 ### v1.1.0
 
 - Editor UI localization: added `RedTrace.ini` (`language=zh_cn` by default) and a sibling `language/` loader, bundling and auto-extracting `zh_cn.json` / `en_us.json`. Console help, mode line, prefix hints and common UI messages support Chinese and English; adding a language requires only a JSON file and an ini change.
-- Output timestamp badges are now colored by log severity: blue background for info, yellow for warnings and red for errors. Chat/title events/data/trace lines are info; `[中止]`/cancellations are warnings; `[错误]`/diagnostics/execution failures are errors.
+- Output timestamp badges are now colored by log severity: blue background for info, yellow for warnings and red for errors. Chat/title events/data/trace lines are info; `[中止]`/cancellations and `[警告]` are warnings; `[错误]`/diagnostics/execution failures are errors.
 
 ### v1.0.2
 

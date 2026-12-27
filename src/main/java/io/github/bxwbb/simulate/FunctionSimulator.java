@@ -296,6 +296,8 @@ public final class FunctionSimulator {
                 } catch (ReturnSignal signal) {
                     returned = signal;
                     result = signal.result;
+                } catch (TargetSelectionWarning ignored) {
+                    result = CommandResult.failed();
                 } catch (CommandExecutionException | IncorrectOperationException
                          | DataDoesNotExistException | IllegalArgumentException exception) {
                     result = CommandResult.failure(messageOf(exception));
@@ -638,6 +640,13 @@ public final class FunctionSimulator {
         }
     }
 
+    /** 目标选择器没有匹配实体：属于警告而不是命令错误，已通过 listener.onWarning 报告。 */
+    private static final class TargetSelectionWarning extends RuntimeException {
+        private TargetSelectionWarning() {
+            super(null, null, false, false);
+        }
+    }
+
     private CommandResult executeSay(McFunctionParser.Com_sayContext say, CommandCall call) {
         String message = say.MESSAGE() == null ? "" : say.MESSAGE().getText().stripLeading();
         // Java 版 /say 使用 [%sender] %content；没有执行者模型时按约定使用 Unknow。
@@ -722,7 +731,9 @@ public final class FunctionSimulator {
     private List<TargetSelector.Target> requireTargets(String raw, CommandCall call) {
         List<TargetSelector.Target> selected = selectTargets(raw, call);
         if (selected.isEmpty()) {
-            throw new CommandExecutionException("没有找到匹配目标选择器的实体：" + raw);
+            String message = "没有找到匹配目标选择器的实体：" + raw;
+            listener.onWarning(message, call.location());
+            throw new TargetSelectionWarning();
         }
         return selected;
     }

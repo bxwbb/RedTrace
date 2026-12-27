@@ -66,6 +66,7 @@ public final class RedTraceEditorController implements AutoCloseable {
             }
             case DebugEvent.Chat chat -> { /* 把 chat.message() 写入输出面板 */ }
             case DebugEvent.Data data -> { /* data.path() / data.value() 是 data get 的结果 */ }
+            case DebugEvent.Warning warning -> { /* 无匹配目标等警告；写入警告而非错误面板 */ }
             case DebugEvent.Error error -> { /* 命令错误或断点条件错误，写入问题面板 */ }
             case DebugEvent.Command command -> { /* 需要 traceCommands(true) 才有 */ }
             case DebugEvent.BreakpointUpdated changed -> {
@@ -137,7 +138,7 @@ public final class RedTraceEditorController implements AutoCloseable {
 | `close()` | 任意 | `terminate()` 并最多等待后台线程退出 2 秒，可重复调用 |
 
 - `pause()` 不是立即从当前命令中间中断：默认会让当前正在执行的命令结束，在下一行 `beforeCommand` 钩子处停下。
-- 默认（`pauseAfterCommand(false)`）下单步和断点暂停发生在目标命令**执行前**；启用 `pauseAfterCommand(true)` 后，普通断点、单步、入口和暂停请求都在目标命令**执行完成之后**停在刚执行的行，`StopInfo.location()` 指向该行；`DebugEvent.Command`（以及该行产生的 `Chat`/`Data`/`Error`）先于 `Stopped` 投递，适合在暂停行下方展示这条命令的执行摘要。嵌套函数中多个待暂停目标会按调用深度后进先出保留。在这种后置暂停模式下，`CommandCall.invokesFunction()` 标出包含直接 `function`、`execute ... run function`、`return run function` 或 `execute if/unless function` 的调用行，并采用以下例外：断点/入口/暂停请求命中函数调用行时先在该行**执行前**暂停（函数尚未执行）；从暂停点调用 `stepInto()` 时，若下一条目标调用行与当前深度相同，则不消费 INTO，而是进入被调函数，在函数第一行普通命令执行完成时暂停；若进入后遇到的下一条目标命令（深度不同于当前暂停深度）又是函数调用，会先在该嵌套调用行执行前暂停，以便再次 `stepInto()` 进入更深一层。`stepOver()` 会完整执行被调函数（包括其内部所有命令与输出），只是不进入函数内部逐步暂停；从一个预先停下的函数调用行恢复 `stepOver()` 时，会等整个函数执行完成后在该调用行自身暂停（带上执行摘要和存储变化），普通 OVER 目标则在调用行完成后暂停。
+- 默认（`pauseAfterCommand(false)`）下单步和断点暂停发生在目标命令**执行前**；启用 `pauseAfterCommand(true)` 后，普通断点、单步、入口和暂停请求都在目标命令**执行完成之后**停在刚执行的行，`StopInfo.location()` 指向该行；`DebugEvent.Command`（以及该行产生的 `Chat`/`Data`/`Warning`/`Error`）先于 `Stopped` 投递，适合在暂停行下方展示这条命令的执行摘要。嵌套函数中多个待暂停目标会按调用深度后进先出保留。在这种后置暂停模式下，`CommandCall.invokesFunction()` 标出包含直接 `function`、`execute ... run function`、`return run function` 或 `execute if/unless function` 的调用行，并采用以下例外：断点/入口/暂停请求命中函数调用行时先在该行**执行前**暂停（函数尚未执行）；从暂停点调用 `stepInto()` 时，若下一条目标调用行与当前深度相同，则不消费 INTO，而是进入被调函数，在函数第一行普通命令执行完成时暂停；若进入后遇到的下一条目标命令（深度不同于当前暂停深度）又是函数调用，会先在该嵌套调用行执行前暂停，以便再次 `stepInto()` 进入更深一层。`stepOver()` 会完整执行被调函数（包括其内部所有命令与输出），只是不进入函数内部逐步暂停；从一个预先停下的函数调用行恢复 `stepOver()` 时，会等整个函数执行完成后在该调用行自身暂停（带上执行摘要和存储变化），普通 OVER 目标则在调用行完成后暂停。
 - `CommandResult` 的 `hasResult()` 表示命令是否有 success/result 输出：没有执行 `return` 而正常结束的函数返回 `hasResult=false`（Void，`success=true,result=0` 只作占位，不应被当作输出读取）；`return` 的整数、成功和失败结果、普通命令都有 `hasResult=true`。`execute store ... run` 遇到 Void 内部命令时不写入；`return run` 遇到 Void 内层命令按失败 0 处理。`CommandResult` 的第三个字段仍是可选错误信息；`return fail` 是 `success=false,result=0,error=null` 的失败结果，不计入错误数。`conditionFalseResult()` 用来区分“execute 条件不成立、内部命令没有执行”的失败 0 与明确的失败结果（如 `return fail`），`--trace` 仍分别显示“条件不成立”和“失败”。
 - 异常暂停始终发生在命令**执行失败后**，此时 `StopInfo.message()` 是错误文本；`pauseAfterCommand(true)` 下如果同一命令同时命中单步/断点，`StopReason` 会包含 `EXCEPTION` 与对应原因。
 - 正在单步时命中启用的断点仍会停下；停止后单步状态会消费掉，下一次由你的 `resume/step*` 调用决定。
@@ -156,6 +157,7 @@ public final class RedTraceEditorController implements AutoCloseable {
 | `DebugEvent.Stopped` | 进入暂停 | `info()`，完整的 `StopInfo` |
 | `DebugEvent.Chat` | `say` | `message()`、`location()` |
 | `DebugEvent.Data` | `data get` 的每个结果 | `path()`、`value()`（深拷贝）、`location()` |
+| `DebugEvent.Warning` | 非命令错误的警告，例如目标选择器没有匹配实体 | `message()`、`location()` |
 | `DebugEvent.Error` | 命令错误、断点条件求值错误 | `message()`、`location()` |
 | `DebugEvent.Command` | 每行命令执行后，需 `traceCommands(true)` | `call()`、`result()`、`storageChanges()`（执行前后 storage 深拷贝对比得到的可读变化摘要）、`storageMutations()`（结构化的 `StorageMutation` 列表） |
 | `DebugEvent.BreakpointUpdated` | 断点添加/修改，或其 `verified` / `hitCount` 变化 | `breakpoint()` 新快照 |

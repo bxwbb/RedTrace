@@ -20,6 +20,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TagCommandTest {
@@ -34,6 +35,7 @@ class TagCommandTest {
         final List<String> says = new ArrayList<>();
         final List<CommandResult> results = new ArrayList<>();
         final List<String> errors = new ArrayList<>();
+        final List<String> warnings = new ArrayList<>();
 
         @Override public void onFormattedSay(FormattedText message, SourceLocation location) {
             String plain = message.plain();
@@ -44,6 +46,10 @@ class TagCommandTest {
         @Override public void afterCommand(CommandCall call, CommandResult result) {
             results.add(result);
             if (result.error() != null) errors.add(result.error());
+        }
+
+        @Override public void onWarning(String message, SourceLocation location) {
+            warnings.add(message);
         }
     }
 
@@ -214,5 +220,33 @@ class TagCommandTest {
         assertEquals(List.of("keep"), tags(entityNamed(context, "Piggy")));
         assertFalse(recorder.results.getFirst().success());
         assertEquals(0, recorder.results.getFirst().result());
+    }
+
+    @Test
+    void noMatchingTargetSelectorIsWarningNotCommandError() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = run(context, """
+                scoreboard objectives add points dummy
+                tag @e[tag=missing] remove missing
+                scoreboard players set @e[tag=missing] points 1
+                tellraw @e[tag=missing] {"text":"hi"}
+                title @e[tag=missing] title {"text":"hi"}
+                execute as @e[tag=missing] run say hi
+                """);
+
+        assertEquals(List.of(), recorder.errors);
+        assertEquals(List.of(), recorder.says);
+        assertEquals(5, recorder.warnings.size());
+        for (String warning : recorder.warnings) {
+            assertTrue(warning.contains("没有找到匹配目标选择器的实体："), warning);
+        }
+        assertEquals(6, recorder.results.size());
+        assertTrue(recorder.results.getFirst().success());
+        for (int i = 1; i < recorder.results.size(); i++) {
+            CommandResult result = recorder.results.get(i);
+            assertFalse(result.success());
+            assertEquals(0, result.result());
+            assertNull(result.error(), "无匹配目标不应产生命令错误");
+        }
     }
 }
