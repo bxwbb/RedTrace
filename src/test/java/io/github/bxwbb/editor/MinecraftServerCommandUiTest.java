@@ -1,0 +1,346 @@
+package io.github.bxwbb.editor;
+
+import io.github.bxwbb.debug.DebugState;
+import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.server.MinecraftServerStatus;
+import io.github.bxwbb.simulate.GameContext;
+import io.github.bxwbb.storage.NbtString;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+class MinecraftServerCommandUiTest {
+    private static final String USAGE =
+            "Usage: mts -c \"<command>\" | mts -ue (update_entity)";
+    private static final String ENTITY_QUERY = "execute as @e run data get entity @s";
+    private static final String PLAYER_ENTITY = """
+            {id:"minecraft:player",Pos:[1.0d,64.0d,2.0d],UUID:[I;1,2,3,4]}
+            """.strip();
+    private static final String PIG_ENTITY = """
+            {id:"minecraft:pig",Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}
+            """.strip();
+    private static final String ARMOR_STAND_ENTITY = """
+            {id:"minecraft:armor_stand",Pos:[2.0d,64.0d,2.0d],UUID:[I;9,10,11,12]}
+            """.strip();
+
+    @TempDir
+    Path tempDir;
+
+    private EditorLocalization.Snapshot localizationSnapshot;
+    private EmacsSession session;
+
+    @BeforeEach
+    void setUp() {
+        localizationSnapshot = EditorLocalization.snapshot();
+        EditorLocalization.initialize(tempDir, Locale.US);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (session != null) {
+            session.close();
+        }
+        EditorLocalization.restore(localizationSnapshot);
+    }
+
+    @Test
+    void bareMtsOnlyShowsUsageWithoutOpeningPromptOrExecutingServerCommand() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        session = session(write("bare.mcfunction", "say first\n"), server);
+
+        invokeExtendedCommand("mts");
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+        assertEquals("", session.prompt());
+        assertEquals("", session.minibuffer());
+        assertEquals(USAGE, session.message());
+        assertTrue(server.executedCommands.isEmpty());
+
+        invokeExtendedCommand("minecraft_test_server");
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+        assertEquals("", session.prompt());
+        assertEquals(USAGE, session.message());
+        assertTrue(server.executedCommands.isEmpty());
+    }
+
+    @Test
+    void quotedCommandIsSentAndResponseShownWithoutReopeningThePrompt() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("quoted.mcfunction", "say first\nsay second\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+
+        server.executeOutputLines = List.of("The game is frozen");
+        invokeExtendedCommand("mts -c \"say \\\"hello\\\"\"");
+
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+        assertEquals("", session.prompt());
+        assertEquals("", session.minibuffer());
+        pumpUntil(() -> session.message().equals("The game is frozen"));
+        assertEquals(List.of("say \"hello\""), server.executedCommands);
+        assertTrue(outputText().contains("Minecraft server command: say \"hello\""));
+        assertTrue(outputText().contains("The game is frozen"));
+        assertEquals(DebugState.PAUSED, session.debugSession().getState());
+    }
+
+    @Test
+    void escapedBackslashMultilineSummaryAndRepeatedCommandWork() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("backslash.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+
+        server.executeOutputLines = List.of("Line one", "Line two");
+        invokeExtendedCommand("mts -c \"say C:\\\\temp\"");
+        pumpUntil(() -> session.message().equals("Line one | Line two"));
+        assertEquals(List.of("say C:\\temp"), server.executedCommands);
+
+        server.executeOutputLines = List.of("Repeated response");
+        invokeExtendedCommand("");
+        pumpUntil(() -> session.message().equals("Repeated response"));
+        assertEquals(List.of("say C:\\temp", "say C:\\temp"), server.executedCommands);
+    }
+
+    @Test
+    void commandErrorsNoFeedbackAndTimeoutsAreStillReported() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("responses.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+
+        server.executeError = "server offline";
+        invokeExtendedCommand("mts -c \"fail-me\"");
+        pumpUntil(() -> session.message()
+                .equals("Minecraft server command failed: server offline"));
+        assertTrue(outputText().contains("[错误] server offline"));
+
+        server.executeError = "";
+        server.executeOutputLines = List.of();
+        server.executeTimedOut = true;
+        invokeExtendedCommand("mts -c \"silent\"");
+        pumpUntil(() -> session.message().equals("Minecraft server command timed out"));
+
+        server.executeTimedOut = false;
+        invokeExtendedCommand("mts -c \"no-feedback\"");
+        pumpUntil(() -> session.message()
+                .equals("Minecraft server command returned no text feedback"));
+        assertEquals(List.of("fail-me", "silent", "no-feedback"), server.executedCommands);
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+    }
+
+    @Test
+    void updateEntityRefreshesContextAndKeepsPlayers() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.readyOutputLines = List.of(entityLine("Old", PIG_ENTITY));
+        session = session(write("update-entity.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+        assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()));
+
+        server.executeOutputLines = List.of(
+                entityLine("Steve", PLAYER_ENTITY),
+                entityLine("Stand", ARMOR_STAND_ENTITY));
+        invokeExtendedCommand("mts -ue");
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+        assertEquals("", session.prompt());
+        pumpUntil(() -> session.message()
+                .equals("Refreshed 2 Minecraft entities (including players)"));
+
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of("minecraft:player", "minecraft:armor_stand"),
+                entityIds(session.gameContextSnapshot()));
+        assertTrue(outputText().contains("Minecraft server command: " + ENTITY_QUERY));
+        assertTrue(outputText().contains("Refreshed 2 Minecraft entities (including players)"));
+
+        server.executeOutputLines = List.of(entityLine("Pig", PIG_ENTITY));
+        invokeExtendedCommand("mts -ue");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed 1 Minecraft entities (including players)"));
+        assertEquals(List.of(ENTITY_QUERY, ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()));
+
+        server.executeError = "server offline";
+        invokeExtendedCommand("mts -ue");
+        pumpUntil(() -> session.message()
+                .equals("Minecraft server entity refresh failed: server offline"));
+        assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()),
+                "实体查询失败时不应清空原实体列表");
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+    }
+
+    @Test
+    void minecraftTestServerAliasSupportsCommandAndUpdateEntity() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("alias.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+
+        server.executeOutputLines = List.of("ok");
+        invokeExtendedCommand("minecraft_test_server -c \"list\"");
+        pumpUntil(() -> session.message().equals("ok"));
+        assertEquals(List.of("list"), server.executedCommands);
+
+        server.executeOutputLines = List.of(entityLine("Steve", PLAYER_ENTITY));
+        invokeExtendedCommand("minecraft_test_server -ue");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed 1 Minecraft entities (including players)"));
+        assertEquals(List.of("list", ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of("minecraft:player"), entityIds(session.gameContextSnapshot()));
+    }
+
+    @Test
+    void invalidArgumentsOnlyShowUsageAndNeverSubmitARequest() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        session = session(write("invalid.mcfunction", "say first\n"), server);
+
+        List<String> invalidInvocations = List.of(
+                "mts -c",
+                "mts -c hello",
+                "mts -c \"say hi",
+                "mts -c \"say hi\" extra",
+                "mts -c \"\"",
+                "mts -c \"   \"",
+                "mts -c \"say \\\"",
+                "mts -ue extra",
+                "mts -x");
+        for (String invocation : invalidInvocations) {
+            invokeExtendedCommand(invocation);
+            assertEquals(USAGE, session.message(), invocation);
+            assertEquals(EmacsSession.InputMode.NORMAL, session.mode(), invocation);
+            assertEquals("", session.prompt(), invocation);
+            assertEquals("", session.minibuffer(), invocation);
+            assertTrue(server.executedCommands.isEmpty(), invocation);
+        }
+    }
+
+    @Test
+    void validArgumentsRequireDebugModeActiveRunAndReadyServer() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        session = session(write("requirements.mcfunction", "say first\nsay second\n"), server);
+
+        invokeExtendedCommand("mts -c \"tick freeze\"");
+        assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        invokeExtendedCommand("mts -ue");
+        assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        assertTrue(server.executedCommands.isEmpty());
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+
+        press(session, 'c', 'd');
+        invokeExtendedCommand("mts -ue");
+        assertEquals("Start a debug run before using Minecraft server commands", session.message());
+        assertTrue(server.executedCommands.isEmpty());
+
+        press(session, 'c', 'r');
+        assertEquals(MinecraftServerStatus.STARTING, server.status());
+        invokeExtendedCommand("mts -c \"tick freeze\"");
+        assertEquals("Minecraft server is still starting", session.message());
+        invokeExtendedCommand("mts -ue");
+        assertEquals("Minecraft server is still starting", session.message());
+        assertTrue(server.executedCommands.isEmpty());
+        assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+    }
+
+    private void startDebugAndPauseAtFirstBreakpoint() throws InterruptedException {
+        press(session, 'c', 'd');
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED);
+    }
+
+    private void invokeExtendedCommand(String input) {
+        session.handleKey(KeyEvent.meta('x'));
+        type(input);
+        enter();
+    }
+
+    private Path write(String name, String content) throws IOException {
+        Path file = tempDir.resolve(name);
+        Files.writeString(file, content, StandardCharsets.UTF_8);
+        return file;
+    }
+
+    private EmacsSession session(Path file, FakeMinecraftServerLifecycle server) throws IOException {
+        EmacsSession created = new EmacsSession(EditorBuffer.open(file));
+        created.setMinecraftServerLifecycle(server);
+        created.resize(24, 100);
+        return created;
+    }
+
+    private static void press(EmacsSession session, char... keys) {
+        for (char key : keys) {
+            session.handleKey(KeyEvent.ctrl(key));
+        }
+    }
+
+    private void type(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            session.handleKey(KeyEvent.character(text.charAt(i)));
+        }
+    }
+
+    private void enter() {
+        session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
+    }
+
+    private void pumpUntil(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            session.processDebugEvents();
+            session.tickMinecraftServer();
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        session.processDebugEvents();
+        session.tickMinecraftServer();
+        if (!condition.getAsBoolean()) {
+            fail("timed out waiting for condition; message=" + session.message());
+        }
+    }
+
+    private String outputText() {
+        for (EditorWindow window : session.windows()) {
+            if (!window.buffer().displayName().equals("*RedTrace Output*")) {
+                continue;
+            }
+            EditorBuffer buffer = window.buffer();
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < buffer.lineCount(); i++) {
+                if (i > 0) {
+                    text.append('\n');
+                }
+                text.append(buffer.line(i));
+            }
+            return text.toString();
+        }
+        return "";
+    }
+
+    private static String entityLine(String owner, String snbt) {
+        return owner + " has the following entity data: " + snbt;
+    }
+
+    private static List<String> entityIds(GameContext context) {
+        return context.entities().stream()
+                .map(entity -> entity.get("id"))
+                .map(tag -> tag instanceof NbtString value ? value.value() : null)
+                .toList();
+    }
+}

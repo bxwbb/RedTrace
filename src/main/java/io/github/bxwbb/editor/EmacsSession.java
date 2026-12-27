@@ -74,10 +74,11 @@ public final class EmacsSession {
             "Buffer is read-only";
     private static final String DEBUG_SERVER_READY_COMMAND = "/tick freeze";
     private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
+    private static final String MINECRAFT_ENTITY_QUERY_COMMAND = "execute as @e run data get entity @s";
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
-        EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_EULA, SERVER_COMMAND
+        EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_EULA
     }
 
     private EditorWindow selected;
@@ -135,7 +136,8 @@ public final class EmacsSession {
 
     private record ExtendedCommand(String name, Runnable action) {
     }
-    private record MinecraftServerCommandResult(String command, MinecraftServerCommandOutput output, String error) {
+    private record MinecraftServerCommandResult(String command, MinecraftServerCommandOutput output, String error,
+                                                boolean updateEntities) {
     }
     private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
 
@@ -1010,7 +1012,7 @@ public final class EmacsSession {
                 commands.add("gamerule " + definition.name() + " " + value);
             }
         }
-        commands.add("execute as @e run data get entity @s");
+        commands.add(MINECRAFT_ENTITY_QUERY_COMMAND);
         return List.copyOf(commands);
     }
 
@@ -1033,24 +1035,27 @@ public final class EmacsSession {
         }
     }
 
-    private void updateGameContextEntitiesFromServer(MinecraftServerCommandOutput output) {
+    private int updateGameContextEntitiesFromServer(MinecraftServerCommandOutput output) {
         List<NbtCompound> entities = new ArrayList<>();
-        for (String line : output.lines()) {
-            int marker = line.indexOf(ENTITY_DATA_MARKER);
-            if (marker < 0) {
-                continue;
-            }
-            String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
-            try {
-                NbtTag parsed = SnbtParser.parse(snbt);
-                if (parsed instanceof NbtCompound entity) {
-                    entities.add(entity);
+        if (output != null) {
+            for (String line : output.lines()) {
+                int marker = line.indexOf(ENTITY_DATA_MARKER);
+                if (marker < 0) {
+                    continue;
                 }
-            } catch (RuntimeException ignored) {
-                // 单条 NBT 无法解析时跳过，其余实体仍可填入上下文。
+                String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
+                try {
+                    NbtTag parsed = SnbtParser.parse(snbt);
+                    if (parsed instanceof NbtCompound entity) {
+                        entities.add(entity);
+                    }
+                } catch (RuntimeException ignored) {
+                    // 单条 NBT 无法解析时跳过，其余实体仍可填入上下文。
+                }
             }
         }
         gameContext.entities(entities);
+        return entities.size();
     }
 
     /** 调试模拟成功执行 scoreboard/gamerule 后同步到真实服务端；服务端未就绪时 send 会等待。 */
@@ -1062,14 +1067,67 @@ public final class EmacsSession {
         lifecycle.send(command);
     }
 
-    /** M-x mts / M-x minecraft_test_server：进入可重复输入的服务端命令提示。 */
-    private void beginMinecraftServerCommandMinibuffer() {
-        if (!canUseMinecraftServerCommand()) {
-            message = minecraftServerCommandUnavailableMessage();
+    /** 在原来的 M-x 输入中解析 mts / minecraft_test_server 的参数，不打开新的提示。 */
+    private void executeMinecraftTestServerCommand(String arguments) {
+        String options = arguments == null ? "" : arguments.strip();
+        if (options.equals("-ue")) {
+            refreshMinecraftServerEntities();
             return;
         }
-        beginMinibuffer(EditorLocalization.t("Minecraft server command: "),
-                MinibufferAction.SERVER_COMMAND, "");
+        if (options.startsWith("-c")) {
+            String command = parseMinecraftServerCommandArgument(options.substring(2));
+            if (command != null) {
+                submitMinecraftServerCommand(command);
+                return;
+            }
+        }
+        showMinecraftTestServerUsage();
+    }
+
+    private static boolean isMinecraftTestServerCommand(String name) {
+        return "mts".equals(name) || "minecraft_test_server".equals(name);
+    }
+
+    private void showMinecraftTestServerUsage() {
+        message = EditorLocalization.t(
+                "Usage: mts -c \"<command>\" | mts -ue (update_entity)");
+    }
+
+    /**
+     * 解析 -c 后面的双引号参数。\" 表示双引号，\\ 表示反斜杠，其他反斜杠序列原样保留。
+     * 引号外只允许出现空白；缺引号、未闭合、空命令或多余尾部参数都返回 null。
+     */
+    private static String parseMinecraftServerCommandArgument(String raw) {
+        String rest = raw.stripLeading();
+        if (rest.isEmpty() || rest.charAt(0) != '"') {
+            return null;
+        }
+        StringBuilder command = new StringBuilder();
+        boolean closed = false;
+        for (int i = 1; i < rest.length(); i++) {
+            char current = rest.charAt(i);
+            if (current == '"') {
+                if (!rest.substring(i + 1).isBlank()) {
+                    return null;
+                }
+                closed = true;
+                break;
+            }
+            if (current == '\\' && i + 1 < rest.length()) {
+                char next = rest.charAt(i + 1);
+                if (next == '"' || next == '\\') {
+                    command.append(next);
+                    i++;
+                    continue;
+                }
+            }
+            command.append(current);
+        }
+        if (!closed) {
+            return null;
+        }
+        String commandText = command.toString().strip();
+        return commandText.isEmpty() ? null : commandText;
     }
 
     private boolean canUseMinecraftServerCommand() {
@@ -1096,33 +1154,41 @@ public final class EmacsSession {
     }
 
     private void submitMinecraftServerCommand(String input) {
-        String command = input.strip();
-        if (command.isEmpty()) {
-            message = EditorLocalization.t("Quit");
-            return;
-        }
         if (!canUseMinecraftServerCommand()) {
             message = minecraftServerCommandUnavailableMessage();
             return;
         }
+        submitMinecraftServerRequest(input.strip(), false);
+    }
+
+    private void refreshMinecraftServerEntities() {
+        if (!canUseMinecraftServerCommand()) {
+            message = minecraftServerCommandUnavailableMessage();
+            return;
+        }
+        message = EditorLocalization.t("Refreshing Minecraft server entities...");
+        submitMinecraftServerRequest(MINECRAFT_ENTITY_QUERY_COMMAND, true);
+    }
+
+    private void submitMinecraftServerRequest(String command, boolean updateEntities) {
         MinecraftServerLifecycle lifecycle = Objects.requireNonNull(serverLifecycle, "serverLifecycle");
-        // 清空本次输入并保留提示，方便连续测试多条服务端命令。
-        beginMinibuffer(EditorLocalization.t("Minecraft server command: "),
-                MinibufferAction.SERVER_COMMAND, "");
         try {
             minecraftServerCommandExecutor().submit(() -> {
                 try {
                     MinecraftServerCommandOutput output = lifecycle.execute(command);
                     minecraftServerCommandResults.add(
-                            new MinecraftServerCommandResult(command, output, null));
+                            new MinecraftServerCommandResult(command, output, null, updateEntities));
                 } catch (IOException | RuntimeException exception) {
                     minecraftServerCommandResults.add(
-                            new MinecraftServerCommandResult(command, null, detailOf(exception)));
+                            new MinecraftServerCommandResult(command, null, detailOf(exception), updateEntities));
                 }
             });
         } catch (RuntimeException exception) {
-            message = EditorLocalization.t("Minecraft server command cannot be started: %s",
-                    detailOf(exception));
+            message = updateEntities
+                    ? EditorLocalization.t("Minecraft server entity refresh cannot be started: %s",
+                            detailOf(exception))
+                    : EditorLocalization.t("Minecraft server command cannot be started: %s",
+                            detailOf(exception));
         }
     }
 
@@ -1138,6 +1204,10 @@ public final class EmacsSession {
     }
 
     private void presentMinecraftServerCommandResult(MinecraftServerCommandResult result) {
+        if (result.updateEntities()) {
+            presentMinecraftServerEntityRefreshResult(result);
+            return;
+        }
         addDebugOutputLine(FormattedText.plain(
                 EditorLocalization.t("Minecraft server command: %s", result.command()))
                 .withTimestamp(debugClock.current()));
@@ -1173,9 +1243,32 @@ public final class EmacsSession {
         setMinecraftServerCommandMessage(summary);
     }
 
+    private void presentMinecraftServerEntityRefreshResult(MinecraftServerCommandResult result) {
+        addDebugOutputLine(FormattedText.plain(
+                EditorLocalization.t("Minecraft server command: %s", result.command()))
+                .withTimestamp(debugClock.current()));
+        if (result.error() != null) {
+            addDebugOutputLine(FormattedText.plain("[错误] " + result.error())
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
+            refreshDebugReport();
+            setMinecraftServerCommandMessage(
+                    EditorLocalization.t("Minecraft server entity refresh failed: %s", result.error()));
+            return;
+        }
+        // @e 没有匹配实体时 data get 不输出文本，此时输出为空就代表实体列表为空。
+        int refreshed = updateGameContextEntitiesFromServer(result.output());
+        if (debugSession != null && debugSession.getState() == DebugState.PAUSED) {
+            rebuildDebugStorageTree();
+        }
+        String notice = EditorLocalization.t(
+                "Refreshed %d Minecraft entities (including players)", refreshed);
+        addDebugOutputLine(FormattedText.plain(notice).withTimestamp(debugClock.current()));
+        refreshDebugReport();
+        setMinecraftServerCommandMessage(notice);
+    }
+
     private void setMinecraftServerCommandMessage(String text) {
-        if (mode == InputMode.MINIBUFFER
-                && (minibufferAction != MinibufferAction.SERVER_COMMAND || minibuffer.length() > 0)) {
+        if (mode == InputMode.MINIBUFFER) {
             return;
         }
         message = text;
@@ -1664,8 +1757,8 @@ public final class EmacsSession {
                 new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
                 new ExtendedCommand("redtrace-continue", this::debugContinueCommand),
                 new ExtendedCommand("redtrace-toggle-breakpoint", this::toggleBreakpointAtCurrentLine),
-                new ExtendedCommand("mts", this::beginMinecraftServerCommandMinibuffer),
-                new ExtendedCommand("minecraft_test_server", this::beginMinecraftServerCommandMinibuffer));
+                new ExtendedCommand("mts", this::showMinecraftTestServerUsage),
+                new ExtendedCommand("minecraft_test_server", this::showMinecraftTestServerUsage));
     }
 
     private List<String> extendedCommandNames() {
@@ -1688,25 +1781,48 @@ public final class EmacsSession {
     }
 
     private void executeExtendedCommand(String input) {
-        String name = input.strip();
-        if (name.isEmpty()) {
+        String invocation = input.strip();
+        if (invocation.isEmpty()) {
             if (lastExtendedCommand == null) {
                 message = EditorLocalization.t("No command specified");
                 return;
             }
-            name = lastExtendedCommand;
+            invocation = lastExtendedCommand;
         }
-        String commandName = name;
+        String commandName = invocation;
+        String arguments = "";
+        int separator = firstWhitespace(invocation);
+        if (separator > 0) {
+            String candidate = invocation.substring(0, separator);
+            if (isMinecraftTestServerCommand(candidate)) {
+                commandName = candidate;
+                arguments = invocation.substring(separator + 1).strip();
+            }
+        }
+        String lookupName = commandName;
         ExtendedCommand command = extendedCommands().stream()
-                .filter(candidate -> candidate.name().equals(commandName))
+                .filter(candidate -> candidate.name().equals(lookupName))
                 .findFirst().orElse(null);
         if (command == null) {
-            message = EditorLocalization.t("Undefined command: %s", name);
+            message = EditorLocalization.t("Undefined command: %s", invocation);
             return;
         }
-        lastExtendedCommand = name;
-        rememberExtendedCommandHistory(name);
-        command.action().run();
+        lastExtendedCommand = invocation;
+        rememberExtendedCommandHistory(invocation);
+        if (isMinecraftTestServerCommand(commandName)) {
+            executeMinecraftTestServerCommand(arguments);
+        } else {
+            command.action().run();
+        }
+    }
+
+    private static int firstWhitespace(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private void rememberExtendedCommandHistory(String name) {
@@ -3252,7 +3368,6 @@ public final class EmacsSession {
             case SERVER_JAVA -> applyServerJava(input);
             case SERVER_PROXY -> applyServerProxy(input);
             case SERVER_EULA -> confirmServerEula(input);
-            case SERVER_COMMAND -> submitMinecraftServerCommand(input);
         }
     }
 

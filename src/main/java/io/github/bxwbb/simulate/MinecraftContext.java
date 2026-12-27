@@ -15,7 +15,8 @@ public final class MinecraftContext {
     private Scoreboard scoreboard;
     private long gameTicks;
     private java.util.Map<String, GameRuleValue> gameRules = GameRules.defaults();
-    private List<NbtCompound> entities = List.of();
+    // -ue 可在模拟线程运行期间替换实体列表；列表本身不可变，只需保证引用可见。
+    private volatile List<NbtCompound> entities = List.of();
     private List<DimensionDefinition> dimensions = DimensionDefinitions.vanilla();
     private SimulationClock clock = SimulationClock.fixedZero();
 
@@ -64,8 +65,9 @@ public final class MinecraftContext {
 
     /** 当前实体数据列表的只读深拷贝；每项为实体 NBT 复合标签。 */
     public List<NbtCompound> entities() {
-        List<NbtCompound> copies = new ArrayList<>(entities.size());
-        for (NbtCompound entity : entities) copies.add(entity.copy());
+        List<NbtCompound> current = entities;
+        List<NbtCompound> copies = new ArrayList<>(current.size());
+        for (NbtCompound entity : current) copies.add(entity.copy());
         return Collections.unmodifiableList(copies);
     }
 
