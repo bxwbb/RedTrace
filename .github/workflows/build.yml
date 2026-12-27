@@ -36,14 +36,14 @@ jobs:
         run: ./gradlew --no-daemon ciTest shadowJar apiJar --console=plain
 
       - name: Upload editor JAR
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RedTrace-editor-all
           path: build/libs/RedTrace-*-cli-all.jar
           if-no-files-found: error
 
       - name: Upload API JAR
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RedTrace-api
           path: build/libs/RedTrace-*-api.jar
