@@ -34,6 +34,29 @@ class McFunctionHighlighterTest {
         int add = line.lastIndexOf(" add");
         assertEquals(McFunctionHighlighter.KEYWORD, styles[add + 1],
                 "tag 的 add 子命令应高亮为关键字");
+        assertStyle(styles, line, "farm", add + 1, McFunctionHighlighter.TAG_NAME);
+
+        String remove = "tag @e[tag=farm] remove farm";
+        int[] removeStyles = McFunctionHighlighter.highlight(remove);
+        assertStyle(removeStyles, remove, "@e[tag=farm]", 0, McFunctionHighlighter.SELECTOR);
+        int removeIndex = remove.lastIndexOf(" remove");
+        assertStyle(removeStyles, remove, "remove", removeIndex + 1, McFunctionHighlighter.KEYWORD);
+        assertStyle(removeStyles, remove, "farm", removeIndex + 1, McFunctionHighlighter.TAG_NAME);
+
+        String literalTarget = "tag Alice add marked";
+        int[] literalStyles = McFunctionHighlighter.highlight(literalTarget);
+        assertStyle(literalStyles, literalTarget, "Alice", 0, McFunctionHighlighter.PLAIN);
+        assertStyle(literalStyles, literalTarget, "marked", 0, McFunctionHighlighter.TAG_NAME);
+
+        String nested = "execute run tag @s remove marked";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "tag", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "marked", 0, McFunctionHighlighter.TAG_NAME);
+
+        String dotted = "tag @e remove my.tag";
+        int[] dottedStyles = McFunctionHighlighter.highlight(dotted);
+        assertStyle(dottedStyles, dotted, "my.tag", 0, McFunctionHighlighter.TAG_NAME);
     }
 
     @Test

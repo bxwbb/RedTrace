@@ -10,6 +10,7 @@ import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.simulate.FunctionRepository.LoadedFunction;
 import io.github.bxwbb.storage.DataDoesNotExistException;
 import io.github.bxwbb.storage.IncorrectOperationException;
+import io.github.bxwbb.storage.NbtArray;
 import io.github.bxwbb.storage.NbtByte;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtDouble;
@@ -38,8 +39,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -51,6 +54,9 @@ import java.util.regex.Pattern;
 public final class FunctionSimulator {
 
     private static final Pattern MACRO_PLACEHOLDER = Pattern.compile("\\$\\(([A-Za-z0-9_]+)\\)");
+    private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
+    private static final String SERVER_ENTITY_NOT_FOUND = "no entity was found";
+    private static final String SERVER_NO_TAGS_ELEMENTS = "found no elements matching tags";
     private static final Pattern OBJECTIVE_NAME_PATTERN = Pattern.compile("[-+._A-Za-z0-9]+");
     private static final Pattern STATS_CRITERIA_PATTERN = Pattern.compile(
             "[A-Za-z0-9_+-]+(?:\\.[A-Za-z0-9_+-]+)+:[A-Za-z0-9_./-]+");
@@ -322,6 +328,24 @@ public final class FunctionSimulator {
     }
 
     private CommandResult executeCommand(McFunctionParser.CommandContext command, CommandCall call) {
+        if (command.com_tag() != null) {
+            String raw = command.com_tag().MESSAGE() == null
+                    ? "" : command.com_tag().MESSAGE().getText().stripLeading();
+            TagOperation operation = splitTagOperation(raw);
+            if ("remove".equals(operation.action())) {
+                String tagName = tagName(operation);
+                String serverCommand = originalCommandText(call.command(), command);
+                try {
+                    Optional<List<String>> serverOutput = serverCommandMirror.execute(serverCommand);
+                    if (serverOutput.isPresent()) {
+                        return executeServerTagRemove(operation, tagName, call);
+                    }
+                } catch (IOException exception) {
+                    return CommandResult.failure(EditorLocalization.t(
+                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+                }
+            }
+        }
         CommandResult result = dispatchCommand(command, call);
         if (result.success() && result.error() == null
                 && !isCommandContainer(command)) {
@@ -874,21 +898,11 @@ public final class FunctionSimulator {
     /** Java 版 /tag <targets> add|remove|list [<name>]，直接修改当前上下文中实体的 Tags 列表。 */
     private CommandResult executeTag(McFunctionParser.Com_tagContext tag, CommandCall call) {
         String raw = tag.MESSAGE() == null ? "" : tag.MESSAGE().getText().stripLeading();
-        if (raw.isBlank()) throw new CommandExecutionException("tag 需要目标选择器和 add/remove/list 操作");
-        int targetEnd = targetTokenEnd(raw);
-        String targetText = raw.substring(0, targetEnd);
-        int index = targetEnd;
-        while (index < raw.length() && Character.isWhitespace(raw.charAt(index))) index++;
-        int actionStart = index;
-        while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) index++;
-        String action = raw.substring(actionStart, index);
-        String rest = raw.substring(index).strip();
-        if (targetText.isEmpty() || action.isEmpty()) {
-            throw new CommandExecutionException("tag 需要目标选择器和 add/remove/list 操作");
-        }
-        List<TargetSelector.Target> targets = requireTargets(targetText, call);
+        TagOperation operation = splitTagOperation(raw);
+        List<TargetSelector.Target> targets = requireTargets(operation.targets(), call);
+        String action = operation.action();
         if (action.equals("list")) {
-            if (!rest.isEmpty()) throw new CommandExecutionException("tag list 不接受额外参数");
+            if (!operation.rest().isEmpty()) throw new CommandExecutionException("tag list 不接受额外参数");
             int total = 0;
             for (TargetSelector.Target target : targets) {
                 List<String> tags = tagStrings(target.entity());
@@ -903,11 +917,7 @@ public final class FunctionSimulator {
         if (!action.equals("add") && !action.equals("remove")) {
             throw new CommandExecutionException("不支持的 tag 子命令：" + action);
         }
-        if (rest.isEmpty()) throw new CommandExecutionException("tag " + action + " 需要标签名称");
-        if (rest.codePoints().anyMatch(Character::isWhitespace)) {
-            throw new CommandExecutionException("tag 名称不能包含空白：" + rest);
-        }
-        String tagName = rest;
+        String tagName = tagName(operation);
         int changed = 0;
         for (TargetSelector.Target target : targets) {
             NbtCompound entity = target.entity();
@@ -948,6 +958,153 @@ public final class FunctionSimulator {
             }
         }
         return changed > 0 ? CommandResult.success(changed) : CommandResult.failed();
+    }
+
+    private record TagOperation(String targets, String action, String rest) {
+    }
+
+    private static TagOperation splitTagOperation(String raw) {
+        if (raw.isBlank()) {
+            throw new CommandExecutionException("tag 需要目标选择器和 add/remove/list 操作");
+        }
+        int targetEnd = targetTokenEnd(raw);
+        String targetText = raw.substring(0, targetEnd);
+        int index = targetEnd;
+        while (index < raw.length() && Character.isWhitespace(raw.charAt(index))) index++;
+        int actionStart = index;
+        while (index < raw.length() && !Character.isWhitespace(raw.charAt(index))) index++;
+        String action = raw.substring(actionStart, index);
+        if (targetText.isEmpty() || action.isEmpty()) {
+            throw new CommandExecutionException("tag 需要目标选择器和 add/remove/list 操作");
+        }
+        return new TagOperation(targetText, action, raw.substring(index).strip());
+    }
+
+    private static String tagName(TagOperation operation) {
+        String rest = operation.rest();
+        if (rest.isEmpty()) {
+            throw new CommandExecutionException("tag " + operation.action() + " 需要标签名称");
+        }
+        if (rest.codePoints().anyMatch(Character::isWhitespace)) {
+            throw new CommandExecutionException("tag 名称不能包含空白：" + rest);
+        }
+        return rest;
+    }
+
+    /**
+     * 调试服务端模式下的 tag remove：完整命令已经先发送到服务端。此处按本地执行来源选择目标，
+     * 再逐个用 UUID 回读服务端的 Tags，并以服务端结果覆盖上下文；UUID 已不存在时删除该实体。
+     * 后续命令适配器也应复用这种“查不到实体就从上下文移除”的处理约定。
+     */
+    private CommandResult executeServerTagRemove(TagOperation operation, String tagName, CommandCall call)
+            throws IOException {
+        List<TargetSelector.Target> targets = requireTargets(operation.targets(), call);
+        int changed = 0;
+        List<UUID> uuids = new ArrayList<>(targets.size());
+        for (TargetSelector.Target target : targets) {
+            if (containsTag(target.entity(), tagName)) {
+                changed++;
+            }
+            UUID uuid = entityUuid(target.entity());
+            if (uuid == null) {
+                throw new CommandExecutionException("实体缺少 UUID，无法从服务端回读 Tags");
+            }
+            uuids.add(uuid);
+        }
+        List<Integer> missingIndices = new ArrayList<>();
+        for (int i = 0; i < targets.size(); i++) {
+            TargetSelector.Target target = targets.get(i);
+            UUID uuid = uuids.get(i);
+            List<String> feedback = serverCommandMirror.execute("data get entity " + uuid + " Tags")
+                    .orElseThrow(() -> new IOException("Minecraft server command execution is unavailable"));
+            TagQueryResult result = parseTagQueryFeedback(feedback);
+            if (result.entityMissing()) {
+                missingIndices.add(target.index());
+            } else if (result.tags() != null) {
+                if (result.tags().isEmpty()) {
+                    target.entity().remove("Tags");
+                } else {
+                    target.entity().put("Tags", result.tags().copy());
+                }
+            } else {
+                throw new CommandExecutionException(result.error());
+            }
+        }
+        if (!missingIndices.isEmpty()) {
+            Set<Integer> missing = new LinkedHashSet<>(missingIndices);
+            List<NbtCompound> remaining = new ArrayList<>();
+            List<NbtCompound> current = context.entityData();
+            for (int i = 0; i < current.size(); i++) {
+                if (!missing.contains(i)) {
+                    remaining.add(current.get(i));
+                }
+            }
+            context.entities(remaining);
+        }
+        return changed > 0 ? CommandResult.success(changed) : CommandResult.failed();
+    }
+
+    private static boolean containsTag(NbtCompound entity, String tagName) {
+        if (!(entity.get("Tags") instanceof NbtList tags)) {
+            return false;
+        }
+        for (int i = 0; i < tags.size(); i++) {
+            if (tags.get(i) instanceof NbtString value && value.value().equals(tagName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static UUID entityUuid(NbtCompound entity) {
+        if (entity.get("UUID") instanceof NbtArray array && array.size() == 4
+                && array.get(0) instanceof NbtScalar u0 && array.get(1) instanceof NbtScalar u1
+                && array.get(2) instanceof NbtScalar u2 && array.get(3) instanceof NbtScalar u3) {
+            long most = (u0.asLong() << 32) | (u1.asLong() & 0xffffffffL);
+            long least = (u2.asLong() << 32) | (u3.asLong() & 0xffffffffL);
+            return new UUID(most, least);
+        }
+        return null;
+    }
+
+    private record TagQueryResult(boolean entityMissing, NbtList tags, String error) {
+    }
+
+    private static TagQueryResult parseTagQueryFeedback(List<String> feedback) {
+        for (String line : feedback) {
+            if (line.toLowerCase(java.util.Locale.ROOT).contains(SERVER_ENTITY_NOT_FOUND)) {
+                return new TagQueryResult(true, null, null);
+            }
+        }
+        for (String line : feedback) {
+            if (line.toLowerCase(java.util.Locale.ROOT).contains(SERVER_NO_TAGS_ELEMENTS)) {
+                return new TagQueryResult(false, new NbtList(), null);
+            }
+        }
+        for (String line : feedback) {
+            int marker = line.indexOf(ENTITY_DATA_MARKER);
+            if (marker < 0) {
+                continue;
+            }
+            String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
+            NbtTag parsed;
+            try {
+                parsed = SnbtParser.parse(snbt);
+            } catch (RuntimeException exception) {
+                return new TagQueryResult(false, null,
+                        "无法解析服务端返回的实体 Tags：" + messageOf(exception));
+            }
+            if (!(parsed instanceof NbtList list)) {
+                return new TagQueryResult(false, null, "服务端返回的实体 Tags 不是字符串列表：" + snbt);
+            }
+            for (int i = 0; i < list.size(); i++) {
+                if (!(list.get(i) instanceof NbtString)) {
+                    return new TagQueryResult(false, null, "服务端返回的实体 Tags 含非字符串项：" + snbt);
+                }
+            }
+            return new TagQueryResult(false, list, null);
+        }
+        return new TagQueryResult(false, null, "无法读取服务端实体 Tags：没有可识别的反馈");
     }
 
     private static List<String> tagStrings(NbtCompound entity) {
@@ -1429,14 +1586,8 @@ public final class FunctionSimulator {
 
     /** 实体记分板持有者键：UUID 的字符串形式；没有 UUID 时使用稳定的 @e[列表下标] 键。 */
     public static String scoreHolderKey(TargetSelector.Target target) {
-        NbtCompound entity = target.entity();
-        if (entity.get("UUID") instanceof io.github.bxwbb.storage.NbtArray uuid && uuid.size() == 4
-                && uuid.get(0) instanceof NbtScalar u0 && uuid.get(1) instanceof NbtScalar u1
-                && uuid.get(2) instanceof NbtScalar u2 && uuid.get(3) instanceof NbtScalar u3) {
-            long most = (u0.asLong() << 32) | (u1.asLong() & 0xffffffffL);
-            long least = (u2.asLong() << 32) | (u3.asLong() & 0xffffffffL);
-            return new java.util.UUID(most, least).toString();
-        }
+        UUID uuid = entityUuid(target.entity());
+        if (uuid != null) return uuid.toString();
         return "@e[" + target.index() + "]";
     }
 

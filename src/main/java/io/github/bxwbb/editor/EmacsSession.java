@@ -33,6 +33,7 @@ import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
+import io.github.bxwbb.simulate.ServerCommandMirror;
 import io.github.bxwbb.storage.NbtArray;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtScalar;
@@ -51,6 +52,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -1137,6 +1139,25 @@ public final class EmacsSession {
         lifecycle.send(command);
     }
 
+    /** 调试命令的同步服务端通道：普通命令 fire-and-forget，需要回读结果的命令可等待并取得文本反馈。 */
+    private ServerCommandMirror debugServerCommandMirror() {
+        return new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) throws IOException {
+                mirrorDebugServerCommand(command);
+            }
+
+            @Override
+            public Optional<List<String>> execute(String command) throws IOException {
+                MinecraftServerLifecycle lifecycle = serverLifecycle;
+                if (lifecycle == null) {
+                    throw new IOException("Minecraft server is not running");
+                }
+                return Optional.of(lifecycle.execute(command).lines());
+            }
+        };
+    }
+
     /** 在原来的 M-x 输入中解析 mts / minecraft_test_server 的参数，不打开新的提示。 */
     private void executeMinecraftTestServerCommand(String arguments) {
         String options = arguments == null ? "" : arguments.strip();
@@ -2174,7 +2195,7 @@ public final class EmacsSession {
                     .pauseAfterCommand(true)
                     .context(gameContext)
                     .simulationOptions(simulationOptions())
-                    .serverCommandMirror(this::mirrorDebugServerCommand)
+                    .serverCommandMirror(debugServerCommandMirror())
                     .listener(debugEvents::add)
                     .build();
         debugSession = session;

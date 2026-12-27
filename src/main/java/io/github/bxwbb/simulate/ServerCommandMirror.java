@@ -1,6 +1,8 @@
 package io.github.bxwbb.simulate;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.Optional;
 
 /**
  * 把模拟执行成功的最终命令同步到真实 Minecraft 服务端。
@@ -19,4 +21,13 @@ public interface ServerCommandMirror {
      * @throws IOException 服务端不可用、命令写入失败或等待服务端就绪时被中断
      */
     void mirror(String command) throws IOException;
+
+    /**
+     * 同步执行一条命令并返回服务端文本反馈，供需要回读结果的调试命令适配器使用。
+     * 返回空 Optional 表示当前回调不支持同步执行；支持同步执行的实现可以返回空列表，
+     * 表示命令执行完成但没有文本反馈或等待超时。
+     */
+    default Optional<List<String>> execute(String command) throws IOException {
+        return Optional.empty();
+    }
 }

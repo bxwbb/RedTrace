@@ -20,6 +20,7 @@ final class McFunctionHighlighter {
     static final int OBJECTIVE = 9;
     static final int CRITERIA = 10;
     static final int GAME_RULE = 11;
+    static final int TAG_NAME = 12;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
     "scoreboard", "gamerule", "tag");
@@ -53,6 +54,9 @@ final class McFunctionHighlighter {
         boolean expectFunctionName = false;
         boolean expectConditionFunctionKeyword = false;
         boolean expectGameRuleName = false;
+        boolean expectTagTarget = false;
+        boolean expectTagAction = false;
+        boolean expectTagName = false;
         boolean firstCommand = true;
 
         while (index < length) {
@@ -60,6 +64,22 @@ final class McFunctionHighlighter {
             if (c == ' ' || c == '\t') {
                 index++;
                 continue;
+            }
+            if (expectTagName) {
+                if (c == '"' || c == '\'') {
+                    expectTagName = false;
+                } else if (!(c == '$' && index + 1 < length && line.charAt(index + 1) == '(')) {
+                    int end = index;
+                    while (end < length && !Character.isWhitespace(line.charAt(end))) {
+                        end++;
+                    }
+                    Arrays.fill(styles, index, end, TAG_NAME);
+                    index = end;
+                    expectTagName = false;
+                    atCommandStart = false;
+                    firstCommand = false;
+                    continue;
+                }
             }
             if (expectGameRuleName) {
                 expectGameRuleName = false;
@@ -86,6 +106,10 @@ final class McFunctionHighlighter {
             }
             if (c == '@' && index + 1 < length && "aeprs".indexOf(line.charAt(index + 1)) >= 0) {
                 int end = scanSelector(line, index);
+                if (expectTagTarget) {
+                    expectTagTarget = false;
+                    expectTagAction = true;
+                }
                 Arrays.fill(styles, index, end, SELECTOR);
                 Matcher typeTagMatcher = SELECTOR_TYPE_TAG.matcher(line);
                 typeTagMatcher.region(index, end);
@@ -111,6 +135,14 @@ final class McFunctionHighlighter {
                 int end = scanMacro(line, index);
                 if (end > index) {
                     Arrays.fill(styles, index, end, MACRO);
+                    if (expectTagTarget) {
+                        expectTagTarget = false;
+                        expectTagAction = true;
+                    } else if (expectTagAction) {
+                        expectTagAction = false;
+                    } else if (expectTagName) {
+                        expectTagName = false;
+                    }
                     index = end;
                     continue;
                 }
@@ -146,6 +178,21 @@ final class McFunctionHighlighter {
                     index++;
                 }
                 String word = line.substring(start, index);
+                if (expectTagTarget) {
+                    expectTagTarget = false;
+                    expectTagAction = true;
+                    atCommandStart = false;
+                    firstCommand = false;
+                    continue;
+                }
+                if (expectTagAction) {
+                    expectTagAction = false;
+                    if (word.equals("add") || word.equals("remove")) {
+                        Arrays.fill(styles, start, index, KEYWORD);
+                        expectTagName = true;
+                        continue;
+                    }
+                }
                 if (atCommandStart && COMMANDS.contains(word)) {
                     boolean first = firstCommand;
                     firstCommand = false;
@@ -155,6 +202,8 @@ final class McFunctionHighlighter {
                         expectFunctionName = true;
                     } else if (word.equals("gamerule")) {
                         expectGameRuleName = true;
+                    } else if (word.equals("tag")) {
+                        expectTagTarget = true;
                     } else if (word.equals("execute") || word.equals("return")) {
                         inExecute = true;
                     } else if (first && (word.equals("say") || word.equals("tellraw"))) {
@@ -191,6 +240,8 @@ final class McFunctionHighlighter {
                     Arrays.fill(styles, start, index, COMMAND);
                     if (word.equals("gamerule")) {
                         expectGameRuleName = true;
+                    } else if (word.equals("tag")) {
+                        expectTagTarget = true;
                     }
                 } else if (KEYWORDS.contains(word)) {
                     Arrays.fill(styles, start, index, KEYWORD);
