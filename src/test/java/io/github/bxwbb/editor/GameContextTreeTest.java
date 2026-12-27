@@ -37,7 +37,9 @@ class GameContextTreeTest {
                 DebugStorageTree.SCOREBOARD_PATH + "/points",
                 DebugStorageTree.GAME_RULES_PATH,
                 DebugStorageTree.ENTITIES_PATH,
-                DebugStorageTree.ENTITIES_PATH + "/0"));
+                DebugStorageTree.ENTITIES_PATH + "/0",
+                DebugStorageTree.DIMENSIONS_PATH,
+                DebugStorageTree.DIMENSIONS_PATH + "/minecraft:overworld"));
         List<DebugStorageTree.Row> rows = DebugStorageTree.from(context).visibleRows(expanded);
         assertEquals(List.of("Game context", "Storage", "demo:data", "n", "Scoreboard", "points [dummy]", "Alice",
                         "Game Rules"),
@@ -63,6 +65,13 @@ class GameContextTreeTest {
                 && row.path().equals("$/__entities__/0")));
         assertTrue(rows.stream().anyMatch(row -> row.label().equals("Pos")
                 && row.path().equals("$/__entities__/0/Pos")));
+        DebugStorageTree.Row dimensions = rows.stream().filter(row -> row.label().equals("Dimensions"))
+                .findFirst().orElseThrow();
+        assertEquals("$/__dimensions__", dimensions.path());
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("minecraft:overworld")
+                && row.path().equals("$/__dimensions__/minecraft:overworld")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("generator")
+                && row.path().equals("$/__dimensions__/minecraft:overworld/generator")));
     }
 
     @Test

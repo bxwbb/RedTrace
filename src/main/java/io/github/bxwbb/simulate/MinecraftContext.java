@@ -8,7 +8,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-/** 模拟运行时的游戏上下文容器：storage、记分板、模拟时间、游戏规则与实体列表，可保存/加载为 GameContext 文件。 */
+/** 模拟运行时的游戏上下文容器：storage、记分板、模拟时间、游戏规则、实体与维度定义，可保存/加载为 GameContext 文件。 */
 public final class MinecraftContext {
 
     private NbtStorage storage;
@@ -16,6 +16,7 @@ public final class MinecraftContext {
     private long gameTicks;
     private java.util.Map<String, GameRuleValue> gameRules = GameRules.defaults();
     private List<NbtCompound> entities = List.of();
+    private List<DimensionDefinition> dimensions = DimensionDefinitions.vanilla();
     private SimulationClock clock = SimulationClock.fixedZero();
 
     public MinecraftContext() {
@@ -33,6 +34,7 @@ public final class MinecraftContext {
         this.gameTicks = context.gameTicks();
         this.gameRules = context.gameRules();
         this.entities = context.entities();
+        this.dimensions = context.dimensions();
         this.clock = SimulationClock.fromGameTicks(() -> this.gameTicks);
     }
 
@@ -81,6 +83,38 @@ public final class MinecraftContext {
         this.entities = Collections.unmodifiableList(copied);
     }
 
+    /** 当前维度定义列表的深拷贝。 */
+    public List<DimensionDefinition> dimensions() {
+        List<DimensionDefinition> copies = new ArrayList<>(dimensions.size());
+        for (DimensionDefinition dimension : dimensions) {
+            copies.add(dimension.copy());
+        }
+        return Collections.unmodifiableList(copies);
+    }
+
+    /** 按 ID 查找维度定义；不存在时返回 null。 */
+    public DimensionDefinition dimension(String id) {
+        for (DimensionDefinition dimension : dimensions) {
+            if (dimension.id().equals(id)) {
+                return dimension.copy();
+            }
+        }
+        return null;
+    }
+
+    /** 替换维度定义列表；传入 null 时恢复原版默认维度。 */
+    public void dimensions(List<DimensionDefinition> newDimensions) {
+        if (newDimensions == null) {
+            this.dimensions = DimensionDefinitions.vanilla();
+            return;
+        }
+        List<DimensionDefinition> copied = new ArrayList<>();
+        for (DimensionDefinition dimension : newDimensions) {
+            copied.add(Objects.requireNonNull(dimension, "dimension").copy());
+        }
+        this.dimensions = Collections.unmodifiableList(copied);
+    }
+
     /** 修改当前上下文中一条已知游戏规则的当前值（不进行任何游戏行为模拟）。 */
     public void setGameRule(String name, GameRuleValue value) {
         if (!GameRules.isKnown(name)) throw new CommandExecutionException("未知的游戏规则：" + name);
@@ -96,7 +130,7 @@ public final class MinecraftContext {
 
     /** 当前可编辑状态的深拷贝，用于保存/快照。 */
     public GameContext snapshot() {
-        return new GameContext(storage.copy(), scoreboard.copy(), gameTicks, gameRules, entities);
+        return new GameContext(storage.copy(), scoreboard.copy(), gameTicks, gameRules, entities, dimensions);
     }
 
     /** 用读取到的上下文替换当前游戏状态；storage/scoreboard 的现有引用随即失效。 */
@@ -107,6 +141,7 @@ public final class MinecraftContext {
         this.gameTicks = context.gameTicks();
         this.gameRules = context.gameRules();
         this.entities = context.entities();
+        this.dimensions = context.dimensions();
         this.clock = SimulationClock.fromGameTicks(() -> this.gameTicks);
     }
 }

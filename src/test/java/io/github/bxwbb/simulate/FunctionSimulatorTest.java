@@ -3,6 +3,7 @@ package io.github.bxwbb.simulate;
 import io.github.bxwbb.parser.FunctionParseException;
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,6 +19,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1620,5 +1622,24 @@ class FunctionSimulatorTest {
         assertEquals(List.of("kept # this is still part of say's message"), comments.recorder().says);
         assertThrows(FunctionParseException.class, () -> run(" # leading whitespace is not a comment\nsay never\n"));
         assertThrows(FunctionParseException.class, () -> run("data get storage t:d n # trailing hash is not a comment\n"));
+    }
+
+    @Test
+    void runLoadsDatapackDimensionsIntoGameContext() throws IOException {
+        Path pack = tempDir.resolve("dimension-pack");
+        writeFunction(pack, "demo:main", "say hi\n");
+        Path dimensionFile = pack.resolve("data/demo/dimension/void.json");
+        Files.createDirectories(dimensionFile.getParent());
+        Files.writeString(dimensionFile, """
+                {"type":"demo:void_type","generator":{"type":"minecraft:debug"}}
+                """, StandardCharsets.UTF_8);
+
+        Run run = runPack(pack, "demo:main", SimulationOptions.defaults());
+
+        DimensionDefinition custom = run.context().dimension("demo:void");
+        assertNotNull(custom);
+        assertEquals("demo:void_type", ((NbtString) custom.definition().get("type")).value());
+        assertEquals(4, run.context().dimensions().size());
+        assertNotNull(run.context().dimension("minecraft:overworld"));
     }
 }

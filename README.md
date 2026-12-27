@@ -131,20 +131,22 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 
 ```java
 public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTicks,
-                          Map<String, GameRuleValue> gameRules, List<NbtCompound> entities)
+                          Map<String, GameRuleValue> gameRules, List<NbtCompound> entities,
+                          List<DimensionDefinition> dimensions)
 ```
 
-- 每次打开编辑器都会持有一个全新的空白上下文（storage、计分板、实体列表为空，tick 为 0）
+- 每次打开编辑器都会持有一个全新的空白上下文（storage、计分板、实体列表为空，tick 为 0，维度为原版默认的三个维度）
 - 普通模拟与调试模拟共用当前编辑器游戏上下文；运行产生的 storage/记分板变化会保留在当前上下文中
 - `C-c C-l`：通过 minibuffer 文件选择和 `Tab` 路径补全加载游戏上下文文件
 - `C-c C-w`：把当前上下文保存到文件；若调试处于暂停状态，会保存到当前暂停点为止的 storage、记分板和运行时间
-- 调试暂停时，下方树控件顶层显示 `游戏上下文`，其子节点为 `存储`、`计分板`、`游戏规则`（58 条规则及当前值）、`实体`（每个实体的 NBT 字段层级）；后续游戏上下文内容会继续加入该根节点。该树就是原来的存储树控件，所在窗口/展开/选中/滚动行为不变
+- 调试暂停时，下方树控件顶层显示 `游戏上下文`，其子节点为 `存储`、`计分板`、`游戏规则`（58 条规则及当前值）、`实体`（每个实体的 NBT 字段层级）和 `维度`（每个维度 ID 及其定义字段层级）；后续游戏上下文内容会继续加入该根节点。该树就是原来的存储树控件，所在窗口/展开/选中/滚动行为不变
 - 调试运行中不能读取或保存上下文；普通文件读取/写入失败会在 echo area 显示原因
-- 保存格式为带 `format` / `version` 的 JSON 文件（默认建议文件名 `game_context.json`）；storage 的每个根以 SNBT 字符串保存以保留 NBT 类型，计分板保存 objectives 与每个持有者的分数，`gameTicks` 保存模拟时间，`entities` 保存实体数据列表
+- 保存格式为带 `format` / `version` 的 JSON 文件（默认建议文件名 `game_context.json`）；storage 的每个根以 SNBT 字符串保存以保留 NBT 类型，计分板保存 objectives 与每个持有者的分数，`gameTicks` 保存模拟时间，`entities` 保存实体数据列表，`dimensions` 保存维度 ID 和维度定义
 - API 可通过 `MinecraftContext.snapshot()` / `load(GameContext)`、`DebugSession.getGameContext()` / `loadGameContext(GameContext)` 以及 `GameContextFiles.save/load` 使用同一上下文文件
 - 实体列表是纯数据 `List<NbtCompound>`：每个元素是一个 unnamed NBT 复合标签，字段遵循 Minecraft Java 版实体数据格式（`id` 命名空间 ID，`Pos` 为 3 个 double 的位置，`Motion` 为 3 个 double 的速度，`Rotation` 为 2 个 float 的 yaw/pitch，`UUID` 为 4 个 int 的整型数组；还可包含 `OnGround`、`Tags`、`Passengers`、`data` 等原版字段）。NBT 类型完整保留，`Passengers` 等嵌套复合标签/列表也按原结构递归保存
 - 上下文 JSON 中 `entities` 是 SNBT 字符串数组（每项对应一个实体复合标签），使用 `GameContext.entities()` 读取、`GameContext.withEntities(List<NbtCompound>)` 或 `MinecraftContext.entities(List<NbtCompound>)` 替换；实体作为纯数据可被目标选择器和相关命令读取/匹配；仍不模拟移动、碰撞、AI、物理等行为
 - 调试启动时会在服务端就绪后执行 `execute as @e run data get entity @s`，把返回的实体 NBT 填入/替换游戏上下文的 `entities`；调试树中的实体节点名称优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标。由于启动前会清理 `world`，刚启动时通常没有实体，快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，NBT 按原样保存
+- 维度列表是 `List<DimensionDefinition>`，每项保存资源位置 ID 和原始维度定义 NBT（`type`、`generator` 等字段按数据包 JSON 解析后保存，不模拟维度生成）。默认包含 `minecraft:overworld`、`minecraft:the_nether`、`minecraft:the_end`。每次模拟运行或调试开始时，会递归加载当前数据包的 `data/<namespace>/dimension/**.json`，并与上下文已有维度按 ID 合并：数据包可以覆盖原版或已有同名维度，也可以添加自定义维度；无法解析的维度文件会作为读取错误报告。上下文 JSON 的 `dimensions` 会保存/恢复该列表，调试树按维度 ID 展示定义字段层级
 - 内置 `GameRules` 默认表：按 Minecraft Java 版 26.3 收录 58 条游戏规则（名称、分类、Bool/Int 类型、默认值），初始化上下文时填入全部默认值；上下文文件中的 `gameRules` 会一并保存/恢复，使用 `gameRule(name)` 和 `withGameRule(name, GameRuleValue)` 读取或生成修改后的上下文。**已接入行为的规则只有 `max_command_sequence_length`（函数执行链限制，默认 65536；命令方块链未实现）和 `max_command_forks`（函数标签多目标调用及 `execute as/at` 分支的命令上下文计数）**；其余 56 条规则仍未实现，源码注释逐条标明状态
 - `max_command_sequence_length` 限制同一轮运行中主函数及所有嵌套调用函数累计执行的命令数；实际生效上限还受 `SimulationOptions.maxCommands` 限制（取较小值）。超过时抛出 `SimulationLimitException` 并中止，错误信息会明确说明“仅实现函数执行链；命令方块链未实现”
 - `max_command_forks` 在每个 `function #tag` 目标函数以及每个 `execute as/at` 分支生成时扣减一个命令上下文预算，超过时抛出 `SimulationLimitException`；其余依赖真实实体/世界上下文的分叉尚未实现
@@ -913,6 +915,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 游戏上下文新增维度列表：默认包含主世界、下界、末地三个原版维度；每次模拟/调试开始递归加载当前数据包 `data/<namespace>/dimension/**.json`，并与上下文已有维度按 ID 合并（数据包可覆盖同名维度）；维度定义保存为 `NbtCompound` 并通过上下文 JSON 的 `dimensions` 字段保存/恢复，调试树新增“维度”分支。
 - 调试模式新增 `M-x mts` / `M-x minecraft_test_server` 服务端命令提示：仅在调试模式、活动调试运行且服务端 `RUNNING` 时可用；提示清空后保持可连续输入，命令通过后台串行线程转发到服务端控制台，返回文本追加到 `*RedTrace Output*`，echo area 显示响应摘要；`C-g` 或空回车退出。
 - 调试启动的 Minecraft 服务端现在始终写入 `online-mode=false`（正版验证关闭）、`white-list=false` 和 `enforce-whitelist=false`（白名单关闭，保证服务端可以直接进入；已有对应值会被覆盖），并在日志出现 `Done ...! For help` 后自动执行 `tick freeze`（等价 `/tick freeze`），与随后同步的 gamerule 设置全部完成后把 mode line 状态灯变为绿色。
 - 调试模式同步游戏规则与记分板命令：启动服务端时在 `tick freeze` 后按当前游戏上下文逐条发送全部 58 条 `gamerule <规则> <值>`，这些启动命令完成并进入 `RUNNING` 后，需要服务端的镜像命令才会按顺序写入；模拟中本地成功执行的 `scoreboard` / `gamerule` 命令（包括函数体内、`execute ... run`、`return run` 和宏展开后的命令）按执行顺序同步到服务端，本地失败或条件不成立的命令不发送。新增 `MinecraftServerCommandConsole.send(String)` 串行发送接口、`MinecraftServerLifecycle.setReadyCommands(List<String>)` 与 `DebugSession.Builder.serverCommandMirror(...)`；镜像失败会作为命令错误上报。`execute` 在此前有镜像发送时会等待其反馈排空，避免输出串扰。

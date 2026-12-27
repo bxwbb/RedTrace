@@ -17,6 +17,7 @@ import io.github.bxwbb.storage.NbtStorage;
 import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.simulate.DimensionDefinition;
 import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleType;
 import io.github.bxwbb.simulate.GameRuleValue;
@@ -35,6 +36,7 @@ final class DebugStorageTree {
     static final String SCOREBOARD_PATH = ROOT_PATH + "/__scoreboard__";
     static final String GAME_RULES_PATH = ROOT_PATH + "/__game_rules__";
     static final String ENTITIES_PATH = ROOT_PATH + "/__entities__";
+    static final String DIMENSIONS_PATH = ROOT_PATH + "/__dimensions__";
 
     private static final DebugStorageTree EMPTY = new DebugStorageTree(new Node(
             ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null, List.of()));
@@ -107,6 +109,14 @@ final class DebugStorageTree {
         }
         rootChildren.add(new Node(ENTITIES_PATH, EditorLocalization.t("Entities"), TagType.COMPOUND, null,
                 List.copyOf(entities)));
+        List<Node> dimensions = new ArrayList<>();
+        for (DimensionDefinition dimension : context.dimensions()) {
+            String path = DIMENSIONS_PATH + "/" + escapeKey(dimension.id());
+            dimensions.add(new Node(path, dimension.id(), TagType.COMPOUND, null,
+                    children(path, dimension.definition())));
+        }
+        rootChildren.add(new Node(DIMENSIONS_PATH, EditorLocalization.t("Dimensions"), TagType.COMPOUND, null,
+                List.copyOf(dimensions)));
         return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null,
                 List.copyOf(rootChildren)));
     }

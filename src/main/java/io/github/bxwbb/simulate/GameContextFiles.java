@@ -145,7 +145,32 @@ public final class GameContextFiles {
                     entities.add(compound);
                 }
             }
-            return new GameContext(storage, scoreboard, ticks, gameRules, entities);
+            List<DimensionDefinition> dimensions = DimensionDefinitions.vanilla();
+            NbtTag dimensionsValue = root.get("dimensions");
+            if (dimensionsValue != null) {
+                if (!(dimensionsValue instanceof NbtList dimensionList)) {
+                    throw new IOException("游戏上下文 dimensions 字段必须是数组");
+                }
+                List<DimensionDefinition> savedDimensions = new java.util.ArrayList<>();
+                for (int i = 0; i < dimensionList.size(); i++) {
+                    NbtTag entry = dimensionList.get(i);
+                    if (!(entry instanceof NbtCompound dimension)) {
+                        throw new IOException("维度列表第 " + i + " 项必须是对象");
+                    }
+                    String id = stringOrNull(dimension, "id");
+                    String definition = stringOrNull(dimension, "definition");
+                    if (id == null || definition == null) {
+                        throw new IOException("维度列表第 " + i + " 项缺少字符串 id 或 definition");
+                    }
+                    NbtTag parsedDefinition = SnbtParser.parse(definition);
+                    if (!(parsedDefinition instanceof NbtCompound compound)) {
+                        throw new IOException("维度列表第 " + i + " 项的 definition 根必须是复合标签");
+                    }
+                    savedDimensions.add(new DimensionDefinition(id, compound));
+                }
+                dimensions = DimensionDefinitions.merge(dimensions, savedDimensions);
+            }
+            return new GameContext(storage, scoreboard, ticks, gameRules, entities, dimensions);
         } catch (IOException exception) {
             throw exception;
         } catch (RuntimeException exception) {
@@ -177,6 +202,16 @@ public final class GameContextFiles {
             json.append("    ").append(quote(entities.get(i).toSnbt()));
         }
         if (!entities.isEmpty()) json.append('\n');
+        json.append("  ],\n");
+        json.append("  \"dimensions\": [");
+        List<DimensionDefinition> dimensions = context.dimensions();
+        for (int i = 0; i < dimensions.size(); i++) {
+            json.append(i == 0 ? "\n" : ",\n");
+            DimensionDefinition dimension = dimensions.get(i);
+            json.append("    {\"id\": ").append(quote(dimension.id()))
+                    .append(", \"definition\": ").append(quote(dimension.definition().toSnbt())).append('}');
+        }
+        if (!dimensions.isEmpty()) json.append('\n');
         json.append("  ],\n");
         json.append("  \"storage\": {");
         List<String> ids = context.storage().ids().stream().sorted().toList();

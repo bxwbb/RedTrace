@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -132,5 +133,48 @@ class GameContextTest {
         pig.put("id", new NbtString("minecraft:cow"));
         assertEquals("minecraft:pig", ((NbtString) context.entities().get(0).get("id")).value(),
                 "外部修改原 NBT 不应影响上下文中的实体副本");
+    }
+
+    @Test
+    void dimensionsDefaultToVanillaAndRoundTripInContextFile() throws IOException {
+        GameContext defaults = GameContext.blank();
+        assertEquals(java.util.List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"),
+                defaults.dimensions().stream().map(DimensionDefinition::id).toList());
+
+        DimensionDefinition custom = new DimensionDefinition("demo:void", (NbtCompound) SnbtParser.parse("""
+                {type:"demo:void_type",generator:{type:"minecraft:noise",
+                 biome_source:{type:"minecraft:fixed",biome:"minecraft:the_void"},
+                 settings:"minecraft:overworld"}}
+                """));
+        GameContext context = defaults.withDimensions(
+                DimensionDefinitions.merge(defaults.dimensions(), java.util.List.of(custom)));
+        Path file = tempDir.resolve("dimensions.json");
+        GameContextFiles.save(file, context);
+
+        GameContext loaded = GameContextFiles.load(file);
+        assertEquals(java.util.List.of(
+                        "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", "demo:void"),
+                loaded.dimensions().stream().map(DimensionDefinition::id).toList());
+        DimensionDefinition loadedCustom = loaded.dimension("demo:void");
+        assertNotNull(loadedCustom);
+        assertEquals("demo:void_type", ((NbtString) loadedCustom.definition().get("type")).value());
+        loadedCustom.definition().put("type", new NbtString("changed"));
+        assertEquals("demo:void_type",
+                ((NbtString) loaded.dimension("demo:void").definition().get("type")).value(),
+                "外部修改维度定义副本不应影响上下文");
+    }
+
+    @Test
+    void legacyContextWithoutDimensionsUsesVanillaDefaults() throws IOException {
+        Path file = tempDir.resolve("legacy-context.json");
+        Files.writeString(file, "{\"format\":\"RedTraceGameContext\",\"version\":1}",
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        GameContext loaded = GameContextFiles.load(file);
+
+        assertEquals(3, loaded.dimensions().size());
+        assertNotNull(loaded.dimension("minecraft:overworld"));
+        assertNotNull(loaded.dimension("minecraft:the_nether"));
+        assertNotNull(loaded.dimension("minecraft:the_end"));
     }
 }

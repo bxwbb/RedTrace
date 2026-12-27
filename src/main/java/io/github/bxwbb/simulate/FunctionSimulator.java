@@ -116,6 +116,11 @@ public final class FunctionSimulator {
     public CommandResult run() {
         executedCommands = 0;
         failedCommands = 0;
+        try {
+            context.dimensions(DimensionDefinitions.withDatapack(repository.packRoot(), context.dimensions()));
+        } catch (IOException exception) {
+            throw new UncheckedIOException("无法读取数据包维度：" + messageOf(exception), exception);
+        }
         source = defaultSource(context.entities());
         LoadedFunction main;
         try {

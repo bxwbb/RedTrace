@@ -144,6 +144,7 @@
     "Gamerule %s is now set to: %s":  "Gamerule %s is now set to: %s",
     "Failed to sync command to Minecraft server: %s":  "Failed to sync command to Minecraft server: %s",
     "Entities":  "Entities",
+    "Dimensions":  "Dimensions",
     "(empty)":  "(empty)",
     "Mark set":  "Mark set",
     "No mark set":  "No mark set",
