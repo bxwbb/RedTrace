@@ -137,7 +137,7 @@ public final class FunctionSimulator {
         String content = function.content();
         if (!hasMacroLines(content)) {
             // 非宏函数即使被传入了参数复合标签也直接忽略参数。
-            return FunctionParser.parse(function.id(), content);
+            return FunctionParser.parse(function.id(), content, options.skipUnparsableLines());
         }
         if (macroArguments == null) {
             throw new CommandExecutionException("宏函数 " + function.id() + " 必须提供参数复合标签");
@@ -180,7 +180,7 @@ public final class FunctionSimulator {
             }
             expanded.append(replaced).append(lineEnding);
         }
-        return FunctionParser.parse(function.id(), expanded.toString());
+        return FunctionParser.parse(function.id(), expanded.toString(), options.skipUnparsableLines());
     }
 
     private static boolean hasMacroLines(String content) {

@@ -32,10 +32,14 @@ final class SimulationRunner {
     }
 
     static Result run(Path mainFile) {
-        return run(mainFile, new MinecraftContext());
+        return run(mainFile, new MinecraftContext(), SimulationOptions.defaults());
     }
 
     static Result run(Path mainFile, MinecraftContext context) {
+        return run(mainFile, context, SimulationOptions.defaults());
+    }
+
+    static Result run(Path mainFile, MinecraftContext context, SimulationOptions options) {
         List<String> outputLines = new ArrayList<>();
         List<FormattedText> styledOutputLines = new ArrayList<>();
         FunctionSimulator simulator = new FunctionSimulator(
@@ -66,7 +70,7 @@ final class SimulationRunner {
                         styledOutputLines.add(timestamped(context, line));
                     }
                 },
-                SimulationOptions.defaults());
+                options);
 
         String fatalMessage = null;
         try {

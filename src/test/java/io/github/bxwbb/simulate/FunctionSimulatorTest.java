@@ -1515,6 +1515,39 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void skipUnparsableLinesSkipsWholeInvalidLineAndPreservesPhysicalLineNumbers() throws IOException {
+        String source = "say before\nsetblock ~ ~ ~ stone\nsay after\n";
+
+        Run skipped = run(source, SimulationOptions.defaults().withSkipUnparsableLines(true));
+
+        assertEquals(List.of("before", "after"), skipped.recorder().says);
+        assertEquals(List.of(1, 3),
+                skipped.recorder().calls.stream().map(call -> call.location().line()).toList());
+        assertEquals(2, skipped.simulator().getExecutedCommandCount());
+        assertEquals(0, skipped.simulator().getFailedCommandCount());
+        assertThrows(FunctionParseException.class, () -> run(source));
+    }
+
+    @Test
+    void skipUnparsableLinesAppliesToCalledFunctionsAndExpandedMacros() throws IOException {
+        Path pack = tempDir.resolve("skip-pack");
+        writeFunction(pack, "demo:lib/helper",
+                "say helper-before\nsetblock ~ ~ ~ stone\nsay helper-after\n");
+        writeFunction(pack, "demo:lib/macro",
+                "$say macro-$(value)\n$setblock ~ ~ ~ $(block)\n");
+        writeFunction(pack, "demo:main", """
+                function demo:lib/helper
+                function demo:lib/macro {value:1,block:"stone"}
+                say main-after
+                """);
+
+        Run run = runPack(pack, "demo:main", SimulationOptions.defaults().withSkipUnparsableLines(true));
+
+        assertEquals(List.of("helper-before", "helper-after", "macro-1", "main-after"), run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount());
+    }
+
+    @Test
     void commentsOnlyStartWhenHashIsTheFirstCharacterOfALine() throws IOException {
         Run comments = run("""
                 # line-start comment

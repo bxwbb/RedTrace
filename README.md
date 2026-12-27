@@ -6,11 +6,20 @@
 
 > **模拟目标：Minecraft Java 版 26.3**
 
-RedTrace 是一个用 Java 编写的 **Minecraft Java 版 26.3 `.mcfunction` 函数文件模拟器**。它不需要启动游戏，直接读取函数文件，在内存中维护 `storage` 命令存储并解释执行受支持的指令，适合用来验证数据包里的数据变换、条件分支、函数调用和宏展开逻辑。
+RedTrace 是一个用 Java 编写的 **Minecraft Java 版 26.3 `.mcfunction` 函数文件模拟器**。它在内存中维护 `storage`、`scoreboard` 等纯数据组件，以及 `say`、`tellraw`、`title` 等纯客户端输出组件，并解释执行受支持的指令；调试时还可启动真实 Minecraft 服务器处理实体、方块等真实世界状态（见「架构前提」）。它适合用来验证数据包里的数据变换、条件分支、函数调用和宏展开逻辑。
 
 它包含三种入口：主控制台 `ConsoleMain` 是一个**仿 Emacs 的多窗口文本编辑器**（带目录列表、语法高亮和断点）；嵌入 NeoForge 模组或其他 JVM 程序的**调试器 API**（断点、单步、暂停、调用栈、变量检查）；以及原来的**批处理命令行执行器** `BatchMain`。
 
 > RedTrace 实现的是一个**明确的命令子集**，不是 Minecraft 服务端，也不能加载真实世界存档。支持范围见下文；未列出的原版命令、NBT 来源和游戏机制都不在支持范围内。
+
+## 架构前提
+
+RedTrace 与真实 Minecraft 服务器采用以下硬性分工：
+
+- **RedTrace 负责模拟**：所有纯数据组件（`storage`、`scoreboard` 等）以及所有纯客户端输出组件（`say`、`tellraw`、`title` 等）。
+- **真实 Minecraft 服务器负责模拟**：实体、方块等依赖真实世界状态的组件。
+
+RedTrace 不在本地重建实体、方块或世界存档；需要真实世界状态的命令应由真实服务器执行。当前版本尚未接通通用的真实服务器命令执行通道，现有本地支持范围仍以“支持的命令”为准。
 
 ## 快速开始
 
@@ -160,6 +169,14 @@ language=zh_cn
 `language` 的值是 `language/` 下语言文件的文件名（不带 `.json`）。jar 内置了中文 `zh_cn` 和英文 `en_us`；如果启动时 `language/` 目录不存在，会自动创建并把这两份内置文件写进去，已存在的语言文件不会被覆盖。首次启动且配置里没有 `language=` 时，会读取 JVM 的系统语言自动选择：`zh*` → `zh_cn`，`en*` → `en_us`，其他语言回退中文，并把结果写入 `RedTrace.ini`。之后可在启动菜单的“设置...”→“语言”中切换；已有 `language=` 配置时，后续启动始终优先使用该配置，不会被系统语言覆盖。修改 ini 后重新启动编辑器也可切换语言。选中的语言文件不存在或无效时会回退到中文/内置语言。
 
 想贡献新语言时，只需复制 `zh_cn.json` 或 `en_us.json` 为例如 `ja_jp.json`，翻译其中的 JSON 键值对，并把配置改成 `language=ja_jp`；无需重新构建 jar。JSON 的键是界面文案标识/英文原文，值是当前语言的实际显示文本。
+
+### 编辑器设置
+
+启动菜单的 `设置...` 页（Emacs 设置）包含“跳过无法解析的行”开关，默认关闭：
+
+- **关**：保持原来的严格解析。主函数或调用函数中出现语法无法解析的命令行时，按原来的方式报告语法/解析错误。
+- **开**：跳过无法解析的命令行，其余可解析行继续执行；被跳过的行用空行保留原物理行号，因此后续行的高亮、断点和行号仍与原文件一致。主函数、被调函数和宏展开后的命令行都适用。
+- 该设置保存到 `RedTrace.ini` 的 `skip_unparsable_lines=true|false`，对下一次普通模拟（`C-c C-r`）和调试运行生效。解析成功但执行时返回错误的命令仍按普通执行错误处理；被跳过的行不会执行，也不会命中断点。
 
 ### Minecraft 服务器设置
 
@@ -814,6 +831,7 @@ NbtTag parsed = SnbtParser.parse("{hello:\"world\",n:3}");
 - `SimulationListener` 的 `beforeCommand` / `afterCommand` 可用来做跟踪、断言或单步暂停；`NOOP` 是不收集任何事件的实现。
 - 同一个 `FunctionSimulator` 实例再次调用 `run()` 会重新从主文件执行并清零本次计数，但不会清空已有 `storage`；需要干净状态时创建新的 `MinecraftContext`。
 - 默认上限：函数调用深度 64（主文件深度为 0），总命令行数 100000（包括所有被调函数中的行）。可用 `new SimulationOptions(maxFunctionDepth, maxCommands)` 调整。超限抛出 `SimulationLimitException`，中止整次运行。
+- `SimulationOptions.skipUnparsableLines` 默认 `false`；设为 `true`（例如 `SimulationOptions.defaults().withSkipUnparsableLines(true)`）时，主函数、被调函数和宏展开后无法解析的物理行会被跳过，其余行继续执行并保留原始行号。
 - 入口文件语法错误抛出 `FunctionParseException`，其中 `getDiagnostics()` 给出源码名、行、列和消息；入口文件读取失败抛出 `UncheckedIOException`。
 - `NbtStorage.root(id)` 会创建或取得根，`findRoot(id)` 只查找不创建；`NbtStorage.copy()` 可复制全部 storage 用于快照。
 
@@ -850,6 +868,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 新增 Emacs 设置“跳过无法解析的行”（`RedTrace.ini` 的 `skip_unparsable_lines`，默认关闭）：开启后普通模拟和调试会跳过语法无法解析的物理行，保留原始行号并继续执行其余行，便于逐步补齐命令支持；解析成功但执行时返回错误的命令仍按错误处理。README 补充架构前提：所有纯数据组件（`storage`、`scoreboard` 等）和纯客户端输出组件（`say`、`tellraw`、`title` 等）由 RedTrace 模拟，实体、方块等真实世界状态由真实 Minecraft 服务器模拟。
 - 增强 Minecraft 服务器 Java 自动检测：除 `JAVA_HOME` / `PATH` 外，还扫描 `JDK_HOME` / `JRE_HOME`、Windows Java/Adoptium/Microsoft/Azul/BellSoft 等注册表项、Mojang 启动器 `runtime`、常见 JDK 厂商安装目录以及 `.jdks`、`.gradle/jdks`、SDKMAN、Scoop 等用户目录；优先读取 JDK 的 `release` 文件（缺失时执行 `java -version`）筛选 Java 25+，未找到时不缓存空结果。
 - 修复 CI 暴露的测试环境依赖：CLI 帮助测试改用临时 `RedTrace.ini` 固定中文并隔离配置目录，报告窗口测试按内容定位聊天行，避免受系统默认语言和 Windows 临时路径换行影响。
 - 完善 CI / Release 质量门禁：`build.yml` 运行 `ciTest` 稳定回归套件（排除 12 个已知断言过时的历史 UI 测试类，`test` 全量入口仍保留），新增 Windows 回归 job，并按 ref 自动取消过时构建；`release.yml` 只复用同一提交的分支 push 成功构建、不再在发布 job 内兜底编译，发布前用 `.github/scripts/check_release.py` 校验 tag、`build.gradle.kts` / `BatchMain.VERSION`、中英文更新日志段落和两个 JAR 文件名；新增 Dependabot 每周检查 Gradle 与 GitHub Actions 依赖。
@@ -942,6 +961,7 @@ RedTrace 的目标是**可预测地验证函数文件的数据逻辑**，因此�
 - `say` 只是原样输出文本，不解析 JSON 文本组件、选择器或 `@` 替换；`tellraw` 仅模拟纯文本组件子集（`text`/`translate`/`extra`），不处理颜色、点击/悬停事件和真实接收者。
 - `compute`、内联 `predicate` 以及 `data modify ... insert` 的 `index` 处理属于 RedTrace 自己明确规定的语义；版本更新后请以本 README 和测试为准，不要直接假设与原版完全一致。
 - 函数文件在每次调用时解析（宏函数会先展开再解析）；没有 Java 热重载、并发调度或持久化。一次普通命令失败后不会回滚已经完成的数据修改，这与逐个执行命令的直觉一致。
+- 默认严格解析：主函数中出现无法解析的命令行会报语法错误并中止本次运行。启用 Emacs 设置“跳过无法解析的行”后，主函数、被调函数和宏展开后的无法解析行会被跳过，其余行继续执行；解析成功但执行阶段返回错误的命令仍按普通错误处理。
 - 这是解释器而不是 Minecraft 服务端；即使命令文本碰巧与某个版本的原版一致，也不代表所有原版边界行为都相同。
 
 ## 关于 AI 辅助

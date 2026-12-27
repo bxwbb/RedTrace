@@ -86,6 +86,29 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
+    void debugRunSkipsUnparsableLinesWhenSettingIsEnabled() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            new EmacsSettings(true).save(tempDir);
+            Path file = write("skip-debug.mcfunction",
+                    "say before\nsetblock ~ ~ ~ stone\nsay after\n");
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            EmacsSession session = session(file, server);
+            assertTrue(session.skipUnparsableLines());
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
+            assertTrue(session.message().contains("commands=2"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
     void serverStartFailurePreventsDebugAndStillRunsCleanup() throws IOException {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {

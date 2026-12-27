@@ -6,7 +6,7 @@
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
-RedTrace is a **Minecraft: Java Edition 26.3 `.mcfunction` simulator written in Java**. It runs without launching the game: it reads function files directly, maintains `storage` in memory, and interprets a documented subset of commands. It is intended for validating data transformations, conditions, function calls and macro expansion in data packs.
+RedTrace is a **Minecraft: Java Edition 26.3 `.mcfunction` simulator written in Java**. It maintains pure-data components such as `storage` and `scoreboard`, and client-only outputs such as `say`, `tellraw` and `title`, in memory while interpreting a documented subset of commands; debug mode can also launch a real Minecraft server for entities, blocks and other real-world state (see “Architecture premise”). It is intended for validating data transformations, conditions, function calls and macro expansion in data packs.
 
 It has three entry points:
 
@@ -15,6 +15,15 @@ It has three entry points:
 - The original **batch CLI** (`BatchMain`).
 
 > RedTrace implements an explicit command subset. It is not a Minecraft server and cannot load real worlds. See [Supported commands](#supported-commands) and [Differences and limitations](#differences-and-limitations).
+
+## Architecture premise
+
+RedTrace and the real Minecraft server use the following hard division of responsibilities:
+
+- **Simulated by RedTrace:** all pure-data components such as `storage` and `scoreboard`, and all client-only output components such as `say`, `tellraw` and `title`.
+- **Simulated by the real Minecraft server:** entities, blocks and other components that depend on real-world state.
+
+RedTrace does not reconstruct entities, blocks or world saves locally; commands that need real-world state should run on the real server. The general real-server command channel is not connected yet in this version; the local scope remains as listed under “Supported commands”.
 
 ## Quick start
 
@@ -101,6 +110,14 @@ language=zh_cn
 The `language` value is a language filename under `language/` without `.json`. The jar bundles Chinese (`zh_cn`) and English (`en_us`). If the `language/` directory is missing on startup, it is created and both bundled files are written there; existing language files are never overwritten. On first launch when the config has no `language=`, RedTrace reads the JVM system locale: `zh*` → `zh_cn`, `en*` → `en_us`, other languages fall back to Chinese, and the result is written to `RedTrace.ini`. Afterwards the startup menu’s “Settings...” → “Language” can switch it; once a `language=` config exists, later launches always honour that saved choice instead of the system language. Editing the ini and restarting also works; missing/invalid selected language files fall back to Chinese/bundled resources.
 
 To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.json`, translate its JSON key/value pairs, and set `language=ja_jp` in the ini — no jar rebuild is required. Keys are UI message identifiers/English source text; values are the displayed text for that language.
+
+### Editor settings
+
+The startup menu’s `Settings...` page (Emacs settings) includes a “Skip unparsable lines” toggle, off by default:
+
+- **Off:** keeps the original strict parsing. If the main function or a called function contains a command line that cannot be parsed, the existing syntax/parse error behavior applies.
+- **On:** unparsable command lines are skipped and the remaining parseable lines continue. Skipped lines are replaced by empty lines to preserve physical line numbers, so later highlights, breakpoints and line numbers still match the source file. This applies to the main function, called functions and macro-expanded lines.
+- The setting is stored as `skip_unparsable_lines=true|false` in `RedTrace.ini` and affects the next normal simulation (`C-c C-r`) and debug run. Commands that parse successfully but fail at execution are still reported as normal execution errors; skipped lines are not executed and cannot be hit by breakpoints.
 
 ### Minecraft server settings
 
@@ -661,7 +678,7 @@ NbtCompound data = context.storage().findRoot("demo:data");
 NbtTag level = NbtPath.parse("user.level").getOne(data);
 ```
 
-`CommandResult.success()`, `result()` and `error()` describe a command. `error() == null && !success()` means an execute condition did not hold. `SimulationListener` has `beforeCommand`, `afterCommand`, chat/data/error hooks; the overload with execute traces receives structured execution steps for debugging UIs. Re-running the same simulator restarts from the main file with reset counters but does not clear existing storage. Defaults: maximum function depth 64 and 100,000 executed command lines; override via `SimulationOptions`. Limit violations abort with `SimulationLimitException`; entry syntax errors throw `FunctionParseException` with diagnostics.
+`CommandResult.success()`, `result()` and `error()` describe a command. `error() == null && !success()` means an execute condition did not hold. `SimulationListener` has `beforeCommand`, `afterCommand`, chat/data/error hooks; the overload with execute traces receives structured execution steps for debugging UIs. Re-running the same simulator restarts from the main file with reset counters but does not clear existing storage. Defaults: maximum function depth 64 and 100,000 executed command lines; override via `SimulationOptions`. `SimulationOptions.skipUnparsableLines` defaults to `false`; setting it to `true` (for example via `SimulationOptions.defaults().withSkipUnparsableLines(true)`) skips unparsable physical lines in the main function, called functions and expanded macros while keeping original line numbers. Limit violations abort with `SimulationLimitException`; entry syntax errors throw `FunctionParseException` with diagnostics.
 
 ## Project layout
 
@@ -696,6 +713,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added an Emacs setting “Skip unparsable lines” (`skip_unparsable_lines` in `RedTrace.ini`, off by default): when enabled, normal simulation and debugging skip unparsable physical lines, preserve original line numbers and continue with the remaining lines, making incremental command support easier to debug. Commands that parse successfully but fail at execution are still reported as errors. The README also documents the architecture premise: all pure-data components (`storage`, `scoreboard`, etc.) and client-only output components (`say`, `tellraw`, `title`, etc.) are simulated by RedTrace, while entities, blocks and other real-world state are simulated by the real Minecraft server.
 - Strengthened automatic Java detection for the Minecraft server: besides `JAVA_HOME` / `PATH`, RedTrace now scans `JDK_HOME` / `JRE_HOME`, Windows registry entries for JavaSoft/Adoptium/Microsoft/Azul/BellSoft and others, Mojang launcher `runtime` directories, common JDK vendor folders, and user-level locations such as `.jdks`, `.gradle/jdks`, SDKMAN and Scoop. It filters for Java 25+ using each JDK’s `release` file (falling back to `java -version`) and no longer caches an empty result.
 - Fixed test environment dependencies exposed by CI: CLI help tests now pin Chinese through a temporary `RedTrace.ini` and an isolated config directory, and report-window tests locate the chat row by content, so they no longer depend on the system language or Windows temp-path wrapping.
 - Hardened CI and release quality gates: `build.yml` now runs the curated `ciTest` regression suite (excluding 12 historical UI test classes whose assertions are known to be stale, while keeping the full `test` entry point), adds a Windows regression job, and cancels superseded builds per ref. `release.yml` only reuses a successful branch-push build for the same commit and no longer falls back to compiling in the release job; before publishing, `.github/scripts/check_release.py` verifies the tag, `build.gradle.kts` / `BatchMain.VERSION`, both changelog sections, and the two JAR filenames. Added weekly Dependabot checks for Gradle and GitHub Actions dependencies.
@@ -786,6 +804,7 @@ To make reports easy to reproduce, include a minimal `.mcfunction`, any required
 - `say` and `tellraw` only produce visible plain text; selectors, colors, hover/click events and real receivers are not modeled.
 - `compute`, inline predicates and some `data modify ... insert` index details are RedTrace-defined semantics; see the tests when exact parity matters.
 - Functions are parsed on each call (macros after expansion). There is no Java hot reload, concurrent scheduling or generic world persistence. A failing ordinary command does not roll back earlier data changes.
+- Parsing is strict by default: an unparsable command line in the main function reports a syntax error and aborts the run. With the Emacs setting “Skip unparsable lines” enabled, unparsable lines in the main function, called functions and expanded macros are skipped and the remaining lines continue; commands that parse but fail at execution are still reported as ordinary errors.
 - This is an interpreter, not a Minecraft server. Matching command text for one Minecraft version does not guarantee every vanilla edge case.
 - In debug mode, `if/unless function` chains still use a conservative pre-line confirmation path rather than pausing individually at each `if function`.
 

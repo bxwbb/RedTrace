@@ -120,7 +120,7 @@ public final class RedTraceEditorController implements AutoCloseable {
 | `listener(DebugListener)` | 不监听 | 接收全部事件 |
 | `eventExecutor(Executor)` | `null` | `null` 时在调试工作线程同步回调；非空时投递到指定执行器 |
 | `context(MinecraftContext)` | 全新上下文 | 初始 storage，或复用已有上下文进行后续检查 |
-| `simulationOptions(SimulationOptions)` | 默认 | 函数递归深度和总命令数上限 |
+| `simulationOptions(SimulationOptions)` | 默认 | 函数递归深度、总命令数上限和跳过无法解析行的开关（默认关闭） |
 | `packRoot(Path)` | 自动推断 | 数据包根目录或 `data` 目录本身 |
 
 ## 4. 执行控制 API
