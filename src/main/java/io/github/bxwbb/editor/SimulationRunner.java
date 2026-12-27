@@ -7,6 +7,7 @@ import io.github.bxwbb.simulate.CommandResult;
 import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.MinecraftContext;
+import io.github.bxwbb.simulate.ServerCommandMirror;
 import io.github.bxwbb.simulate.SimulationLimitException;
 import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
@@ -40,6 +41,11 @@ final class SimulationRunner {
     }
 
     static Result run(Path mainFile, MinecraftContext context, SimulationOptions options) {
+        return run(mainFile, context, options, ServerCommandMirror.NOOP);
+    }
+
+    static Result run(Path mainFile, MinecraftContext context, SimulationOptions options,
+                      ServerCommandMirror serverCommandMirror) {
         List<String> outputLines = new ArrayList<>();
         List<FormattedText> styledOutputLines = new ArrayList<>();
         FunctionSimulator simulator = new FunctionSimulator(
@@ -78,7 +84,7 @@ final class SimulationRunner {
                         styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.WARNING));
                     }
                 },
-                options);
+                options, serverCommandMirror);
 
         String fatalMessage = null;
         try {

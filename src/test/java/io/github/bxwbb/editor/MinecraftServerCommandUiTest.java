@@ -400,6 +400,90 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void normalRunUsesServerMirrorWithoutDebugModeAndStopsServer() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+        server.readyOutputLines = List.of(
+                entityLine("Steve", PLAYER_ENTITY),
+                entityLine("Pig", PIG_ENTITY));
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY, List.of(
+                entityLine("Steve", PLAYER_ENTITY),
+                entityLine("Pig", PIG_ENTITY)));
+        server.executeOutputLinesByCommand.put(scoreQuery,
+                List.of("Pig has 42 [break_spawner]"));
+        String tellraw = "tellraw @a {\"text\":\"normal server run\",\"color\":\"gold\"}";
+        session = session(write("normal-server.mcfunction", """
+                scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
+                execute if score %s break_spawner matches 42 run scoreboard players set Marker break_spawner 1
+                %s
+                """.formatted(pigUuid, tellraw)), server);
+
+        press(session, 'c', 'r');
+        assertEquals("Simulation waiting for Minecraft server...", session.message());
+        pumpUntil(() -> session.message().startsWith("Simulation finished"));
+
+        assertEquals(1, server.startCalls);
+        assertEquals(1, server.stopCalls);
+        assertEquals(1, server.cleanupCalls);
+        assertFalse(session.isDebugMode());
+        assertNull(session.debugSession());
+        assertTrue(server.executedCommands.contains(ENTITY_QUERY),
+                server.executedCommands.toString());
+        assertTrue(server.executedCommands.contains(scoreQuery),
+                server.executedCommands.toString());
+        assertTrue(server.sentCommands.contains(tellraw), server.sentCommands.toString());
+        assertEquals(1, server.sentCommands.stream().filter(tellraw::equals).count(),
+                "tellraw 在普通运行中也应先发送一次，不能再走通用的成功后镜像");
+        GameContext loaded = session.gameContextSnapshot();
+        assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
+        assertEquals(Integer.valueOf(1), loaded.scoreboard().get("Marker", "break_spawner"));
+        String report = outputText();
+        assertTrue(report.startsWith("RedTrace simulation run\n"), report);
+        assertTrue(report.contains("normal server run"), report);
+        assertFalse(report.contains("RedTrace debug simulation"), report);
+    }
+
+    @Test
+    void normalRunFallsBackToLocalSimulationWhenServerCannotStart() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.startError = "server offline";
+        session = session(write("fallback.mcfunction", "say local fallback\n"), server);
+
+        press(session, 'c', 'r');
+
+        assertTrue(session.message().startsWith("Simulation finished"), session.message());
+        assertTrue(session.message().contains("Minecraft server unavailable; simulated locally: server offline"),
+                session.message());
+        assertEquals(1, server.startCalls);
+        assertEquals(1, server.stopCalls);
+        assertEquals(1, server.cleanupCalls);
+        assertTrue(outputText().contains("local fallback"), outputText());
+        assertFalse(session.isDebugMode());
+    }
+
+    @Test
+    void normalRunFallsBackWhenServerStopsBeforeItIsReady() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        session = session(write("fallback-before-ready.mcfunction", "say async fallback\n"), server);
+
+        press(session, 'c', 'r');
+        assertEquals("Simulation waiting for Minecraft server...", session.message());
+        assertEquals(1, server.startCalls);
+        server.setStatus(MinecraftServerStatus.STOPPED);
+        session.tickMinecraftServer();
+
+        assertTrue(session.message().startsWith("Simulation finished"), session.message());
+        assertTrue(session.message().contains(
+                "Minecraft server stopped before the simulation started"), session.message());
+        assertEquals(1, server.stopCalls);
+        assertEquals(1, server.cleanupCalls);
+        assertTrue(outputText().contains("async fallback"), outputText());
+        assertFalse(session.isDebugMode());
+    }
+
+    @Test
     void minecraftTestServerAliasSupportsCommandAndUpdateEntity() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;

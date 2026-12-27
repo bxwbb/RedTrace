@@ -44,8 +44,23 @@ class GameContextUiTest {
         text.codePoints().forEach(codePoint -> session.handleKey(KeyEvent.character(codePoint)));
     }
 
+    private static void pumpUntil(EmacsSession session, java.util.function.BooleanSupplier condition)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            session.tickMinecraftServer();
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        throw new AssertionError("timed out waiting for normal server simulation; message="
+                + session.message());
+    }
+
     @Test
-    void normalRunUsesGameContextAndSaveLoadShortcutsRoundTripIt() throws IOException {
+    void normalRunUsesGameContextAndSaveLoadShortcutsRoundTripIt()
+            throws IOException, InterruptedException {
         Path main = write("pack/data/demo/function/context.mcfunction", """
                 data modify storage demo:data n set value 7
                 scoreboard objectives add points dummy
@@ -53,6 +68,7 @@ class GameContextUiTest {
                 """);
         EmacsSession session = session(main);
         press(session, 'r');
+        pumpUntil(session, () -> session.message().startsWith("Simulation finished"));
         assertTrue(session.message().startsWith("Simulation finished"), session.message());
 
         Path contextFile = tempDir.resolve("saved/context.json");

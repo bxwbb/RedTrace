@@ -84,6 +84,21 @@ class DebugRunUiTest {
                 + (debug == null ? "null" : debug.getState()) + "；message=" + session.message());
     }
 
+    private static void pumpNormalServerRun(EmacsSession session) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            session.tickMinecraftServer();
+            if (session.message().startsWith("Simulation finished")) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        session.tickMinecraftServer();
+        if (!session.message().startsWith("Simulation finished")) {
+            fail("等待普通模式服务端模拟完成超时；message=" + session.message());
+        }
+    }
+
     private static void pumpForPauseAt(EmacsSession session, int lineIndex) throws InterruptedException {
         pumpUntil(session, () -> {
             DebugSession debug = session.debugSession();
@@ -1805,6 +1820,7 @@ class DebugRunUiTest {
         press(normal, 'c', 'n');
         assertEquals("No active debug session", normal.message());
         press(normal, 'c', 'r');
+        pumpNormalServerRun(normal);
         assertTrue(normal.debugSession() == null);
         assertEquals(2, normal.windowCount());
         assertTrue(normal.message().startsWith("Simulation finished: commands=2;"), normal.message());

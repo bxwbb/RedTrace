@@ -166,6 +166,13 @@ public final class EmacsSession {
                                                 MinecraftServerRequestKind kind,
                                                 ServerScoreboardSnapshot scoreboard) {
     }
+
+    private enum ServerSimulationPhase {
+        IDLE, STARTING, RUNNING
+    }
+
+    private record ServerSimulationOutcome(SimulationRunner.Result result, String error) {
+    }
     private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
 
     private record FileCursorState(int lineIndex, int charOffset, int topLine, int leftColumn, int goalColumn) {
@@ -182,6 +189,10 @@ public final class EmacsSession {
     private final Map<DebugBreakpointKey, Long> debugBreakpointIds = new HashMap<>();
     private DebugSession debugSession;
     private SimulationClock debugClock = SimulationClock.fixedZero();
+    private volatile ServerSimulationPhase serverSimulationPhase = ServerSimulationPhase.IDLE;
+    private Path serverSimulationMainFile;
+    private final ConcurrentLinkedQueue<ServerSimulationOutcome> serverSimulationOutcomes =
+            new ConcurrentLinkedQueue<>();
     private Path debugMainFile;
     private Path debugPackRoot;
     private EditorWindow debugSourceWindow;
@@ -1015,6 +1026,12 @@ public final class EmacsSession {
     }
 
     private void startMinecraftServerForDebug(DebugSession debugSession) throws IOException {
+        startMinecraftServer(output -> startDebugSessionAfterServerReady(debugSession, output));
+    }
+
+    /** 启动服务端并按顺序执行就绪命令；就绪输出交给调用方更新实体/开始模拟。 */
+    private void startMinecraftServer(
+            java.util.function.Consumer<MinecraftServerCommandOutput> readyListener) throws IOException {
         if (serverDownloadTask != null && serverDownloadTask.active()) {
             throw new IOException(EditorLocalization.t("Minecraft server download is still in progress"));
         }
@@ -1022,7 +1039,7 @@ public final class EmacsSession {
         MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
             lifecycle.setReadyCommands(debugServerReadyCommands());
-            lifecycle.setReadyOutputListener(output -> startDebugSessionAfterServerReady(debugSession, output));
+            lifecycle.setReadyOutputListener(readyListener);
             lifecycle.start(applicationDir, MinecraftServerSettings.load(applicationDir));
         } catch (IOException | RuntimeException exception) {
             throw new IOException(localizedServerDetail(exception), exception);
@@ -1648,6 +1665,10 @@ public final class EmacsSession {
         while ((result = minecraftServerCommandResults.poll()) != null) {
             presentMinecraftServerCommandResult(result);
         }
+        ServerSimulationOutcome outcome;
+        while ((outcome = serverSimulationOutcomes.poll()) != null) {
+            presentServerSimulationOutcome(outcome);
+        }
         String notice;
         while ((notice = minecraftServerNotices.poll()) != null) {
             message = EditorLocalization.t("Minecraft server stopped unexpectedly: %s", notice);
@@ -1657,10 +1678,24 @@ public final class EmacsSession {
                 && lifecycle != null && lifecycle.status() == MinecraftServerStatus.STOPPED) {
             terminateActiveDebugSession(false);
         }
+        if (serverSimulationPhase == ServerSimulationPhase.STARTING
+                && lifecycle != null && lifecycle.status() == MinecraftServerStatus.STOPPED) {
+            Path mainFile = serverSimulationMainFile;
+            serverSimulationPhase = ServerSimulationPhase.IDLE;
+            serverSimulationMainFile = null;
+            String cleanupError = stopMinecraftServerForDebug();
+            String reason = appendServerError(EditorLocalization.t(
+                    "Minecraft server stopped before the simulation started"), cleanupError);
+            runSimulationLocally(mainFile, EditorLocalization.t(
+                    "Minecraft server unavailable; simulated locally: %s", reason));
+        }
     }
 
     /** 关闭会话持有的调试会话与 Minecraft 服务器；用于应用退出时的最后清理。 */
     public void close() {
+        serverSimulationPhase = ServerSimulationPhase.IDLE;
+        serverSimulationMainFile = null;
+        serverSimulationOutcomes.clear();
         terminateActiveDebugSession(false);
         if (minecraftServerCommandExecutor != null) {
             minecraftServerCommandExecutor.shutdownNow();
@@ -2278,6 +2313,10 @@ public final class EmacsSession {
             message = EditorLocalization.t("Already in debug mode");
             return;
         }
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE) {
+            message = EditorLocalization.t("A simulation is already running");
+            return;
+        }
         debugMode = true;
         message = EditorLocalization.t("Entered debug mode");
     }
@@ -2305,26 +2344,116 @@ public final class EmacsSession {
             message = EditorLocalization.t("Save buffer before simulation (C-x s)");
             return;
         }
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE) {
+            message = EditorLocalization.t("A simulation is already running");
+            return;
+        }
         Path mainFile = selected.buffer.path().orElseThrow();
 
+        if (shouldUseMinecraftServerForSimulation()) {
+            if (prepareOutputTarget() == null) {
+                return;
+            }
+            startServerSimulation(mainFile);
+            return;
+        }
+        runSimulationLocally(mainFile, null);
+    }
+
+    /** 普通模式优先使用已安装的 Minecraft 服务端；没有服务端时保留原本的本地模拟。 */
+    private boolean shouldUseMinecraftServerForSimulation() {
+        if (serverLifecycle != null) {
+            return true;
+        }
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        return applicationDir != null && MinecraftServerInstaller.isInstalled(applicationDir);
+    }
+
+    private void runSimulationLocally(Path mainFile, String serverNotice) {
         OutputTarget outputTarget = prepareOutputTarget();
         if (outputTarget == null) {
             return;
         }
         SimulationRunner.Result result = SimulationRunner.run(mainFile, gameContext, simulationOptions());
-            EditorBuffer reportBuffer = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
-                    result.bufferText(), result.styledLines());
+        presentSimulationResult(outputTarget, result, serverNotice);
+    }
+
+    private void presentSimulationResult(OutputTarget outputTarget, SimulationRunner.Result result,
+                                         String serverNotice) {
+        EditorBuffer reportBuffer = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
+                result.bufferText(), result.styledLines());
         installOutputBuffer(outputTarget, reportBuffer);
 
+        String baseMessage;
         if (result.fatalMessage() != null) {
-            message = EditorLocalization.t("Simulation failed: %s (see %s)",
+            baseMessage = EditorLocalization.t("Simulation failed: %s (see %s)",
                     result.fatalMessage(), SimulationRunner.OUTPUT_BUFFER_NAME);
         } else if (result.failedCommands() > 0) {
-            message = EditorLocalization.t("Simulation finished with %d failed command(s); see %s",
+            baseMessage = EditorLocalization.t("Simulation finished with %d failed command(s); see %s",
                     result.failedCommands(), SimulationRunner.OUTPUT_BUFFER_NAME);
         } else {
-            message = EditorLocalization.t("Simulation finished: commands=%d; see %s",
+            baseMessage = EditorLocalization.t("Simulation finished: commands=%d; see %s",
                     result.executedCommands(), SimulationRunner.OUTPUT_BUFFER_NAME);
+        }
+        message = appendServerError(baseMessage, serverNotice);
+    }
+
+    private void startServerSimulation(Path mainFile) {
+        serverSimulationPhase = ServerSimulationPhase.STARTING;
+        serverSimulationMainFile = mainFile;
+        SimulationOptions options = simulationOptions();
+        message = EditorLocalization.t("Simulation waiting for Minecraft server...");
+        try {
+            startMinecraftServer(output -> afterServerReadyForSimulation(mainFile, options, output));
+        } catch (IOException | RuntimeException exception) {
+            serverSimulationPhase = ServerSimulationPhase.IDLE;
+            serverSimulationMainFile = null;
+            String cleanupError = stopMinecraftServerForDebug();
+            String reason = appendServerError(detailOf(exception), cleanupError);
+            runSimulationLocally(mainFile, EditorLocalization.t(
+                    "Minecraft server unavailable; simulated locally: %s", reason));
+        }
+    }
+
+    private void afterServerReadyForSimulation(Path mainFile, SimulationOptions options,
+                                               MinecraftServerCommandOutput output) {
+        if (serverSimulationPhase != ServerSimulationPhase.STARTING) {
+            return;
+        }
+        updateGameContextEntitiesFromServer(output);
+        serverSimulationPhase = ServerSimulationPhase.RUNNING;
+        try {
+            minecraftServerCommandExecutor().submit(() -> {
+                try {
+                    SimulationRunner.Result result = SimulationRunner.run(
+                            mainFile, gameContext, options, debugServerCommandMirror());
+                    serverSimulationOutcomes.add(new ServerSimulationOutcome(result, null));
+                } catch (RuntimeException exception) {
+                    serverSimulationOutcomes.add(new ServerSimulationOutcome(null, detailOf(exception)));
+                }
+            });
+        } catch (RuntimeException exception) {
+            serverSimulationOutcomes.add(new ServerSimulationOutcome(null, detailOf(exception)));
+        }
+    }
+
+    private void presentServerSimulationOutcome(ServerSimulationOutcome outcome) {
+        if (serverSimulationPhase != ServerSimulationPhase.RUNNING) {
+            return;
+        }
+        Path mainFile = serverSimulationMainFile;
+        serverSimulationPhase = ServerSimulationPhase.IDLE;
+        serverSimulationMainFile = null;
+        String cleanupError = stopMinecraftServerForDebug();
+        if (outcome.result() == null) {
+            String reason = appendServerError(outcome.error(), cleanupError);
+            runSimulationLocally(mainFile, EditorLocalization.t(
+                    "Minecraft server simulation failed; simulated locally: %s", reason));
+            return;
+        }
+        OutputTarget target = prepareOutputTarget();
+        if (target != null) {
+            presentSimulationResult(target, outcome.result(), cleanupError);
         }
     }
 
@@ -2381,6 +2510,10 @@ public final class EmacsSession {
         }
         if (selected.buffer.isModified()) {
             message = EditorLocalization.t("Save buffer before simulation (C-x s)");
+            return;
+        }
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE) {
+            message = EditorLocalization.t("A simulation is already running");
             return;
         }
         if (debugSession != null) {
@@ -3342,6 +3475,10 @@ public final class EmacsSession {
     private boolean blockedByDebugSession() {
         if (debugSessionActive()) {
             message = EditorLocalization.t("Cannot edit while debugging; continue to completion or press C-c C-q");
+            return true;
+        }
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE) {
+            message = EditorLocalization.t("Cannot edit while a simulation is running");
             return true;
         }
         return false;

@@ -19,7 +19,7 @@ RedTrace 与真实 Minecraft 服务器采用以下硬性分工：
 - **RedTrace 负责模拟**：所有纯数据组件（`storage`、`scoreboard` 等）以及所有纯客户端输出组件（`say`、`tellraw`、`title` 等）。
 - **真实 Minecraft 服务器负责模拟**：实体、方块等依赖真实世界状态的组件。
 
-RedTrace 不在本地重建实体、方块或世界存档；需要真实世界状态的命令应由真实服务器执行。当前版本已在调试模式通过 Minecraft 服务端控制台命令接口接通真实服务端：就绪后冻结游戏、把当前游戏上下文的全部 gamerule 规则同步到服务端、把当前已加载实体的 NBT 读回游戏上下文，并在模拟成功执行到最终命令时按执行顺序逐条发送到服务端；`execute`、`function`、`return` 只在本地调度，不重复发送，宏函数发送已经替换参数后的命令。当前仍由本地解释器决定执行顺序、条件和函数展开，其他需要真实世界状态的命令仍需先由本地解析器支持，现有本地支持范围仍以“支持的命令”为准。
+RedTrace 不在本地重建实体、方块或世界存档；需要真实世界状态的命令应由真实服务器执行。当前版本在服务端路径中（调试模式，或普通模式已注入/检测到可用服务端时）通过 Minecraft 服务端控制台命令接口接通真实服务端：就绪后冻结游戏、把当前游戏上下文的全部 gamerule 规则同步到服务端、把当前已加载实体的 NBT 读回游戏上下文，并通过命令镜像与服务端优先适配器执行命令（普通命令成功后按执行顺序发送，`tellraw` 先发送再输出本地格式化文本，`tag remove`/计分板目标删除先发送再同步本地，非 dummy 计分板在读取前按需刷新）；`execute`、`function`、`return` 只在本地调度，不重复发送，宏函数发送已经替换参数后的命令。当前仍由本地解释器决定执行顺序、条件和函数展开，其他需要真实世界状态的命令仍需先由本地解析器支持，现有本地支持范围仍以“支持的命令”为准。
 
 ## 快速开始
 
@@ -97,7 +97,7 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 | `C-y` | 在光标处粘贴最近复制/剪切的文本，支持多行文本（内部 kill ring 为空时尝试读取系统剪贴板） |
 | `C-g` | 取消 mark、当前前缀或 minibuffer 输入 |
 | `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
-| `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式为一次性同步运行，调试模式下带断点异步暂停 |
+| `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式在 Minecraft 服务端可用时异步走服务端路径（不可用时本地同步回退），调试模式下带断点异步暂停 |
 | `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
 | `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
 | `C-c C-n` / `C-c n` | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
@@ -271,8 +271,9 @@ System.out.println(output.text());   // The game is frozen
 ### 普通模式模拟运行结果窗口（`C-c C-r`）
 
 - 普通模式下的 `C-c C-r`：要求当前选中窗口是已保存的普通 `.mcfunction`。有未保存修改时拒绝并提示 `Save buffer before simulation (C-x s)`；`.txt`、`*scratch*`、Dired、输出缓冲区会提示 `Simulation is only supported in .mcfunction files`。
-- 模拟用 [FunctionSimulator](src/main/java/io/github/bxwbb/simulate/FunctionSimulator.java) 和 `SimulationOptions.defaults()` 同步执行一次当前文件（默认最多 100000 条命令）。每次运行使用新的 `MinecraftContext` 和空 storage，不沿用上一次模拟的 storage；数据包根目录和批处理 CLI 一样默认从文件路径推断。它不设置断点、不暂停等待输入，也不写回 `.mcfunction` 文件。
-- 普通模式下 `C-c C-r` 仍是一次性同步模拟运行，不读取断点、不暂停、不高亮；`C-c s` / `C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西。
+- 模拟用 [FunctionSimulator](src/main/java/io/github/bxwbb/simulate/FunctionSimulator.java) 和 `SimulationOptions.defaults()` 执行一次当前文件（默认最多 100000 条命令），沿用当前游戏上下文，不重置 storage；数据包根目录和批处理 CLI 一样默认从文件路径推断。它不设置断点、不暂停等待输入，也不写回 `.mcfunction` 文件。
+- 服务端可用时（已注入服务端生命周期，或配置目录中已安装并校验 `server.jar`），普通模式 `C-c C-r` 会先异步启动 Minecraft 服务端，执行与会话调试相同的 `tick freeze`、gamerule 同步和实体快照加载，然后在后台用服务端镜像执行模拟：非 dummy 计分板按需同步、`tellraw` 先发送再输出格式化文本、`tag`/计分板目标删除等服务端优先命令都走同一路径。成功后显示普通格式的 `RedTrace simulation run` 报告，随后停止并清理服务端。服务端启动失败、启动前退出或模拟中抛出异常时，会停止服务端并回退到本地同步模拟，在 echo area 附加原因。
+- 普通模式 `C-c C-r` 不读取断点、不暂停、不高亮；`C-c s` / `C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西。启动服务端和后台模拟期间会拒绝再次运行、进入调试模式和文本编辑；完成后恢复。
 - 第一次运行会在源窗口右侧拆出结果窗口，但**选中窗口、光标和焦点仍留在源窗口**。结果窗口不是选中窗口，只是显示只读的 `*RedTrace Output*`；可用 `C-x o` 切过去滚动查看，再 `C-x o` 回来。
 - 重复运行会复用同一个结果窗口并刷新它的内容，不会继续多拆窗口；刷新会新建一个只读报告缓冲区并重置结果窗口的滚动位置。若结果窗口已被关闭（`C-x 0` / `C-x 1`）或已经被换成别的缓冲区，下一次运行会重新在源窗口右侧拆一个新结果窗口。右侧空间不足时提示 `Window is too small to open simulation output on the right`，不会运行也不会拆窗。
 - `*RedTrace Output*` 是不绑定文件的虚拟只读 `EditorBuffer`：没有路径、没有修改标记，mode line 显示 `[RO]`，不能编辑、保存或另存为（只提示 `Buffer is read-only`）；退出编辑器后不保留。可以像普通只读窗口一样用光标/翻页/滚动键阅读，也可以用 `C-x C-f` 替换该窗口的缓冲区。
@@ -283,7 +284,7 @@ System.out.println(output.text());   // The game is frozen
   - `[警告] <位置> | <原因>`：非命令错误警告，目前包括目标选择器没有匹配实体；不计入 `Failed`，普通模拟仍继续执行后续行
   - `[中止] ...` 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
   - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
-- 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令，也不会把 `say`/`tellraw` 发到任何真实客户端。
+- 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令；服务端路径会把实际执行的命令同步到真实服务端（其中 `tellraw` 会先发送给服务端），本地回退路径则完全在内存中模拟。
 - `tellraw` 文本组件的详细支持范围见下方 `tellraw` 与“Java 版格式化代码”小节；颜色、粗体和斜体的 ANSI 样式会在可显示样式的输出窗口中渲染，非法 JSON 组件作为该条命令错误报告。
 
 ### 目录列表（简易 Dired）
@@ -319,6 +320,7 @@ System.out.println(output.text());   // The game is frozen
 
 主控制台现在提供最基本的交互式断点调试：
 
+- 调试模式下的服务端路径与是否单步无关：不设置断点直接运行、`C-c C-n` 连续运行到结束以及 `C-c s` / `C-c i` 单步都使用同一个 `ServerCommandMirror`；单步只改变暂停位置。普通模式的服务端运行路径见“普通模式模拟运行结果窗口（`C-c C-r`）”。
 - `C-c C-d`：进入调试模式。mode line 左端徽标从蓝色 `-- NORMAL --` 变成绿色 `-- DEBUG --`，echo area 显示 `Entered debug mode`。已经在调试模式时再按显示 `Already in debug mode`。
 - `C-c C-r`（调试模式中）：以当前已保存的 `.mcfunction` 为主函数异步启动 `DebugSession`，输出仍进入右侧只读的 `*RedTrace Output*`，焦点留在源窗口。启动 `DebugSession` 前会启动 Minecraft 26.3 服务器；启动、自动冻结、gamerule 同步和实体快照流程见“Minecraft 服务器设置”小节，实体快照写入后调试会话才开始。调试模拟中每条在本地成功执行的最终命令（包括函数体内、`execute ... run`、`return run` 和宏展开后的命令）都会按执行顺序逐条同步发送到服务端；`execute`、`function`、`return` 这些容器只由本地调度，不会重复发送。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始。与普通模式 `C-c C-r` 的区别是：它会读取 `C-x space` 设置的断点，并在断点处暂停。停止在入口或把命令错误当作暂停点都已关闭：`stopOnEntry=false`、`stopOnCommandError=false`，普通命令错误仍记录但继续运行。主控制台的调试会话使用 `pauseAfterCommand=true`：普通断点行先执行完成，再停在这一行，所以暂停行下方显示的就是这条指令刚才产生的摘要。**含函数调用的行是例外**：如果断点正好命中 `function` 或 `execute ... run function` 调用行，会先停在该行**执行前**（此时还没有执行被调函数，函数名已高亮，之后可按 `C-c i` 步入或 `C-c s` 执行整个函数）。
 - `C-c s`（先按 `Ctrl+C`，再按不带 Ctrl 的小写 `s`）：调试暂停时的“下一步”（step over）。从当前暂停行继续，执行下一行完成后停在该行；如果下一行是 `function` 调用，会**完整执行被调函数**（函数内部所有命令都会执行，聊天输出和 storage 变化都会保留），只是不进入被调函数内部逐行调试，执行完整个函数后停在调用者这一行。如果当前正停在尚未执行的函数调用行（断点命中或步入遇到），`C-c s` 也会完整执行该函数，并在调用行完成后暂停（此时摘要和 storage 变化会显示在这条调用行上）。没有暂停的会话时显示 `No active debug session`；运行中显示 `Program is running`。原来的 `C-c C-s` 需要使用 `Ctrl+S`，已被 Windows Terminal 在终端层吞掉，因此不再是正式快捷键；代码仅在会传递 Ctrl-S 的其他终端保留兼容。
@@ -501,7 +503,7 @@ tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 
 `tellraw` 的语法是目标选择器加一个 JSON 文本组件；目标选择器会解析实体列表并确定接收者，匹配不到目标时该命令返回失败 0 并输出警告，成功返回匹配的接收者数量。RedTrace 只输出一次可见文本与可呈现的样式，不模拟逐接收者独立的消息；组件中的 `text`、`extra` 与 `children`（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，**不再添加 `[聊天]` 前缀**（批处理 CLI 和编辑器 `*RedTrace Output*` 输出窗口均如此）。
 
-在调试服务端模式下，先按执行顺序把待执行的完整 `tellraw` 命令发送给服务端（不等待控制台反馈），再用 INFO 级时间戳输出本地模拟的可见文本与颜色、粗体、斜体等样式；服务端反馈不参与本地文本的生成。若服务端发送失败，则不输出模拟文本并报告同步错误；发送成功后若本地解析失败，仍按普通命令错误处理。
+在服务端路径中（调试模式，或普通模式服务端可用时），先按执行顺序把待执行的完整 `tellraw` 命令发送给服务端（不等待控制台反馈），再用 INFO 级时间戳输出本地模拟的可见文本与颜色、粗体、斜体等样式；服务端反馈不参与本地文本的生成。若服务端发送失败，则不输出模拟文本并报告同步错误；发送成功后若本地解析失败，仍按普通命令错误处理。
 
 当前支持的文本组件（同时接受传统字段形式和带 `type` 的写法）：
 
@@ -661,7 +663,7 @@ Java 版语法 `tag <targets> add|remove|list [<name>]`：
 
 - 目标选择器基于当前 `GameContext.entities` 求值；普通模拟直接修改选中实体 NBT 的 `Tags` 字符串列表，因此后续 `tag` / `type` / `nbt` 选择器、仿真上下文快照、上下文文件保存和调试树都会看到新值
 - `add <name>`：给尚未拥有该标签且当前标签数少于 1024 的实体添加；返回实际获得新标签的实体数量；所有目标已拥有该标签或已达 1024 上限时失败并返回 0
-- `remove <name>`：调试模式通过服务端执行时，先发送完整的 `tag <targets> remove <name>` 命令，再按本地执行来源和 `<targets>` 从上下文中选出实体、收集 UUID，逐个执行 `data get entity <uuid> Tags` 并用服务端返回的 `Tags` 替换对应实体；`Found no elements matching Tags` 视为空标签并从实体删除 `Tags` 字段，`No entity was found` 视为实体已不在服务端并从游戏上下文删除该实体（后续命令适配器也采用这一约定）。没有同步服务端通道时保留本地直接修改逻辑。命令仍按本地修改前的标签状态计算成功数量；移除后列表为空会删除 `Tags` 字段，没有实体被移除时失败并返回 0
+- `remove <name>`：在服务端路径中（调试模式，或普通模式服务端可用时），先发送完整的 `tag <targets> remove <name>` 命令，再按本地执行来源和 `<targets>` 从上下文中选出实体、收集 UUID，逐个执行 `data get entity <uuid> Tags` 并用服务端返回的 `Tags` 替换对应实体；`Found no elements matching Tags` 视为空标签并从实体删除 `Tags` 字段，`No entity was found` 视为实体已不在服务端并从游戏上下文删除该实体（后续命令适配器也采用这一约定）。没有同步服务端通道时保留本地直接修改逻辑。命令仍按本地修改前的标签状态计算成功数量；移除后列表为空会删除 `Tags` 字段，没有实体被移除时失败并返回 0
 - `list`：逐实体输出 `"<实体名或 @e[下标]> has the following tags: <标签列表>"`，返回所有选中实体的标签总数；没有任何标签时失败并返回 0
 - 标签名必须是单个不含空白的字符串；`add <name>` 不会重复添加同名标签
 
@@ -674,7 +676,7 @@ scoreboard objectives add <objective> <criteria> [<displayName>]
 - `<objective>`：单个不含空白的词，允许字符 `-`、`+`、`.`、`_`、`A-Z`、`a-z`、`0-9`
 - `<criteria>`：接受简单准则 `dummy`、`trigger`、`deathCount`、`playerKillCount`、`totalKillCount`、`health`、`xp`、`level`、`food`、`air`、`armor`，以及统计复合准则（如 `minecraft.mined:minecraft.oak_log`、`minecraft.killed_by:minecraft.zombie`）；`teamkill.<颜色>` 与 `killedByTeam.<颜色>` 仅做语法校验并标 TODO，队伍事件计分尚未模拟
 - `[<displayName>]`：可选文本组件（JSON/SNBT 对象、数组或字符串）；保存原始组件文本并随游戏上下文 JSON 的 `scoreboard.displayNames` 持久化。记分板侧边栏等显示槽位仍不模拟
-- 记分项名称重复、名称字符非法、准则无效或显示名组件无效会产生命令错误；普通模拟中 `health`/`xp`/统计准则等不会自动随游戏事件更新，调试服务端模式下会在需要读取计分板的命令执行前同步非 dummy 分数（见下文）
+- 记分项名称重复、名称字符非法、准则无效或显示名组件无效会产生命令错误；没有同步服务端通道（本地模拟）时 `health`/`xp`/统计准则等不会自动随游戏事件更新；服务端路径（调试模式，或普通模式服务端可用时）会在需要读取计分板的命令执行前同步非 dummy 分数（见下文）
 - 语法高亮：`scoreboard` 为命令蓝、`objectives`/`add` 为关键字紫，`<objective>` 为加粗亮天蓝、`<criteria>` 为桃色、`[<displayName>]` 按 JSON 语法着色；`vmr.run` 这样的目标名整体按 objective 色显示，内部的 `run` 不再被误判为 execute 子命令关键字
 
 ### `scoreboard objectives remove`
@@ -683,13 +685,13 @@ scoreboard objectives add <objective> <criteria> [<displayName>]
 scoreboard objectives remove <objective>
 ```
 
-- 调试模式格式完整时，先向服务端发送完整命令；执行完成后才在本地删除对应计分项，同时删除它的显示名和所有持有者的分数
+- 服务端路径中格式完整时（调试模式，或普通模式服务端可用时），先向服务端发送完整命令；执行完成后才在本地删除对应计分项，同时删除它的显示名和所有持有者的分数
 - 本地没有该计分项时不修改任何数据，命令返回失败 0（不产生命令错误、不输出警告）
 - 没有同步服务端通道时仍使用本地删除实现；语法高亮与 `objectives add` 一致：`<objective>` 为加粗亮天蓝，`vmr.run` 整体按 objective 着色，内部的 `run` 不会当作 execute 子命令
 
 ### 非 dummy 计分项同步
 
-- 仅在调试服务端模式下启用，且仅当本地记分板至少存在一个准则不为 `dummy` 的计分项时才同步；只有 dummy 计分项时不会发出额外服务端查询
+- 仅在服务端路径中启用（调试模式，或普通模式服务端可用时），且仅当本地记分板至少存在一个准则不为 `dummy` 的计分项时才同步；只有 dummy 计分项时不会发出额外服务端查询
 - 按需刷新：只有当前命令需要读取计分板时才在执行前刷新，不再每条命令都刷新。`ScoreboardReadDetector` 是集中标记点，当前识别：
   - `execute` 的 `if`/`unless`：`score`、`predicate`，以及带 `scores` 过滤器的 `entity`、`as`、`at` 目标选择器；并递归检查 `run` 后的命令
   - `tellraw`/`title` 的 score 文本组件，以及 `interpret` 为 true 的 NBT/storage 文本组件
@@ -701,7 +703,7 @@ scoreboard objectives remove <objective>
 - 虚拟持有者（非上下文实体，例如 `Alice`、`#test`）不会自动变化，不查询也不修改
 - 新增 `mts -us`（`minecraft_test_server -us` 等价）手动执行同一读取流程；后台读取完成后在 UI 线程统一写入实体和分数，只有 dummy 计分项或没有计分项时不请求并提示没有可更新项
 - 扩展方式：新增会读取计分板的命令时实现 `ScoreboardReadDetector.Rule` 并调用 `ScoreboardReadDetector.register(...)`；选择器、谓词、数值提供器和文本组件分别在 `TargetSelector.usesScoreboard`、`PredicateEvaluator.usesScoreboard`、`NumericProviderEvaluator.usesScoreboard`、`TextComponentEvaluator.usesScoreboard` 中登记
-- 查询超时或通信失败会把当前命令标记为同步错误；普通模拟或没有同步服务端通道时不受影响
+- 查询超时或通信失败会把当前命令标记为同步错误；没有同步服务端通道（本地模拟）时不受影响
 
 ### `scoreboard players set`
 
@@ -949,6 +951,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 普通模式 `C-c C-r` 在 Minecraft 服务端可用时改为异步启动服务端并走与调试相同的镜像路径：按调试流程冻结游戏、同步 gamerule、加载实体快照，使用 `ServerCommandMirror` 执行非 dummy 计分板按需同步、`tellraw` 先发送再输出格式化文本、`tag`/目标删除服务端优先等逻辑，完成后停止并清理服务端，输出仍使用普通 `RedTrace simulation run` 报告格式。服务端未安装、启动失败或后台模拟异常时回退本地同步模拟并在 echo area 说明原因；启动/运行期间拒绝再次运行、进入调试模式和文本编辑。调试模式无论是否单步、无论是否设置断点，都使用同一服务端镜像路径。
 - `tellraw` 在调试服务端模式下改为先向服务端发送待执行的完整命令，再以 INFO 级时间戳输出本地模拟的格式化文本，保留原有的颜色、粗体、斜体等样式和服务端反馈不参与本地文本生成的规则；服务端发送失败时不输出模拟文本并报告同步错误。
 - 非 dummy 计分项在调试服务端模式下改为按需同步：仅在命令需要读取计分板时、执行前刷新实体并补回玩家类型，再对上下文中每个实体 UUID 和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`；成功时写回分数，服务端明确未赋分、目标不存在、实体不存在或没有反馈时清除该实体旧记录，未知非空反馈保持原值，虚拟持有者保持不变。只有 dummy 计分项时不发出同步查询；新增 `mts -us` / `minecraft_test_server -us` 手动执行同一读取流程并在后台读取后统一写回。新增 `ScoreboardReadDetector.Rule` 注册接口和集中检测类，选择器、谓词、数值提供器、文本组件各自提供 `usesScoreboard` 标记；只有 `dummy` 计分项时 `-us` 不发请求。
 - 修复调试暂停行的函数名高亮下划线向右延伸到行尾的问题：在函数名样式与普通暂停行样式切换时先重置终端属性，再重新设置暂停行背景和文字颜色。
