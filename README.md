@@ -501,6 +501,8 @@ tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
 
 `tellraw` 的语法是目标选择器加一个 JSON 文本组件；目标选择器会解析实体列表并确定接收者，匹配不到目标时该命令返回失败 0 并输出警告，成功返回匹配的接收者数量。RedTrace 只输出一次可见文本与可呈现的样式，不模拟逐接收者独立的消息；组件中的 `text`、`extra` 与 `children`（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，**不再添加 `[聊天]` 前缀**（批处理 CLI 和编辑器 `*RedTrace Output*` 输出窗口均如此）。
 
+在调试服务端模式下，先按执行顺序把待执行的完整 `tellraw` 命令发送给服务端（不等待控制台反馈），再用 INFO 级时间戳输出本地模拟的可见文本与颜色、粗体、斜体等样式；服务端反馈不参与本地文本的生成。若服务端发送失败，则不输出模拟文本并报告同步错误；发送成功后若本地解析失败，仍按普通命令错误处理。
+
 当前支持的文本组件（同时接受传统字段形式和带 `type` 的写法）：
 
 - `text`：字符串、数字、布尔值或嵌套组件；`extra` / `children` 在主体后按顺序递归拼接。根组件可以是字符串、数字、布尔值、数组或对象。
@@ -947,6 +949,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- `tellraw` 在调试服务端模式下改为先向服务端发送待执行的完整命令，再以 INFO 级时间戳输出本地模拟的格式化文本，保留原有的颜色、粗体、斜体等样式和服务端反馈不参与本地文本生成的规则；服务端发送失败时不输出模拟文本并报告同步错误。
 - 非 dummy 计分项在调试服务端模式下改为按需同步：仅在命令需要读取计分板时、执行前刷新实体并补回玩家类型，再对上下文中每个实体 UUID 和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`；成功时写回分数，服务端明确未赋分、目标不存在、实体不存在或没有反馈时清除该实体旧记录，未知非空反馈保持原值，虚拟持有者保持不变。只有 dummy 计分项时不发出同步查询；新增 `mts -us` / `minecraft_test_server -us` 手动执行同一读取流程并在后台读取后统一写回。新增 `ScoreboardReadDetector.Rule` 注册接口和集中检测类，选择器、谓词、数值提供器、文本组件各自提供 `usesScoreboard` 标记；只有 `dummy` 计分项时 `-us` 不发请求。
 - 修复调试暂停行的函数名高亮下划线向右延伸到行尾的问题：在函数名样式与普通暂停行样式切换时先重置终端属性，再重新设置暂停行背景和文字颜色。
 - `scoreboard objectives remove <objective>` 在调试服务端模式下改为先发送完整命令，再删除本地计分项及其显示名和分数；本地目标不存在时不做任何修改并返回失败 0（不报错）。没有同步服务端通道时保留本地实现；该命令的 `<objective>` 新增与 `objectives add` 相同的语法高亮。
@@ -957,7 +960,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 - 调试模式的 `M-x mts` / `M-x minecraft_test_server` 改为在同一个 `M-x` 输入中携带参数，不再二次打开提示：单独输入显示用法；`-c "..."` 经后台串行线程执行服务端命令（`\"` 转义双引号、`\\` 转义反斜杠）；`-ue`（update_entity）重新执行 `execute as @e run data get entity @s` 并刷新游戏上下文的实体列表，结果包括玩家；启动实体快照与 `-ue` 共用实体查询和玩家 UUID 补全查询。
 - 修复从 Minecraft 服务端刷新实体后 `@a`/`@p`/`@r` 找不到玩家的问题：`/data get entity` 不返回 `id`，RedTrace 现在会在启动快照和 `-ue` 发现缺少 `id` 的实体时追加 `execute as @a run data get entity @s UUID`，仅按 UUID 给玩家补上 `id:"minecraft:player"`；`@e` 仍匹配所有实体，其他缺少 `id` 的实体不会被当作玩家。
 - 调试启动的 Minecraft 服务端现在始终写入 `online-mode=false`（正版验证关闭）、`white-list=false` 和 `enforce-whitelist=false`（白名单关闭，保证服务端可以直接进入；已有对应值会被覆盖），并在日志出现 `Done ...! For help` 后自动执行 `tick freeze`（等价 `/tick freeze`），与随后同步的 gamerule 设置全部完成后把 mode line 状态灯变为绿色。
-- 调试模式把本地模拟实际执行成功的最终命令按执行顺序逐条发送到服务端：包括 `say`/`tellraw`/`title`/`tag`/`data`/`scoreboard`/`gamerule` 等命令、函数体内命令、`execute ... run` 和 `return run` 中的内层命令，以及宏函数替换参数后的展开结果；`execute`、`function`、`return` 只作为本地调度容器，不会重复发送。启动服务端时仍在 `tick freeze` 后按当前游戏上下文逐条发送全部 58 条 `gamerule <规则> <值>`，这些启动命令完成并进入 `RUNNING` 后，模拟命令才会按顺序写入；本地失败或条件不成立的命令不发送。新增 `MinecraftServerCommandConsole.send(String)` 串行发送接口、`MinecraftServerLifecycle.setReadyCommands(List<String>)` 与 `DebugSession.Builder.serverCommandMirror(...)`；镜像失败会作为命令错误上报。`execute` 在此前有镜像发送时会等待其反馈排空，避免输出串扰。
+- 调试模式把本地模拟实际执行成功的最终命令按执行顺序逐条发送到服务端：包括 `say`/`tellraw`/`title`/`tag`/`data`/`scoreboard`/`gamerule` 等命令、函数体内命令、`execute ... run` 和 `return run` 中的内层命令，以及宏函数替换参数后的展开结果；`execute`、`function`、`return` 只作为本地调度容器，不会重复发送。启动服务端时仍在 `tick freeze` 后按当前游戏上下文逐条发送全部 58 条 `gamerule <规则> <值>`，这些启动命令完成并进入 `RUNNING` 后，模拟命令才会按顺序写入；本地失败或条件不成立的命令不发送（`tellraw` 例外：它在本地模拟前先发送，发送成功后本地解析或模拟失败仍按命令错误处理）。新增 `MinecraftServerCommandConsole.send(String)` 串行发送接口、`MinecraftServerLifecycle.setReadyCommands(List<String>)` 与 `DebugSession.Builder.serverCommandMirror(...)`；镜像失败会作为命令错误上报。`execute` 在此前有镜像发送时会等待其反馈排空，避免输出串扰。
 - 调试启动新增服务端实体快照：服务端就绪后执行 `execute as @e run data get entity @s`，把每个实体的 NBT 解析为 `NbtCompound` 并替换游戏上下文 `entities`；调试会话等待快照写入后才开始。调试树实体节点优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标；新增 `MinecraftServerLifecycle.setReadyOutputListener(Consumer<MinecraftServerCommandOutput>)` 接收整批就绪命令输出。启动前会清理 `world`，因此快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，玩家类型通过后续的 UUID 查询补全。
 - 根据真实 Minecraft 26.3 服务端验证，移除已不在命令规则表中的 `max_minecart_speed`：`GameRules` 默认表、调试树和中英文文档中的 59 条规则同步更新为 58 条；当前 58 条规则均已验证可被 26.3 服务端接受。
 - 新增 Minecraft 服务器控制台命令接口：`MinecraftServerProcess`（以及 `MinecraftServerLifecycle`）实现 `MinecraftServerCommandConsole`，可串行执行 `tick freeze` 等控制台命令并返回 `MinecraftServerCommandOutput`（`command`、`lines`、`timedOut`、`text()`、`hasOutput()`）；收集 `System chat:` 文本反馈，支持默认 5 秒或自定义超时，不包含结构化命令返回码。

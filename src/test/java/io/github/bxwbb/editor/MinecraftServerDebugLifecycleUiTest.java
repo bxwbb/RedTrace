@@ -6,6 +6,8 @@ import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleValue;
 import io.github.bxwbb.simulate.GameRules;
+import io.github.bxwbb.simulate.FormattedText;
+import io.github.bxwbb.simulate.SimulationOutputLevel;
 import io.github.bxwbb.storage.NbtString;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -392,6 +395,58 @@ class MinecraftServerDebugLifecycleUiTest {
                             && id.value().equals("minecraft:player")
                             && entity.toSnbt().contains("playerGameType")),
                     "启动快照应通过玩家 UUID 查询补回 player 类型");
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugTellrawSendsToServerAndLogsFormattedSimulatedTextAtInfoLevel() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            String command = "tellraw @a {\"text\":\"Hello \",\"color\":\"gold\","
+                    + "\"extra\":[{\"text\":\"World\",\"bold\":true}]}";
+            Path file = write("tellraw-debug.mcfunction", command + "\n");
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.readyOutputLines = List.of(
+                    "Steve has the following entity data: {id:\"minecraft:player\","
+                            + "Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}");
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertEquals(List.of(command), server.sentCommands);
+            assertTrue(server.executedCommands.isEmpty(),
+                    "tellraw 应发送到服务端，不应等待可能不存在的控制台反馈");
+            EditorBuffer report = null;
+            for (EditorWindow window : session.windows()) {
+                if (window.buffer().displayName().equals("*RedTrace Output*")) {
+                    report = window.buffer();
+                    break;
+                }
+            }
+            assertNotNull(report);
+            int lineIndex = -1;
+            for (int i = 0; i < report.lineCount(); i++) {
+                if (report.line(i).contains("Hello World")) {
+                    lineIndex = i;
+                    break;
+                }
+            }
+            assertTrue(lineIndex >= 0, "调试输出应包含模拟的 tellraw 文本");
+            FormattedText line = report.formattedLine(lineIndex);
+            assertNotNull(line);
+            assertEquals(Integer.valueOf(SimulationOutputLevel.INFO.backgroundColor()),
+                    line.styleAt(0).bgRgb(), "tellraw 模拟输出应使用信息级时间戳");
+            assertEquals(Integer.valueOf(0xFFAA00),
+                    line.styleAt(line.plain().indexOf("Hello")).rgb());
+            assertTrue(line.styleAt(line.plain().indexOf("World")).bold());
+            assertTrue(session.message().startsWith("Debug simulation finished"),
+                    session.message());
         } finally {
             EditorLocalization.restore(snapshot);
         }

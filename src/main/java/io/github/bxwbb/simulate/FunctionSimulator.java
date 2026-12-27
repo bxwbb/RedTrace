@@ -375,6 +375,17 @@ public final class FunctionSimulator {
                 }
             }
         }
+        if (command.com_tellraw() != null) {
+            // tellraw 没有需要回读的服务端结果；先按顺序发送完整命令，再用本地模拟结果输出格式化日志。
+            String serverCommand = originalCommandText(call.command(), command);
+            try {
+                serverCommandMirror.mirror(serverCommand);
+            } catch (IOException exception) {
+                return CommandResult.failure(EditorLocalization.t(
+                        "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+            }
+            return executeTellraw(command.com_tellraw(), call);
+        }
         CommandResult result = dispatchCommand(command, call);
         if (result.success() && result.error() == null
                 && !isCommandContainer(command)) {
@@ -825,8 +836,10 @@ public final class FunctionSimulator {
         if (TargetSelector.isSelector(targets)) {
             targetCount = requireTargets(targets, call).size();
         }
+        FormattedText simulated = TextComponentEvaluator.evaluate(
+                component, context.storage(), context.scoreboard());
         listener.onFormattedTellraw(targets,
-                timestamped(TextComponentEvaluator.evaluate(component, context.storage(), context.scoreboard())),
+                simulated.withTimestamp(context.clock().current(), SimulationOutputLevel.INFO),
                 call.location());
         return CommandResult.success(targetCount);
     }

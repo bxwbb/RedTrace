@@ -88,6 +88,11 @@ class FunctionSimulatorTest {
     }
 
     private Run run(String source, SimulationOptions options) throws IOException {
+        return run(source, options, ServerCommandMirror.NOOP);
+    }
+
+    private Run run(String source, SimulationOptions options, ServerCommandMirror mirror)
+            throws IOException {
         Path directory = Files.createTempDirectory(tempDir, "run-");
         Path file = directory.resolve("main.mcfunction");
         Files.writeString(file, source, StandardCharsets.UTF_8);
@@ -95,7 +100,7 @@ class FunctionSimulatorTest {
         context.entities(List.of((NbtCompound) SnbtParser.parse(
                 "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}")));
         Recorder recorder = new Recorder();
-        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder, options);
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder, options, mirror);
         CommandResult result = simulator.run();
         return new Run(context, simulator, recorder, result);
     }
@@ -1347,6 +1352,90 @@ class FunctionSimulatorTest {
                 "[typed]",
                 "1 | 2"), run.recorder().says);
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void tellrawSendsToServerBeforeLoggingInfoLevelFormattedSimulationText() throws IOException {
+        Path file = Files.createTempFile(tempDir, "tellraw-order-", ".mcfunction");
+        Files.writeString(file, "tellraw @a {\"text\":\"Hello \",\"color\":\"gold\","
+                + "\"extra\":[{\"text\":\"World\",\"bold\":true}]}\n", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of((NbtCompound) SnbtParser.parse(
+                "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}")));
+        List<String> events = new ArrayList<>();
+        List<FormattedText> outputs = new ArrayList<>();
+        List<CommandResult> results = new ArrayList<>();
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+                events.add("send:" + command);
+            }
+        };
+        SimulationListener listener = new SimulationListener() {
+            @Override
+            public void onFormattedTellraw(String targets, FormattedText message,
+                                           SourceLocation location) {
+                outputs.add(message);
+                events.add("log:" + message.plain());
+            }
+
+            @Override
+            public void afterCommand(CommandCall call, CommandResult result) {
+                results.add(result);
+            }
+        };
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, listener,
+                SimulationOptions.defaults(), mirror);
+
+        simulator.run();
+
+        assertEquals(2, events.size(), events.toString());
+        assertTrue(events.get(0).startsWith("send:tellraw @a "), events.toString());
+        assertEquals("log:[0:0:0#0] Hello World", events.get(1));
+        FormattedText output = outputs.getFirst();
+        assertEquals(Integer.valueOf(SimulationOutputLevel.INFO.backgroundColor()),
+                output.styleAt(0).bgRgb(), "tellraw 输出时间戳应使用信息级蓝色背景");
+        assertEquals(Integer.valueOf(0xFFAA00),
+                output.styleAt(output.plain().indexOf("Hello")).rgb());
+        assertTrue(output.styleAt(output.plain().indexOf("World")).bold());
+        assertTrue(results.getFirst().success());
+    }
+
+    @Test
+    void tellrawServerSendFailureSkipsSimulatedLog() throws IOException {
+        Path file = Files.createTempFile(tempDir, "tellraw-failure-", ".mcfunction");
+        Files.writeString(file, "tellraw @a {\"text\":\"never logged\"}\n", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        List<String> events = new ArrayList<>();
+        List<CommandResult> results = new ArrayList<>();
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) throws IOException {
+                events.add("send");
+                throw new IOException("server offline");
+            }
+        };
+        SimulationListener listener = new SimulationListener() {
+            @Override
+            public void onFormattedTellraw(String targets, FormattedText message,
+                                           SourceLocation location) {
+                events.add("log");
+            }
+
+            @Override
+            public void afterCommand(CommandCall call, CommandResult result) {
+                results.add(result);
+            }
+        };
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, listener,
+                SimulationOptions.defaults(), mirror);
+
+        simulator.run();
+
+        assertEquals(List.of("send"), events);
+        assertFalse(results.getFirst().success());
+        assertTrue(results.getFirst().error().contains("server offline"),
+                results.getFirst().error());
     }
 
     @Test
