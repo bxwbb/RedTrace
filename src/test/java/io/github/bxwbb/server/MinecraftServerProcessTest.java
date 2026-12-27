@@ -15,6 +15,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -120,6 +122,58 @@ class MinecraftServerProcessTest {
         assertTrue(notices.getFirst().contains("exit code 7"), notices.toString());
         assertTrue(notices.getFirst().contains("Preparing spawn area"), notices.toString());
         assertTrue(server.status() == MinecraftServerStatus.STOPPED);
+    }
+
+    @Test
+    void consoleCommandsReturnFeedbackAndAcceptOptionalLeadingSlash() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 500, 200);
+        server.start(tempDir, settings());
+        assertThrows(IOException.class, () -> server.execute("tick freeze", 100),
+                "commands must wait until the server is ready");
+        launcher.process.sayReady();
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+        launcher.process.commandResponses.put("tick freeze", "The game is frozen");
+        launcher.process.commandResponses.put("help", "Line one\nLine two");
+
+        MinecraftServerCommandOutput output = server.execute("/tick freeze", 2_500);
+        assertEquals("tick freeze", output.command());
+        assertEquals(List.of("The game is frozen"), output.lines());
+        assertEquals("The game is frozen", output.text());
+        assertFalse(output.timedOut());
+        assertTrue(output.hasOutput());
+
+        MinecraftServerCommandOutput multiline = server.execute("help", 2_500);
+        assertEquals("help", multiline.command());
+        assertEquals(List.of("Line one", "Line two"), multiline.lines());
+        assertEquals("Line one\nLine two", multiline.text());
+        assertFalse(multiline.timedOut());
+        server.stop();
+    }
+
+    @Test
+    void consoleCommandTimesOutWithoutFeedbackAndRejectsInvalidInput() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 500, 200);
+        server.start(tempDir, settings());
+        launcher.process.sayReady();
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+
+        MinecraftServerCommandOutput empty = server.execute("save-all", 120);
+        assertEquals("save-all", empty.command());
+        assertTrue(empty.timedOut());
+        assertFalse(empty.hasOutput());
+        assertEquals("", empty.text());
+        assertThrows(IllegalArgumentException.class, () -> server.execute("say hi\nstop", 100));
+        assertThrows(IllegalArgumentException.class, () -> server.execute("   ", 100));
+        assertThrows(IllegalArgumentException.class, () -> server.execute("tick freeze", 0));
+
+        launcher.process.commandResponses.put("tick freeze", "The game is frozen");
+        assertFalse(server.execute("tick freeze", 2_000).timedOut(),
+                "a timed-out command must not poison the next exchange");
+        server.stop();
     }
 
     @Test
@@ -326,6 +380,7 @@ class MinecraftServerProcessTest {
         private final PipedInputStream stdoutReader;
         private final CountDownLatch exited = new CountDownLatch(1);
         private final AtomicInteger code = new AtomicInteger(-1);
+        final Map<String, String> commandResponses = new ConcurrentHashMap<>();
         final AtomicInteger stopCommands = new AtomicInteger();
         final AtomicInteger destroyed = new AtomicInteger();
         volatile boolean ignoreStop;
@@ -349,6 +404,13 @@ class MinecraftServerProcessTest {
                         stopCommands.incrementAndGet();
                         if (!ignoreStop) {
                             exit(0);
+                        }
+                        continue;
+                    }
+                    String response = commandResponses.get(line.strip());
+                    if (response != null) {
+                        for (String responseLine : response.split("\n", -1)) {
+                            writeLine("[00:00:00] [Server thread/INFO]: System chat: " + responseLine);
                         }
                     }
                 }

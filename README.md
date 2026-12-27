@@ -192,6 +192,23 @@ language=zh_cn
 
 调试正常结束、取消、重新运行、退出调试模式或退出程序时，RedTrace 会向服务器控制台发送 `stop` 并等待进程退出；超时则依次调用普通终止和强制终止。只有进程退出后才会递归删除 `world`、`logs`、`libraries`、`versions`、缓存等本次或上次调试生成的运行文件，保留 `server.jar`、`eula.txt`、`server.properties` 和下载校验标记 `server.jar.sha1`。`server.properties` 中除 `server-ip` / `server-port` 外的其他属性、注释和顺序会保留；除这些保留文件外，不要在 `minecraft-server/26.3` 中放置需要跨调试保留的自定义文件。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始，原因会显示在 `*RedTrace Output*` 和 echo area。官方服务端 jar 不随本项目分发，由用户在同意 EULA 后从 Mojang 官方地址下载。
 
+### Minecraft 服务器控制台命令 API
+
+`MinecraftServerProcess` 实现 `MinecraftServerLifecycle` 和 `MinecraftServerCommandConsole`，可向已经启动并处于 `RUNNING` 状态的服务端发送命令，读取控制台输出的文本反馈：
+
+```java
+MinecraftServerProcess server = new MinecraftServerProcess(err -> System.err.println(err));
+// server.start(...)，等待 server.status() 变为 RUNNING
+MinecraftServerCommandOutput output = server.execute("tick freeze");
+System.out.println(output.text());   // The game is frozen
+```
+
+- `execute(String)` 默认等待 5 秒；`execute(String, long timeoutMillis)` 可自定义超时。
+- 命令可以带或不带开头的 `/`；命令串行发送，一次只执行一条。
+- `MinecraftServerCommandOutput` 包含规范化后的 `command`、不可变的 `lines`、`timedOut`，以及 `text()`（按行拼接）和 `hasOutput()`。
+- 只收集服务端日志中 `System chat:` 后面的文本反馈；它不包含 Minecraft 内部的命令返回码。
+- 没有文本反馈的命令会等待到超时，返回空输出并设置 `timedOut=true`；有反馈的命令在最后一条反馈后的短暂静默后返回。多行反馈会合并到 `lines`。
+
 ### 函数超链接
 
 - `.mcfunction` 中可跳转的函数名（直接 `function`、`execute ... run function`、`return run function`、`if/unless function` 等语法高亮标记的函数名/`#标签`）以亮青色加下划线显示；暂停行上的函数名同样加下划线
@@ -868,6 +885,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 新增 Minecraft 服务器控制台命令接口：`MinecraftServerProcess`（以及 `MinecraftServerLifecycle`）实现 `MinecraftServerCommandConsole`，可串行执行 `tick freeze` 等控制台命令并返回 `MinecraftServerCommandOutput`（`command`、`lines`、`timedOut`、`text()`、`hasOutput()`）；收集 `System chat:` 文本反馈，支持默认 5 秒或自定义超时，不包含结构化命令返回码。
 - 新增 Emacs 设置“跳过无法解析的行”（`RedTrace.ini` 的 `skip_unparsable_lines`，默认关闭）：开启后普通模拟和调试会跳过语法无法解析的物理行，保留原始行号并继续执行其余行，便于逐步补齐命令支持；解析成功但执行时返回错误的命令仍按错误处理。README 补充架构前提：所有纯数据组件（`storage`、`scoreboard` 等）和纯客户端输出组件（`say`、`tellraw`、`title` 等）由 RedTrace 模拟，实体、方块等真实世界状态由真实 Minecraft 服务器模拟。
 - 增强 Minecraft 服务器 Java 自动检测：除 `JAVA_HOME` / `PATH` 外，还扫描 `JDK_HOME` / `JRE_HOME`、Windows Java/Adoptium/Microsoft/Azul/BellSoft 等注册表项、Mojang 启动器 `runtime`、常见 JDK 厂商安装目录以及 `.jdks`、`.gradle/jdks`、SDKMAN、Scoop 等用户目录；优先读取 JDK 的 `release` 文件（缺失时执行 `java -version`）筛选 Java 25+，未找到时不缓存空结果。
 - 修复 CI 暴露的测试环境依赖：CLI 帮助测试改用临时 `RedTrace.ini` 固定中文并隔离配置目录，报告窗口测试按内容定位聊天行，避免受系统默认语言和 Windows 临时路径换行影响。

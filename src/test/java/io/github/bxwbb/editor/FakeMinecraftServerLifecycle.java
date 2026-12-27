@@ -1,11 +1,14 @@
 package io.github.bxwbb.editor;
 
 import io.github.bxwbb.server.MinecraftServerLifecycle;
+import io.github.bxwbb.server.MinecraftServerCommandConsole;
+import io.github.bxwbb.server.MinecraftServerCommandOutput;
 import io.github.bxwbb.server.MinecraftServerSettings;
 import io.github.bxwbb.server.MinecraftServerStatus;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
 /** 编辑器测试用的 Minecraft 生命周期替身；不启动任何真实进程。 */
 final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
@@ -51,6 +54,16 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     @Override
     public MinecraftServerStatus status() {
         return status;
+    }
+
+    @Override
+    public MinecraftServerCommandOutput execute(String command) throws IOException {
+        return execute(command, MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS);
+    }
+
+    @Override
+    public MinecraftServerCommandOutput execute(String command, long timeoutMillis) throws IOException {
+        return new MinecraftServerCommandOutput(command, List.of(), false);
     }
 
     void setStatus(MinecraftServerStatus value) {

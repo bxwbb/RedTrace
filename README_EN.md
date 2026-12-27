@@ -133,6 +133,23 @@ Configuration keys are `mc_server_ip`, `mc_server_port`, `mc_server_java`, `mc_s
 
 When debugging finishes, is cancelled, is restarted, or leaves debug mode/program, RedTrace sends `stop` to the server console and waits for exit, then falls back from normal destruction to forced termination if needed. Only after the process exits does it recursively remove runtime files such as `world`, `logs`, `libraries`, `versions` and caches, preserving `server.jar`, `eula.txt`, `server.properties` and the `server.jar.sha1` verification marker. Other properties, comments and their order in `server.properties` are retained; do not place files that must survive across debug runs in `minecraft-server/26.3` other than these preserved files. If the server is not installed, the EULA is not accepted, Java is unavailable or the server process cannot be created, the debug run does not start and the reason is shown in `*RedTrace Output*` and the echo area. The official server jar is not redistributed with RedTrace and is downloaded from Mojang only after the user accepts the EULA.
 
+### Minecraft server console command API
+
+`MinecraftServerProcess` implements both `MinecraftServerLifecycle` and `MinecraftServerCommandConsole`, allowing commands to be sent to a started server in `RUNNING` state and reading the console text feedback:
+
+```java
+MinecraftServerProcess server = new MinecraftServerProcess(err -> System.err.println(err));
+// server.start(...), then wait until server.status() is RUNNING
+MinecraftServerCommandOutput output = server.execute("tick freeze");
+System.out.println(output.text());   // The game is frozen
+```
+
+- `execute(String)` waits up to 5 seconds; `execute(String, long timeoutMillis)` customizes the timeout.
+- Commands may start with `/` or not; commands are sent one at a time.
+- `MinecraftServerCommandOutput` contains the normalized `command`, immutable `lines`, `timedOut`, plus `text()` (joined lines) and `hasOutput()`.
+- Only text following `System chat:` in the server log is collected; Minecraft’s internal command result integer is not included.
+- A command with no text feedback waits until the timeout, then returns empty output with `timedOut=true`. Commands with feedback return after a short quiet period following the last feedback line; multi-line feedback is preserved in `lines`.
+
 ### Function hyperlinks
 
 - Jumpable function names in `.mcfunction` files (direct `function`, `execute ... run function`, `return run function`, `if/unless function`, and `#tags`) are bright cyan and underlined; function names on paused debug lines are underlined too.
@@ -713,6 +730,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added a Minecraft server console command interface: `MinecraftServerProcess` (and `MinecraftServerLifecycle`) now implement `MinecraftServerCommandConsole`, allowing serial console commands such as `tick freeze` and returning `MinecraftServerCommandOutput` (`command`, `lines`, `timedOut`, `text()`, `hasOutput()`). It collects `System chat:` text feedback, supports the default 5-second timeout or a custom timeout, and does not include the structured command result integer.
 - Added an Emacs setting “Skip unparsable lines” (`skip_unparsable_lines` in `RedTrace.ini`, off by default): when enabled, normal simulation and debugging skip unparsable physical lines, preserve original line numbers and continue with the remaining lines, making incremental command support easier to debug. Commands that parse successfully but fail at execution are still reported as errors. The README also documents the architecture premise: all pure-data components (`storage`, `scoreboard`, etc.) and client-only output components (`say`, `tellraw`, `title`, etc.) are simulated by RedTrace, while entities, blocks and other real-world state are simulated by the real Minecraft server.
 - Strengthened automatic Java detection for the Minecraft server: besides `JAVA_HOME` / `PATH`, RedTrace now scans `JDK_HOME` / `JRE_HOME`, Windows registry entries for JavaSoft/Adoptium/Microsoft/Azul/BellSoft and others, Mojang launcher `runtime` directories, common JDK vendor folders, and user-level locations such as `.jdks`, `.gradle/jdks`, SDKMAN and Scoop. It filters for Java 25+ using each JDK’s `release` file (falling back to `java -version`) and no longer caches an empty result.
 - Fixed test environment dependencies exposed by CI: CLI help tests now pin Chinese through a temporary `RedTrace.ini` and an isolated config directory, and report-window tests locate the chat row by content, so they no longer depend on the system language or Windows temp-path wrapping.

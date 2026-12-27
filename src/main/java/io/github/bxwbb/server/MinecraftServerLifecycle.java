@@ -3,8 +3,8 @@ package io.github.bxwbb.server;
 import java.io.IOException;
 import java.nio.file.Path;
 
-/** 调试会话使用的 Minecraft 服务器进程生命周期。 */
-public interface MinecraftServerLifecycle {
+/** 调试会话使用的 Minecraft 服务器进程生命周期和控制台命令接口。 */
+public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole {
     /** 启动服务器进程；调用成功后进程可能仍在启动，状态从 STARTING 变为 RUNNING。 */
     void start(Path applicationDir, MinecraftServerSettings settings) throws IOException;
 

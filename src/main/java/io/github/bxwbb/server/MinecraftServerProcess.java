@@ -17,7 +17,8 @@ import java.util.regex.Pattern;
 
 /**
  * 为一次调试会话运行 Minecraft 服务端：启动后异步读取日志识别 "Done ..."，
- * 停止时先请求游戏内核按正常流程保存并退出，再强制终止，最后清理运行文件。
+ * 停止时先请求游戏内核按正常流程保存并退出，再强制终止，最后清理运行文件；
+ * 同时通过控制台标准输入/输出提供 {@link MinecraftServerCommandConsole} 命令接口。
  */
 public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     private static final long DEFAULT_STOP_WAIT_MILLIS = 20_000;
@@ -26,10 +27,17 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
             "Done\\s*\\([^)]*\\)!\\s*For help", Pattern.CASE_INSENSITIVE);
     private static final Pattern ANSI = Pattern.compile("\u001B\\[[0-?]*[ -/]*[@-~]");
     private static final int RECENT_OUTPUT_LINES = 12;
+    private static final long COMMAND_OUTPUT_QUIET_MILLIS = 250;
 
     @FunctionalInterface
     interface ProcessLauncher {
         Process start(List<String> command, Path workingDirectory) throws IOException;
+    }
+
+    private static final class CommandExchange {
+        final List<String> lines = new ArrayList<>();
+        long lastOutputNanos;
+        boolean serverExited;
     }
 
     private final Consumer<String> noticeSink;
@@ -37,10 +45,14 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     private final long stopWaitMillis;
     private final long killWaitMillis;
     private final Object lock = new Object();
+    private final Object inputLock = new Object();
+    private final Object commandLock = new Object();
+    private final Object commandSignal = new Object();
     private final ArrayDeque<String> recentOutput = new ArrayDeque<>();
 
     private Process process;
     private Thread monitorThread;
+    private CommandExchange activeCommand;
     private Path serverDirectory;
     private volatile MinecraftServerStatus status = MinecraftServerStatus.STOPPED;
     private volatile boolean stopRequested;
@@ -148,6 +160,16 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                         status = MinecraftServerStatus.RUNNING;
                     }
                 }
+                String consoleOutput = systemChatOutput(cleaned);
+                if (consoleOutput != null) {
+                    synchronized (commandSignal) {
+                        if (activeCommand != null) {
+                            activeCommand.lines.add(consoleOutput);
+                            activeCommand.lastOutputNanos = System.nanoTime();
+                            commandSignal.notifyAll();
+                        }
+                    }
+                }
             }
         } catch (IOException exception) {
             if (!stopRequested) {
@@ -163,26 +185,31 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         }
         String notice = null;
         synchronized (lock) {
-            if (process != running) {
-                return;
+            if (process == running) {
+                boolean wasStoppedByUs = stopRequested;
+                boolean wasReady = ready;
+                String tail = recentTailLocked();
+                process = null;
+                monitorThread = null;
+                status = MinecraftServerStatus.STOPPED;
+                if (!wasStoppedByUs) {
+                    StringBuilder message = new StringBuilder(wasReady
+                            ? "Minecraft server stopped unexpectedly (exit code " + exitCode + ")"
+                            : "Minecraft server exited before it was ready (exit code " + exitCode + ")");
+                    if (readFailure != null && !readFailure.isBlank()) {
+                        message.append("; output error: ").append(readFailure);
+                    }
+                    if (!tail.isEmpty()) {
+                        message.append(": ").append(tail);
+                    }
+                    notice = message.toString();
+                }
             }
-            boolean wasStoppedByUs = stopRequested;
-            boolean wasReady = ready;
-            String tail = recentTailLocked();
-            process = null;
-            monitorThread = null;
-            status = MinecraftServerStatus.STOPPED;
-            if (!wasStoppedByUs) {
-                StringBuilder message = new StringBuilder(wasReady
-                        ? "Minecraft server stopped unexpectedly (exit code " + exitCode + ")"
-                        : "Minecraft server exited before it was ready (exit code " + exitCode + ")");
-                if (readFailure != null && !readFailure.isBlank()) {
-                    message.append("; output error: ").append(readFailure);
-                }
-                if (!tail.isEmpty()) {
-                    message.append(": ").append(tail);
-                }
-                notice = message.toString();
+        }
+        synchronized (commandSignal) {
+            if (activeCommand != null) {
+                activeCommand.serverExited = true;
+                commandSignal.notifyAll();
             }
         }
         if (notice != null) {
@@ -203,6 +230,108 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         return tail.length() > 400 ? tail.substring(tail.length() - 400) : tail;
     }
 
+    private static String systemChatOutput(String line) {
+        String marker = "System chat:";
+        int index = line.indexOf(marker);
+        if (index < 0) {
+            return null;
+        }
+        String output = line.substring(index + marker.length());
+        return output.startsWith(" ") ? output.substring(1) : output;
+    }
+
+    private static String normalizeCommand(String command) {
+        if (command == null) {
+            throw new IllegalArgumentException("command must not be null");
+        }
+        String normalized = command.strip();
+        if (normalized.startsWith("/")) {
+            normalized = normalized.substring(1).strip();
+        }
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("command must not be empty");
+        }
+        if (normalized.indexOf('\n') >= 0 || normalized.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("command must be a single line");
+        }
+        return normalized;
+    }
+
+    @Override
+    public MinecraftServerCommandOutput execute(String command) throws IOException {
+        return execute(command, MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS);
+    }
+
+    @Override
+    public MinecraftServerCommandOutput execute(String command, long timeoutMillis) throws IOException {
+        String normalized = normalizeCommand(command);
+        if (timeoutMillis <= 0) {
+            throw new IllegalArgumentException("timeoutMillis must be positive");
+        }
+        synchronized (commandLock) {
+            Process running;
+            synchronized (lock) {
+                running = process;
+                if (running == null || !running.isAlive()) {
+                    throw new IOException("Minecraft server is not running");
+                }
+                if (status != MinecraftServerStatus.RUNNING) {
+                    throw new IOException("Minecraft server is not ready");
+                }
+            }
+            CommandExchange exchange = new CommandExchange();
+            synchronized (commandSignal) {
+                activeCommand = exchange;
+                exchange.lastOutputNanos = System.nanoTime();
+            }
+            try {
+                synchronized (inputLock) {
+                    OutputStream input = running.getOutputStream();
+                    input.write((normalized + "\n").getBytes(StandardCharsets.UTF_8));
+                    input.flush();
+                }
+                boolean timedOut = false;
+                synchronized (commandSignal) {
+                    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+                    long quietNanos = TimeUnit.MILLISECONDS.toNanos(COMMAND_OUTPUT_QUIET_MILLIS);
+                    while (true) {
+                        long now = System.nanoTime();
+                        if (exchange.serverExited) {
+                            timedOut = exchange.lines.isEmpty();
+                            break;
+                        }
+                        if (now >= deadline) {
+                            timedOut = true;
+                            break;
+                        }
+                        if (!exchange.lines.isEmpty()
+                                && now - exchange.lastOutputNanos >= quietNanos) {
+                            break;
+                        }
+                        long wakeAt = deadline;
+                        if (!exchange.lines.isEmpty()) {
+                            wakeAt = Math.min(wakeAt, exchange.lastOutputNanos + quietNanos);
+                        }
+                        long waitNanos = Math.max(1, wakeAt - now);
+                        commandSignal.wait(TimeUnit.NANOSECONDS.toMillis(waitNanos),
+                                (int) (waitNanos % 1_000_000));
+                    }
+                }
+                return new MinecraftServerCommandOutput(normalized, exchange.lines, timedOut);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while waiting for Minecraft server command output",
+                        exception);
+            } finally {
+                synchronized (commandSignal) {
+                    if (activeCommand == exchange) {
+                        activeCommand = null;
+                    }
+                }
+            }
+        }
+    }
+
     @Override
     public void stop() throws IOException {
         Process running;
@@ -218,9 +347,11 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         }
 
         try {
-            OutputStream input = running.getOutputStream();
-            input.write("stop\n".getBytes(StandardCharsets.US_ASCII));
-            input.flush();
+            synchronized (inputLock) {
+                OutputStream input = running.getOutputStream();
+                input.write("stop\n".getBytes(StandardCharsets.US_ASCII));
+                input.flush();
+            }
         } catch (IOException ignored) {
             // 进程可能已退出；后面的等待和强制终止仍会完成收尾。
         }
