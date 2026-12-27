@@ -102,14 +102,38 @@ final class DebugStorageTree {
         for (int i = 0; i < entityList.size(); i++) {
             String path = ENTITIES_PATH + "/" + i;
             NbtCompound entity = entityList.get(i);
-            String label = "[" + i + "]";
-            if (entity.get("id") instanceof NbtString id) label += " " + id.value();
+            String label = entityLabel(entity, i);
             entities.add(new Node(path, label, TagType.COMPOUND, null, children(path, entity)));
         }
         rootChildren.add(new Node(ENTITIES_PATH, EditorLocalization.t("Entities"), TagType.COMPOUND, null,
                 List.copyOf(entities)));
         return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null,
                 List.copyOf(rootChildren)));
+    }
+
+    /** 实体节点优先用 UUID 命名；缺少 UUID 时退回实体类型名，再缺少时使用列表下标。 */
+    private static String entityLabel(NbtCompound entity, int index) {
+        String uuid = entityUuid(entity);
+        if (uuid != null) {
+            return uuid;
+        }
+        if (entity.get("id") instanceof NbtString id) {
+            return id.value();
+        }
+        return "[" + index + "]";
+    }
+
+    private static String entityUuid(NbtCompound entity) {
+        if (entity.get("UUID") instanceof NbtIntArray uuid && uuid.size() == 4) {
+            long most = ((long) uuid.get(0).value() << 32) | (uuid.get(1).value() & 0xffffffffL);
+            long least = ((long) uuid.get(2).value() << 32) | (uuid.get(3).value() & 0xffffffffL);
+            return new java.util.UUID(most, least).toString();
+        }
+        if (entity.get("UUIDMost") instanceof NbtLong most
+                && entity.get("UUIDLeast") instanceof NbtLong least) {
+            return new java.util.UUID(most.value(), least.value()).toString();
+        }
+        return null;
     }
 
     private static List<Node> storageNodes(NbtStorage storage, String parentPath) {

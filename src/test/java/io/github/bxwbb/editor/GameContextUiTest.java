@@ -28,7 +28,9 @@ class GameContextUiTest {
 
     private static EmacsSession session(Path file) throws IOException {
         EmacsSession session = new EmacsSession(EditorBuffer.open(file));
-        session.setMinecraftServerLifecycle(new FakeMinecraftServerLifecycle());
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session.setMinecraftServerLifecycle(server);
         session.resize(24, 88);
         return session;
     }

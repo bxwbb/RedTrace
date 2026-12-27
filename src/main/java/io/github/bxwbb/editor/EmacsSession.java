@@ -1,6 +1,8 @@
 package io.github.bxwbb.editor;
 
 import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.server.MinecraftServerCommandOutput;
 import io.github.bxwbb.server.MinecraftServerDownloadTask;
 import io.github.bxwbb.server.MinecraftServerInstaller;
 import io.github.bxwbb.server.MinecraftServerLifecycle;
@@ -31,6 +33,8 @@ import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
+import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtTag;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -67,6 +71,7 @@ public final class EmacsSession {
     private static final String READ_ONLY_MESSAGE =
             "Buffer is read-only";
     private static final String DEBUG_SERVER_READY_COMMAND = "/tick freeze";
+    private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
@@ -973,7 +978,7 @@ public final class EmacsSession {
         this.serverLifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
     }
 
-    private void startMinecraftServerForDebug() throws IOException {
+    private void startMinecraftServerForDebug(DebugSession debugSession) throws IOException {
         if (serverDownloadTask != null && serverDownloadTask.active()) {
             throw new IOException(EditorLocalization.t("Minecraft server download is still in progress"));
         }
@@ -981,13 +986,14 @@ public final class EmacsSession {
         MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
             lifecycle.setReadyCommands(debugServerReadyCommands());
+            lifecycle.setReadyOutputListener(output -> startDebugSessionAfterServerReady(debugSession, output));
             lifecycle.start(applicationDir, MinecraftServerSettings.load(applicationDir));
         } catch (IOException | RuntimeException exception) {
             throw new IOException(localizedServerDetail(exception), exception);
         }
     }
 
-    /** 服务器就绪后先冻结，再把当前游戏上下文的全部规则逐条同步到真实服务端。 */
+    /** 服务器就绪后先冻结、同步当前规则，再查询服务端全部实体的 NBT。 */
     private List<String> debugServerReadyCommands() {
         List<String> commands = new ArrayList<>();
         commands.add(DEBUG_SERVER_READY_COMMAND);
@@ -997,7 +1003,47 @@ public final class EmacsSession {
                 commands.add("gamerule " + definition.name() + " " + value);
             }
         }
+        commands.add("execute as @e run data get entity @s");
         return List.copyOf(commands);
+    }
+
+    /**
+     * 服务端就绪命令完成后的回调：先把查询到的全部实体 NBT 写入上下文，再启动调试会话。
+     * 此时调试会话尚未开始执行，避免本地命令与服务端实体快照发生竞态。
+     */
+    private void startDebugSessionAfterServerReady(DebugSession session, MinecraftServerCommandOutput output) {
+        if (session.getState() != DebugState.NEW) {
+            return;
+        }
+        updateGameContextEntitiesFromServer(output);
+        if (session.getState() != DebugState.NEW) {
+            return;
+        }
+        try {
+            session.start();
+        } catch (IllegalStateException ignored) {
+            // 用户可能在实体快照回调期间退出调试并终止了会话。
+        }
+    }
+
+    private void updateGameContextEntitiesFromServer(MinecraftServerCommandOutput output) {
+        List<NbtCompound> entities = new ArrayList<>();
+        for (String line : output.lines()) {
+            int marker = line.indexOf(ENTITY_DATA_MARKER);
+            if (marker < 0) {
+                continue;
+            }
+            String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
+            try {
+                NbtTag parsed = SnbtParser.parse(snbt);
+                if (parsed instanceof NbtCompound entity) {
+                    entities.add(entity);
+                }
+            } catch (RuntimeException ignored) {
+                // 单条 NBT 无法解析时跳过，其余实体仍可填入上下文。
+            }
+        }
+        gameContext.entities(entities);
     }
 
     /** 调试模拟成功执行 scoreboard/gamerule 后同步到真实服务端；服务端未就绪时 send 会等待。 */
@@ -1046,6 +1092,11 @@ public final class EmacsSession {
         String notice;
         while ((notice = minecraftServerNotices.poll()) != null) {
             message = EditorLocalization.t("Minecraft server stopped unexpectedly: %s", notice);
+        }
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (debugSession != null && debugSession.getState() == DebugState.NEW
+                && lifecycle != null && lifecycle.status() == MinecraftServerStatus.STOPPED) {
+            terminateActiveDebugSession(false);
         }
     }
 
@@ -1806,9 +1857,8 @@ public final class EmacsSession {
                     debugBreakpointIds.put(new DebugBreakpointKey(entry.getKey(), lineNumber), breakpoint.id());
                 }
             }
-            startMinecraftServerForDebug();
-            session.start();
-            message = EditorLocalization.t("Debug simulation started; see *RedTrace Output*");
+            message = EditorLocalization.t("Debug simulation waiting for Minecraft server...");
+            startMinecraftServerForDebug(session);
         } catch (RuntimeException | IOException exception) {
             if (debugSession != null) {
                 debugSession.close();
@@ -1891,6 +1941,7 @@ public final class EmacsSession {
             }
             switch (event) {
                 case DebugEvent.Started started -> {
+                    message = EditorLocalization.t("Debug simulation started; see *RedTrace Output*");
                 }
                 case DebugEvent.Resumed resumed -> {
                 }

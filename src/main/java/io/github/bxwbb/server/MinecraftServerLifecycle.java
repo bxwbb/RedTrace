@@ -3,6 +3,7 @@ package io.github.bxwbb.server;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** 调试会话使用的 Minecraft 服务器进程生命周期和控制台命令接口。 */
 public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole {
@@ -23,4 +24,11 @@ public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole 
      * {@code RUNNING} 状态。必须在 {@link #start(Path, MinecraftServerSettings)} 前调用。
      */
     void setReadyCommands(List<String> commands);
+
+    /**
+     * 设置就绪命令文本输出的监听器。监听器在就绪命令发送完成、状态变为 {@code RUNNING} 后调用，
+     * 输出包含本批所有就绪命令的 {@code System chat:} 文本行。必须在
+     * {@link #start(Path, MinecraftServerSettings)} 前调用。
+     */
+    void setReadyOutputListener(Consumer<MinecraftServerCommandOutput> listener);
 }

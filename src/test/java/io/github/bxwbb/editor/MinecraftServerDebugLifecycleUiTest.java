@@ -1,5 +1,6 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.simulate.GameContext;
@@ -82,14 +83,15 @@ class MinecraftServerDebugLifecycleUiTest {
             press(session, 'c', 'd');
             press(session, 'c', 'r');
 
-            assertEquals(GameRules.definitions().size() + 1, server.readyCommands.size());
+            assertEquals(GameRules.definitions().size() + 2, server.readyCommands.size());
             assertEquals("/tick freeze", server.readyCommands.getFirst());
             List<String> expectedRules = new ArrayList<>();
             for (GameRules.Definition definition : GameRules.definitions()) {
                 expectedRules.add("gamerule " + definition.name() + " "
                         + context.gameRule(definition.name()));
             }
-            assertEquals(expectedRules, server.readyCommands.subList(1, server.readyCommands.size()));
+            assertEquals(expectedRules, server.readyCommands.subList(1, expectedRules.size() + 1));
+            assertEquals("execute as @e run data get entity @s", server.readyCommands.getLast());
             assertTrue(server.readyCommands.contains("gamerule keep_inventory true"));
             assertTrue(server.readyCommands.contains("gamerule random_tick_speed 7"));
 
@@ -160,6 +162,7 @@ class MinecraftServerDebugLifecycleUiTest {
             Path file = write("skip-debug.mcfunction",
                     "say before\nsetblock ~ ~ ~ stone\nsay after\n");
             FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
             EmacsSession session = session(file, server);
             assertTrue(session.skipUnparsableLines());
 
@@ -169,6 +172,39 @@ class MinecraftServerDebugLifecycleUiTest {
 
             assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
             assertTrue(session.message().contains("commands=2"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugWaitsForServerReadyAndLoadsEntitySnapshotBeforeStarting() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            Path file = write("entities.mcfunction", "say ready\n");
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOutputLines = List.of(
+                    "\"RT Pig\" has the following entity data: "
+                            + "{Brain: {memories: {}}, UUID: [I; 0, 0, 0, 1], "
+                            + "Tags: [\"rt_probe\"], Pos: [0.5d, 100.5d, 0.5d], attributes: []}");
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+
+            assertEquals(DebugState.NEW, session.debugSession().getState());
+            assertTrue(!session.message().startsWith("Debug simulation finished"), session.message());
+
+            server.ready();
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            GameContext loaded = session.gameContextSnapshot();
+            assertEquals(1, loaded.entities().size());
+            assertTrue(loaded.entities().getFirst().toSnbt().contains("rt_probe"),
+                    loaded.entities().getFirst().toSnbt());
+            assertTrue(loaded.entities().getFirst().toSnbt().contains("100.5d"),
+                    loaded.entities().getFirst().toSnbt());
         } finally {
             EditorLocalization.restore(snapshot);
         }

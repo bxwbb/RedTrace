@@ -43,6 +43,7 @@
     "No file on this line":  "当前行没有文件",
     "Simulation is only supported in .mcfunction files":  "仅支持模拟 .mcfunction 文件",
     "Debug simulation started; see *RedTrace Output*":  "已启动调试模拟，请查看 *RedTrace Output*",
+    "Debug simulation waiting for Minecraft server...":  "调试模拟正在等待 Minecraft 服务端就绪...",
     "Breakpoint cleared at %s:%d":  "已清除断点：%s:%d",
     "Cannot balance windows at current terminal size":  "当前终端尺寸下无法平衡窗口",
     "Modified buffer; really quit? (yes or no) ":  "缓冲区已修改，确定退出？(yes 或 no) ",

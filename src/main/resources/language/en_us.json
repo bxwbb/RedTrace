@@ -42,6 +42,7 @@
     "C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  C-q Exit  C-g Cancel":  "C-c-  C-r Run s Next i Into n Continue C-d Debug l LoadCtx w SaveCtx C-q Exit C-g Cancel",
     "No file on this line":  "No file on this line",
     "Debug simulation started; see *RedTrace Output*":  "Debug simulation started; see *RedTrace Output*",
+    "Debug simulation waiting for Minecraft server...":  "Debug simulation waiting for Minecraft server...",
     "Simulation is only supported in .mcfunction files":  "Simulation is only supported in .mcfunction files",
     "Quit":  "Quit",
     "Breakpoint cleared at %s:%d":  "Breakpoint cleared at %s:%d",

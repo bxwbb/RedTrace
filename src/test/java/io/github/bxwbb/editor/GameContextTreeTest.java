@@ -59,9 +59,34 @@ class GameContextTreeTest {
         DebugStorageTree.Row entities = rows.stream().filter(row -> row.label().equals("Entities"))
                 .findFirst().orElseThrow();
         assertEquals("$/__entities__", entities.path());
-        assertTrue(rows.stream().anyMatch(row -> row.label().equals("[0] minecraft:pig")
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("00000001-0000-0002-0000-000300000004")
                 && row.path().equals("$/__entities__/0")));
         assertTrue(rows.stream().anyMatch(row -> row.label().equals("Pos")
                 && row.path().equals("$/__entities__/0/Pos")));
+    }
+
+    @Test
+    void entityLabelsPreferUuidThenTypeNameThenIndex() {
+        GameContext context = GameContext.blank().withEntities(List.of(
+                (io.github.bxwbb.storage.NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:pig\",UUID:[I;0,0,0,1]}"),
+                (io.github.bxwbb.storage.NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:block_display\"}"),
+                (io.github.bxwbb.storage.NbtCompound) SnbtParser.parse("{Tags:[\"x\"]}")));
+        Set<String> expanded = new HashSet<>(List.of(
+                DebugStorageTree.ROOT_PATH,
+                DebugStorageTree.ENTITIES_PATH,
+                DebugStorageTree.ENTITIES_PATH + "/0",
+                DebugStorageTree.ENTITIES_PATH + "/1",
+                DebugStorageTree.ENTITIES_PATH + "/2"));
+
+        List<DebugStorageTree.Row> rows = DebugStorageTree.from(context).visibleRows(expanded);
+
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("00000000-0000-0000-0000-000000000001")
+                && row.path().equals(DebugStorageTree.ENTITIES_PATH + "/0")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("minecraft:block_display")
+                && row.path().equals(DebugStorageTree.ENTITIES_PATH + "/1")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("[2]")
+                && row.path().equals(DebugStorageTree.ENTITIES_PATH + "/2")));
     }
 }

@@ -220,6 +220,8 @@ class MinecraftServerProcessTest {
         installFakeServer();
         FakeLauncher launcher = new FakeLauncher();
         MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 500, 200);
+        CopyOnWriteArrayList<MinecraftServerCommandOutput> readyOutputs = new CopyOnWriteArrayList<>();
+        server.setReadyOutputListener(readyOutputs::add);
         server.setReadyCommands(List.of(
                 "/tick freeze",
                 "gamerule keep_inventory true",
@@ -241,6 +243,13 @@ class MinecraftServerProcessTest {
                         "gamerule keep_inventory true",
                         "gamerule random_tick_speed 5"),
                 launcher.process.receivedCommands);
+        awaitCondition(() -> !readyOutputs.isEmpty());
+        MinecraftServerCommandOutput readyOutput = readyOutputs.getFirst();
+        assertEquals(List.of(
+                "The game is frozen",
+                "Gamerule keep_inventory is now set to: true",
+                "Gamerule random_tick_speed is now set to: 5"), readyOutput.lines());
+        assertFalse(readyOutput.timedOut());
         server.stop();
     }
 

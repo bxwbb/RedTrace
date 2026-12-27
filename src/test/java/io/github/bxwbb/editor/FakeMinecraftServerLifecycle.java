@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /** 编辑器测试用的 Minecraft 生命周期替身；不启动任何真实进程。 */
 final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
@@ -23,7 +24,9 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     Path startedDirectory;
     MinecraftServerSettings startedSettings;
     List<String> readyCommands = List.of();
+    List<String> readyOutputLines = List.of();
     final List<String> sentCommands = new CopyOnWriteArrayList<>();
+    private Consumer<MinecraftServerCommandOutput> readyOutputListener = ignored -> { };
     private volatile MinecraftServerStatus status = MinecraftServerStatus.STOPPED;
 
     @Override
@@ -35,6 +38,9 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
             throw new IOException(startError);
         }
         status = readyOnStart ? MinecraftServerStatus.RUNNING : MinecraftServerStatus.STARTING;
+        if (readyOnStart) {
+            readyOutputListener.accept(new MinecraftServerCommandOutput("", readyOutputLines, false));
+        }
     }
 
     @Override
@@ -77,6 +83,16 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     @Override
     public void setReadyCommands(List<String> commands) {
         readyCommands = List.copyOf(commands);
+    }
+
+    @Override
+    public void setReadyOutputListener(Consumer<MinecraftServerCommandOutput> listener) {
+        readyOutputListener = listener == null ? ignored -> { } : listener;
+    }
+
+    void ready() {
+        status = MinecraftServerStatus.RUNNING;
+        readyOutputListener.accept(new MinecraftServerCommandOutput("", readyOutputLines, false));
     }
 
     void setStatus(MinecraftServerStatus value) {

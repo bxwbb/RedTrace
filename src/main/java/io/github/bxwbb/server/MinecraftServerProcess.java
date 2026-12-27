@@ -44,6 +44,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     private final Consumer<String> noticeSink;
     private final ProcessLauncher launcher;
     private List<String> readyCommands;
+    private volatile Consumer<MinecraftServerCommandOutput> readyOutputListener = ignored -> { };
     private final long stopWaitMillis;
     private final long killWaitMillis;
     private final Object lock = new Object();
@@ -175,6 +176,11 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         }
     }
 
+    @Override
+    public void setReadyOutputListener(Consumer<MinecraftServerCommandOutput> listener) {
+        readyOutputListener = listener == null ? ignored -> { } : listener;
+    }
+
     private static String resolveJava(String configuredJava) throws IOException {
         String executable = MinecraftServerJava.configuredOrDetected(configuredJava);
         if (executable == null || executable.isBlank()) {
@@ -290,10 +296,12 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
             }
             commands = readyCommands;
         }
+        MinecraftServerCommandOutput output = new MinecraftServerCommandOutput("", List.of(), false);
+        boolean notifyListener = false;
         synchronized (commandLock) {
             try {
                 if (!commands.isEmpty()) {
-                    executeCommandsInternal(commands, READY_COMMANDS_TIMEOUT_MILLIS, false);
+                    output = executeCommandsInternal(commands, READY_COMMANDS_TIMEOUT_MILLIS, false);
                 }
             } catch (IOException ignored) {
                 // 进程正在退出或输入流关闭时由 monitor 的退出路径统一报告。
@@ -301,8 +309,16 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
             synchronized (lock) {
                 if (process == running && ready && !stopRequested) {
                     status = MinecraftServerStatus.RUNNING;
+                    notifyListener = true;
                     lock.notifyAll();
                 }
+            }
+        }
+        if (notifyListener) {
+            try {
+                readyOutputListener.accept(output);
+            } catch (RuntimeException ignored) {
+                // 就绪监听器失败不能影响服务器生命周期状态；调用方自行处理其解析错误。
             }
         }
     }
