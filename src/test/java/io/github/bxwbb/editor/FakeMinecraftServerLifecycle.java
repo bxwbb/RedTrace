@@ -1,0 +1,59 @@
+package io.github.bxwbb.editor;
+
+import io.github.bxwbb.server.MinecraftServerLifecycle;
+import io.github.bxwbb.server.MinecraftServerSettings;
+import io.github.bxwbb.server.MinecraftServerStatus;
+
+import java.io.IOException;
+import java.nio.file.Path;
+
+/** 编辑器测试用的 Minecraft 生命周期替身；不启动任何真实进程。 */
+final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
+    int startCalls;
+    int stopCalls;
+    int cleanupCalls;
+    boolean readyOnStart;
+    String startError = "";
+    String stopError = "";
+    String cleanupError = "";
+    Path startedDirectory;
+    MinecraftServerSettings startedSettings;
+    private volatile MinecraftServerStatus status = MinecraftServerStatus.STOPPED;
+
+    @Override
+    public void start(Path applicationDir, MinecraftServerSettings settings) throws IOException {
+        startCalls++;
+        startedDirectory = applicationDir;
+        startedSettings = settings;
+        if (!startError.isEmpty()) {
+            throw new IOException(startError);
+        }
+        status = readyOnStart ? MinecraftServerStatus.RUNNING : MinecraftServerStatus.STARTING;
+    }
+
+    @Override
+    public void stop() throws IOException {
+        stopCalls++;
+        if (!stopError.isEmpty()) {
+            throw new IOException(stopError);
+        }
+        status = MinecraftServerStatus.STOPPED;
+    }
+
+    @Override
+    public void cleanupGeneratedFiles() throws IOException {
+        cleanupCalls++;
+        if (!cleanupError.isEmpty()) {
+            throw new IOException(cleanupError);
+        }
+    }
+
+    @Override
+    public MinecraftServerStatus status() {
+        return status;
+    }
+
+    void setStatus(MinecraftServerStatus value) {
+        status = value;
+    }
+}

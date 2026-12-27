@@ -1063,13 +1063,26 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         String access = buffer.isEditable() ? "[RW]" : "[RO]";
         int visualColumn = DisplayWidth.columnAt(buffer.line(window.lineIndex), window.charOffset);
         String right = EditorLocalization.t("%s L%d C%d", position, window.lineIndex + 1, visualColumn)
-                + "  " + access + "  " + SERVER_STATUS_INDICATOR;
+                + "  " + access;
         int leftWidth = DisplayWidth.widthOf(left);
         int rightWidth = DisplayWidth.widthOf(right);
-        if (leftWidth + rightWidth <= columns) {
-            return DisplayWidth.fitWidth(left + " ".repeat(columns - leftWidth - rightWidth) + right, columns);
+        String indicatorSuffix = "  " + SERVER_STATUS_INDICATOR;
+        int suffixWidth = DisplayWidth.widthOf(indicatorSuffix);
+        if (columns <= suffixWidth) {
+            int indicatorWidth = DisplayWidth.widthOf(SERVER_STATUS_INDICATOR);
+            if (columns <= indicatorWidth) {
+                return DisplayWidth.fitWidth(SERVER_STATUS_INDICATOR, columns);
+            }
+            return " ".repeat(columns - indicatorWidth) + SERVER_STATUS_INDICATOR;
         }
-        return DisplayWidth.fitWidth(left + right, columns);
+        int contentColumns = columns - suffixWidth;
+        String content;
+        if (leftWidth + rightWidth <= contentColumns) {
+            content = left + " ".repeat(contentColumns - leftWidth - rightWidth) + right;
+        } else {
+            content = DisplayWidth.fitWidth(left + right, contentColumns);
+        }
+        return DisplayWidth.fitWidth(content, contentColumns) + indicatorSuffix;
     }
 
     private record EchoResult(String text, int cursorColumn) {

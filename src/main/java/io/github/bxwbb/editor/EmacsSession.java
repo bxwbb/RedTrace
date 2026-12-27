@@ -3,6 +3,8 @@ package io.github.bxwbb.editor;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerDownloadTask;
 import io.github.bxwbb.server.MinecraftServerInstaller;
+import io.github.bxwbb.server.MinecraftServerLifecycle;
+import io.github.bxwbb.server.MinecraftServerProcess;
 import io.github.bxwbb.server.MinecraftServerSettings;
 import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.server.ProxyConfig;
@@ -106,6 +108,8 @@ public final class EmacsSession {
     private MinecraftServerDownloadTask serverDownloadTask;
     private String lastServerDownloadMessage = "";
     private MinecraftServerStatus minecraftServerStatus = MinecraftServerStatus.STOPPED;
+    private final ConcurrentLinkedQueue<String> minecraftServerNotices = new ConcurrentLinkedQueue<>();
+    private MinecraftServerLifecycle serverLifecycle;
     private EditorWindow markWindow;
     private EditorBuffer markBuffer;
     private int markLineIndex = -1;
@@ -252,10 +256,11 @@ public final class EmacsSession {
     }
 
     public MinecraftServerStatus minecraftServerStatus() {
-        return minecraftServerStatus;
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        return lifecycle == null ? minecraftServerStatus : lifecycle.status();
     }
 
-    /** 供后续服务器启动/停止代码调用；目前没有入口会把它改成 STARTING/RUNNING。 */
+    /** 手动设置指示灯；仅在尚未接入 Minecraft 服务器进程生命周期时作为回退值。 */
     public void setMinecraftServerStatus(MinecraftServerStatus status) {
         minecraftServerStatus = Objects.requireNonNull(status, "status");
     }
@@ -694,7 +699,11 @@ public final class EmacsSession {
             case "server-download" -> startServerDownload();
             case "back" -> menuBack();
             case "quit" -> {
-                terminateActiveDebugSession(false);
+                String serverError = terminateActiveDebugSession(false);
+                if (!serverError.isEmpty()) {
+                    message = serverError;
+                    return;
+                }
                 quitRequested = true;
                 message = EditorLocalization.t("Quit");
             }
@@ -926,6 +935,75 @@ public final class EmacsSession {
             showStartMenu(StartMenus.SERVER, "server-download");
         }
         message = status;
+    }
+
+    private MinecraftServerLifecycle minecraftServerLifecycle() {
+        if (serverLifecycle == null) {
+            serverLifecycle = new MinecraftServerProcess(minecraftServerNotices::add);
+        }
+        return serverLifecycle;
+    }
+
+    /** 测试替身入口：在首次启动调试前替换 Minecraft 服务器生命周期实现。 */
+    void setMinecraftServerLifecycle(MinecraftServerLifecycle lifecycle) {
+        this.serverLifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
+    }
+
+    private void startMinecraftServerForDebug() throws IOException {
+        if (serverDownloadTask != null && serverDownloadTask.active()) {
+            throw new IOException(EditorLocalization.t("Minecraft server download is still in progress"));
+        }
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        try {
+            minecraftServerLifecycle().start(applicationDir, MinecraftServerSettings.load(applicationDir));
+        } catch (IOException | RuntimeException exception) {
+            throw new IOException(localizedServerDetail(exception), exception);
+        }
+    }
+
+    /** 返回需要追加到 echo area 的错误；成功时返回空串。 */
+    private String stopMinecraftServerForDebug() {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null) {
+            return "";
+        }
+        try {
+            lifecycle.stop();
+        } catch (IOException | RuntimeException exception) {
+            return EditorLocalization.t("Minecraft server failed to stop: %s",
+                    localizedServerDetail(exception));
+        }
+        try {
+            lifecycle.cleanupGeneratedFiles();
+            return "";
+        } catch (IOException | RuntimeException exception) {
+            return EditorLocalization.t("Minecraft server file cleanup failed: %s",
+                    localizedServerDetail(exception));
+        }
+    }
+
+    private static String localizedServerDetail(Throwable exception) {
+        return EditorLocalization.t(detailOf(exception));
+    }
+
+    private static String appendServerError(String base, String serverError) {
+        if (serverError == null || serverError.isEmpty()) {
+            return base;
+        }
+        return base == null || base.isEmpty() ? serverError : base + "; " + serverError;
+    }
+
+    /** 终端循环周期调用：显示后台 Minecraft 服务器意外退出的信息。 */
+    public void tickMinecraftServer() {
+        String notice;
+        while ((notice = minecraftServerNotices.poll()) != null) {
+            message = EditorLocalization.t("Minecraft server stopped unexpectedly: %s", notice);
+        }
+    }
+
+    /** 关闭会话持有的调试会话与 Minecraft 服务器；用于应用退出时的最后清理。 */
+    public void close() {
+        terminateActiveDebugSession(false);
     }
 
     private void startScratchBuffer() {
@@ -1364,7 +1442,11 @@ public final class EmacsSession {
             beginMinibuffer(EditorLocalization.t("Modified buffer; really quit? (yes or no) "),
                     MinibufferAction.CONFIRM_QUIT, "");
         } else {
-            terminateActiveDebugSession(false);
+            String serverError = terminateActiveDebugSession(false);
+            if (!serverError.isEmpty()) {
+                message = serverError;
+                return;
+            }
             quitRequested = true;
             message = EditorLocalization.t("Quit");
         }
@@ -1518,9 +1600,9 @@ public final class EmacsSession {
             message = EditorLocalization.t("Not in debug mode");
             return;
         }
-        terminateActiveDebugSession(true);
+        String serverError = terminateActiveDebugSession(true);
         debugMode = false;
-        message = EditorLocalization.t("Returned to normal mode");
+        message = appendServerError(EditorLocalization.t("Returned to normal mode"), serverError);
     }
 
     /**
@@ -1674,13 +1756,15 @@ public final class EmacsSession {
                     debugBreakpointIds.put(new DebugBreakpointKey(entry.getKey(), lineNumber), breakpoint.id());
                 }
             }
+            startMinecraftServerForDebug();
             session.start();
             message = EditorLocalization.t("Debug simulation started; see *RedTrace Output*");
-        } catch (RuntimeException exception) {
+        } catch (RuntimeException | IOException exception) {
             if (debugSession != null) {
                 debugSession.close();
                 debugSession = null;
             }
+            String serverError = stopMinecraftServerForDebug();
             debugEvents.clear();
             debugBreakpointIds.clear();
             clearDebugHighlight();
@@ -1693,7 +1777,8 @@ public final class EmacsSession {
             addDebugOutputLine(FormattedText.plain("[错误] 调试启动失败：" + debugFatalMessage)
                     .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
             refreshDebugReport();
-            message = EditorLocalization.t("Debug simulation failed to start: %s", debugFatalMessage);
+            message = appendServerError(
+                    EditorLocalization.t("Debug simulation failed to start: %s", debugFatalMessage), serverError);
         }
     }
 
@@ -2254,6 +2339,7 @@ public final class EmacsSession {
     }
 
     private void handleDebugTerminated(TerminationInfo info) {
+        String serverError = stopMinecraftServerForDebug();
         debugExecutedCommands = info.executedCommands();
         debugFailedCommands = info.failedCommands();
         if (info.cancelled()) {
@@ -2278,42 +2364,47 @@ public final class EmacsSession {
         debugBreakpointIds.clear();
         debugSession = null;
         debugReportDirty = true;
+        String completionMessage;
         if ("cancelled".equals(debugPhase)) {
-            message = EditorLocalization.t("Debug simulation cancelled");
+            completionMessage = EditorLocalization.t("Debug simulation cancelled");
         } else if (debugFatalMessage != null) {
-            message = EditorLocalization.t("Debug simulation failed: %s (see *RedTrace Output*)", debugFatalMessage);
+            completionMessage = EditorLocalization.t(
+                    "Debug simulation failed: %s (see *RedTrace Output*)", debugFatalMessage);
         } else if (debugFailedCommands > 0) {
-            message = EditorLocalization.t(
+            completionMessage = EditorLocalization.t(
                     "Debug simulation finished with %d failed command(s); see *RedTrace Output*", debugFailedCommands);
         } else {
-            message = EditorLocalization.t(
+            completionMessage = EditorLocalization.t(
                     "Debug simulation finished: commands=%d; see *RedTrace Output*", debugExecutedCommands);
         }
+        message = appendServerError(completionMessage, serverError);
     }
 
     /** 终止当前调试会话（退出调试模式或重新运行）；forExit=true 时在结果缓冲区标记取消。 */
-    private void terminateActiveDebugSession(boolean forExit) {
-        if (debugSession == null) {
-            return;
+    private String terminateActiveDebugSession(boolean forExit) {
+        boolean hadDebugSession = debugSession != null;
+        if (hadDebugSession) {
+            DebugSession session = debugSession;
+            debugSession = null;
+            session.close();
+            debugEvents.clear();
+            debugBreakpointIds.clear();
+            clearDebugHighlight();
+            clearDebugSummaries();
+            clearDebugStorageTree();
+            restoreDebugSourceWindow();
+            debugSourceWindow = null;
+            debugOriginBuffer = null;
+            debugPackRoot = null;
         }
-        DebugSession session = debugSession;
-        debugSession = null;
-        session.close();
-        debugEvents.clear();
-        debugBreakpointIds.clear();
-        clearDebugHighlight();
-        clearDebugSummaries();
-        clearDebugStorageTree();
-        restoreDebugSourceWindow();
-        debugSourceWindow = null;
-        debugOriginBuffer = null;
-        debugPackRoot = null;
-        if (forExit && outputWindow != null && outputBuffer != null) {
+        String serverError = stopMinecraftServerForDebug();
+        if (forExit && hadDebugSession && outputWindow != null && outputBuffer != null) {
             debugPhase = "cancelled";
             addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消")
                     .withTimestamp(debugClock.current(), SimulationOutputLevel.WARNING));
             refreshDebugReport();
         }
+        return serverError;
     }
 
     /** C-c C-s：从当前暂停行继续，执行下一行并在完成后停在该行（step over）。 */
@@ -3354,7 +3445,11 @@ public final class EmacsSession {
     private void confirmQuit(String input) {
         String answer = input.strip().toLowerCase(java.util.Locale.ROOT);
         if (answer.equals("yes") || answer.equals("y")) {
-            terminateActiveDebugSession(false);
+            String serverError = terminateActiveDebugSession(false);
+            if (!serverError.isEmpty()) {
+                message = serverError;
+                return;
+            }
             quitRequested = true;
             message = EditorLocalization.t("Quit");
         } else {

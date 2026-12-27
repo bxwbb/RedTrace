@@ -53,6 +53,7 @@ public final class EmacsTerminal {
                 session.processDebugEvents();
                 session.tickHover(System.currentTimeMillis());
                 session.tickServerDownload();
+                session.tickMinecraftServer();
                 Size size = terminal.getSize();
                 int rows = size.getRows() > 0 ? size.getRows() : 24;
                 int columns = size.getColumns() > 0 ? size.getColumns() : 80;
@@ -70,21 +71,25 @@ public final class EmacsTerminal {
 
                 KeyEvent key = decoder.poll(100);
                 if (key != null) {
-                    if (key.kind() == KeyEvent.Kind.EOF) {
-                        break;
-                    }
                     session.handleKey(key);
                 }
             }
             return 0;
         } finally {
-            if (alternateScreen) {
-                terminal.puts(InfoCmp.Capability.keypad_local);
-                terminal.puts(InfoCmp.Capability.exit_ca_mode);
-                display.reset();
-                terminal.flush();
+            try {
+                if (alternateScreen) {
+                    terminal.puts(InfoCmp.Capability.keypad_local);
+                    terminal.puts(InfoCmp.Capability.exit_ca_mode);
+                    display.reset();
+                    terminal.flush();
+                }
+            } finally {
+                try {
+                    terminal.setAttributes(originalAttributes);
+                } finally {
+                    session.close();
+                }
             }
-            terminal.setAttributes(originalAttributes);
         }
     }
 }

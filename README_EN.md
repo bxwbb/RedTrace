@@ -47,7 +47,7 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 
 [ConsoleMain.java](src/main/java/io/github/bxwbb/cli/ConsoleMain.java) opens a multi-window editor in a single terminal. The mode line is at the bottom of each window and the globally shared echo area/minibuffer is the last terminal row.
 
-Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. These badge texts come from the language files; Chinese displays `-- 普通模式 --`, `-- 调试模式 --`, and `-- 目录模式 --` with the same colors. At the far right of the mode line, `▣` indicates Minecraft server status: gray = stopped, yellow = starting, green = running. Server launch logic is not implemented yet, so it remains gray; future launch code updates it through `MinecraftServerStatus`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
+Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. These badge texts come from the language files; Chinese displays `-- 普通模式 --`, `-- 调试模式 --`, and `-- 目录模式 --` with the same colors. At the far right of the mode line, `▣` indicates Minecraft server status: gray = stopped, yellow = starting, green = running. The indicator follows the debug-owned server lifecycle: yellow while the process starts, green once the server log reports `Done ...! For help`, and gray after it stops; the indicator is kept at the far right even in narrow windows. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
 java -jar build\libs\RedTrace-1.2.2-cli-all.jar examples\hello.mcfunction
@@ -104,7 +104,7 @@ To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.j
 
 ### Minecraft server settings
 
-The startup menu’s `Settings... → Minecraft server...` configures parameters for the future debug server and stores them in `RedTrace.ini`:
+The startup menu’s `Settings... → Minecraft server...` configures the Minecraft server automatically started for debugging and stores the settings in `RedTrace.ini`:
 
 - server IP/host (default `127.0.0.1`) and port (default `25565`);
 - Java 25 executable path; when empty, `JAVA_HOME` / `PATH` is searched for Java 25+. Minecraft 26.3’s official server requires Java 25 even though RedTrace itself uses Java 21;
@@ -112,7 +112,9 @@ The startup menu’s `Settings... → Minecraft server...` configures parameters
 - EULA: not accepted by default; selecting it requires an explicit `yes` or `no`. Only acceptance writes `minecraft-server/26.3/eula.txt` with `eula=true`; declining writes `eula=false`. Official agreement: <https://aka.ms/MinecraftEULA>;
 - “Download and verify Minecraft 26.3 server”: requires EULA acceptance; resolves 26.3 from Mojang’s official version manifest, downloads the official `server.jar` (~62.3 MB), verifies its size and Mojang SHA-1, then atomically writes `minecraft-server/26.3/server.jar` plus `server.jar.sha1`. Failures delete the partial file. The download runs on a background thread; the echo area shows metadata/download progress/result and refreshes the menu to “installed and verified” when done.
 
-Configuration keys are `mc_server_ip`, `mc_server_port`, `mc_server_java`, `mc_server_proxy`, and `mc_server_eula`. This stage implements settings, download/verification and the EULA file only; launching the server or connecting over RCON is not implemented yet. The official server jar is not redistributed with RedTrace and is downloaded from Mojang only after the user accepts the EULA.
+Configuration keys are `mc_server_ip`, `mc_server_port`, `mc_server_java`, `mc_server_proxy`, and `mc_server_eula`. Pressing `C-c C-r` in debug mode launches the Minecraft 26.3 server with working directory `minecraft-server/26.3` as `java -jar server.jar nogui`: the verified `server.jar` must be installed, the EULA must be accepted, and Java 25 must be available. Before launching, RedTrace removes any leftover runtime files; after launch, the mode-line `▣` is yellow until the server log reports `Done ...! For help`, then turns green.
+
+When debugging finishes, is cancelled, is restarted, or leaves debug mode/program, RedTrace sends `stop` to the server console and waits for exit, then falls back from normal destruction to forced termination if needed. Only after the process exits does it recursively remove runtime files such as `world`, `logs`, `libraries`, `versions`, `server.properties` and caches, preserving only `server.jar`, `eula.txt` and the `server.jar.sha1` verification marker. Do not place files that must survive across debug runs in `minecraft-server/26.3`. If the server is not installed, the EULA is not accepted, Java is unavailable or the server process cannot be created, the debug run does not start and the reason is shown in `*RedTrace Output*` and the echo area. The official server jar is not redistributed with RedTrace and is downloaded from Mojang only after the user accepts the EULA.
 
 ### Function hyperlinks
 
@@ -149,12 +151,12 @@ Configuration keys are `mc_server_ip`, `mc_server_port`, `mc_server_java`, `mc_s
 | `C-y` | Yank the most recently copied/killed text at point, including multi-line text (falls back to system clipboard when the kill ring is empty) |
 | `C-g` | Cancel the mark or leave the current prefix/minibuffer |
 | `M-x` | Open the bottom `M-x ` command minibuffer: enter an Emacs command name and press `Enter`; `Tab` completes command names (unique match, common prefix, paginated candidates), `C-p`/`C-n` browse this session's command history, and empty input repeats the last command |
-| `C-c C-r` | Run the saved `.mcfunction` and show output on the right; debug mode runs with breakpoints |
+| `C-c C-r` | Run the saved `.mcfunction` and show output on the right; debug mode runs with breakpoints and starts the Minecraft server |
 | `C-c s` | Step over while paused |
 | `C-c i` | Step into while paused |
 | `C-c C-n` / `C-c n` | Continue to the next breakpoint or completion |
 | `C-c C-d` | Enter debug mode (`-- DEBUG --`) |
-| `C-c C-q` | Leave debug mode and cancel the active debug session |
+| `C-c C-q` | Leave debug mode, cancel the active debug session, then stop and clean up the Minecraft server |
 | `C-f` / `C-b` | Move forward / backward one character |
 | `C-n` / `C-p` | Move down / up a line |
 | `C-a` / `C-e` | Beginning / end of line |
@@ -211,7 +213,7 @@ The main editor currently has no undo/redo, region selection, clipboard operatio
 
 ### Running and stepping
 
-- `C-c C-d` enters debug mode; `C-c C-r` starts the saved `.mcfunction` asynchronously with breakpoints and leaves focus in the source window. Output goes to the read-only `*RedTrace Output*` window on the right.
+- `C-c C-d` enters debug mode; `C-c C-r` starts the saved `.mcfunction` asynchronously with breakpoints and leaves focus in the source window. Output goes to the read-only `*RedTrace Output*` window on the right. It also starts the Minecraft 26.3 server before starting `DebugSession`; if the server is not installed, the EULA is not accepted, Java is unavailable or the server process cannot be created, the debug run does not start. Normal completion, cancellation, restarting, leaving debug mode or quitting stops the server and removes its generated runtime files while preserving `server.jar`, `eula.txt` and `server.jar.sha1`.
 - `C-c C-n` continues to the next breakpoint/completion. The yellow pause arrow, blue highlight and inline summary disappear while running.
 - Ordinary breakpoint/step pauses happen **after** the command executes, so the inline summary describes the command just executed.
 - A breakpoint on a function-invoking line pauses **before** the call, so you can decide whether to enter it.
@@ -686,7 +688,7 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 .\gradlew.bat ciTest
 ```
 
-`test` is the full test entry point; 12 historical UI test classes (45 assertion failures) are currently known to be stale and remain unfixed. CI gates use `ciTest`, which runs the other 39 stable test classes; these historical tests should be brought back into the full gate once repaired.
+`test` is the full test entry point; 12 historical UI test classes (45 assertion failures) are currently known to be stale and remain unfixed. CI gates use `ciTest`, which runs the other 41 stable test classes; these historical tests should be brought back into the full gate once repaired.
 
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
@@ -697,7 +699,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 - Fixed test environment dependencies exposed by CI: CLI help tests now pin Chinese through a temporary `RedTrace.ini` and an isolated config directory, and report-window tests locate the chat row by content, so they no longer depend on the system language or Windows temp-path wrapping.
 - Hardened CI and release quality gates: `build.yml` now runs the curated `ciTest` regression suite (excluding 12 historical UI test classes whose assertions are known to be stale, while keeping the full `test` entry point), adds a Windows regression job, and cancels superseded builds per ref. `release.yml` only reuses a successful branch-push build for the same commit and no longer falls back to compiling in the release job; before publishing, `.github/scripts/check_release.py` verifies the tag, `build.gradle.kts` / `BatchMain.VERSION`, both changelog sections, and the two JAR filenames. Added weekly Dependabot checks for Gradle and GitHub Actions dependencies.
 - Restored a “完整更新日志 / Full Changelog” link at the end of GitHub Release summaries, pointing to the adjacent-version GitHub compare page (e.g. `v1.2.1...v1.2.2`). The release script infers the previous version from changelog heading order; the summary body still avoids commit/file lists.
-- Added the Minecraft server status indicator `▣` at the far right of the mode line: gray stopped, yellow starting, green running. Added `MinecraftServerStatus` (`STOPPED` / `STARTING` / `RUNNING`) and a setter; it currently stays `STOPPED` because actual server launch/state-transition code is not implemented yet.
+- Starting a debug run now automatically starts the Minecraft 26.3 server when the verified server, accepted EULA and Java 25 are available. The mode-line `▣` changes from yellow (starting) to green (running) and is always kept at the far right, even in narrow window splits. Debug completion, cancellation, restart, leaving debug mode or quitting sends `stop` (falling back to forced termination on timeout), then recursively deletes runtime files such as `world`, `logs`, `libraries`, `versions` and `server.properties`, preserving only `server.jar`, `eula.txt` and the `server.jar.sha1` verification marker. If the server cannot start (missing prerequisites or process creation failure), the debug run is blocked and the reason is reported.
 
 ### v1.2.2
 

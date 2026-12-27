@@ -1,0 +1,147 @@
+package io.github.bxwbb.editor;
+
+import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.server.MinecraftServerStatus;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+class MinecraftServerDebugLifecycleUiTest {
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void debugStartStartsServerTurnsIndicatorYellowThenGreenAndExitStopsAndCleansIt() throws IOException {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            Path file = write("lifecycle.mcfunction", "say one\nsay two\n");
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+
+            assertEquals(1, server.startCalls);
+            assertEquals(tempDir, server.startedDirectory);
+            assertTrue(session.debugSession() != null, "debug session should be created");
+            assertEquals(MinecraftServerStatus.STARTING, session.minecraftServerStatus());
+            Screen starting = EmacsRenderer.render(session, 24, 80);
+            assertTrue(starting.lines().get(22).contains(
+                    EmacsRenderer.SERVER_STATUS_STARTING_STYLE + EmacsRenderer.SERVER_STATUS_INDICATOR));
+
+            server.setStatus(MinecraftServerStatus.RUNNING);
+            Screen running = EmacsRenderer.render(session, 24, 80);
+            assertTrue(running.lines().get(22).contains(
+                    EmacsRenderer.SERVER_STATUS_RUNNING_STYLE + EmacsRenderer.SERVER_STATUS_INDICATOR));
+
+            press(session, 'c', 'q');
+
+            assertEquals(1, server.stopCalls);
+            assertEquals(1, server.cleanupCalls);
+            assertNull(session.debugSession());
+            assertEquals(MinecraftServerStatus.STOPPED, session.minecraftServerStatus());
+            Screen stopped = EmacsRenderer.render(session, 24, 80);
+            assertTrue(stopped.lines().get(22).contains(
+                    EmacsRenderer.SERVER_STATUS_STOPPED_STYLE + EmacsRenderer.SERVER_STATUS_INDICATOR));
+            assertTrue(session.message().startsWith("Returned to normal mode"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugCompletionStopsAndCleansServer() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            Path file = write("finish.mcfunction", "say one\n");
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            assertEquals(1, server.startCalls);
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertEquals(1, server.stopCalls);
+            assertEquals(1, server.cleanupCalls);
+            assertEquals(MinecraftServerStatus.STOPPED, server.status());
+            assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void serverStartFailurePreventsDebugAndStillRunsCleanup() throws IOException {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            Path file = write("fail.mcfunction", "say one\n");
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.startError = "Minecraft server is not installed; download it in server settings first";
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+
+            assertEquals(1, server.startCalls);
+            assertEquals(1, server.stopCalls);
+            assertEquals(1, server.cleanupCalls);
+            assertNull(session.debugSession());
+            assertEquals(MinecraftServerStatus.STOPPED, session.minecraftServerStatus());
+            assertTrue(session.message().contains("Minecraft server is not installed"), session.message());
+            assertTrue(session.message().startsWith("Debug simulation failed to start:"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    private Path write(String name, String content) throws IOException {
+        Path file = tempDir.resolve(name);
+        Files.writeString(file, content, StandardCharsets.UTF_8);
+        return file;
+    }
+
+    private static EmacsSession session(Path file, FakeMinecraftServerLifecycle server) throws IOException {
+        EmacsSession session = new EmacsSession(EditorBuffer.open(file));
+        session.setMinecraftServerLifecycle(server);
+        session.resize(24, 80);
+        return session;
+    }
+
+    private static void press(EmacsSession session, char... keys) {
+        for (char key : keys) {
+            session.handleKey(KeyEvent.ctrl(key));
+        }
+    }
+
+    private static void pumpUntil(EmacsSession session, java.util.function.BooleanSupplier condition)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            session.processDebugEvents();
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        session.processDebugEvents();
+        if (!condition.getAsBoolean()) {
+            fail("timed out waiting for debug completion; message=" + session.message());
+        }
+    }
+}
