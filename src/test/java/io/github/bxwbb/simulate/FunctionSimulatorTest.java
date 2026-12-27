@@ -1517,17 +1517,19 @@ class FunctionSimulatorTest {
     }
 
     @Test
-    void mirrorsSuccessfulScoreboardAndGameruleCommandsIncludingFunctionsAndNestedExecute() throws IOException {
+    void mirrorsSuccessfulFinalCommandsIncludingFunctionsNestedExecuteAndMacros() throws IOException {
         Path pack = tempDir.resolve("mirror-pack");
         writeFunction(pack, "test:inner", """
                 scoreboard players   set Alice pts 10
                 gamerule keep_inventory true
                 return run scoreboard players get Alice pts
                 """);
+        writeFunction(pack, "test:macro", "$say $(message)");
         Path main = writeFunction(pack, "test:main", """
-                say not mirrored
+                say mirrored too
                 scoreboard objectives add pts dummy
                 function test:inner
+                function test:macro {message:"macro expanded"}
                 execute if score Alice pts matches 10 run scoreboard players add Alice pts 2
                 execute if score Alice pts matches 0 run gamerule random_tick_speed 5
                 execute store result storage test:data n int 1 run gamerule random_tick_speed
@@ -1543,10 +1545,12 @@ class FunctionSimulatorTest {
         simulator.run();
 
         assertEquals(List.of(
+                "say mirrored too",
                 "scoreboard objectives add pts dummy",
                 "scoreboard players   set Alice pts 10",
                 "gamerule keep_inventory true",
                 "scoreboard players get Alice pts",
+                "say macro expanded",
                 "scoreboard players add Alice pts 2",
                 "gamerule random_tick_speed",
                 "scoreboard players get Alice pts"), mirrored);

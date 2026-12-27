@@ -324,7 +324,7 @@ public final class FunctionSimulator {
     private CommandResult executeCommand(McFunctionParser.CommandContext command, CommandCall call) {
         CommandResult result = dispatchCommand(command, call);
         if (result.success() && result.error() == null
-                && (command.com_scoreboard() != null || command.com_gamerule() != null)) {
+                && !isCommandContainer(command)) {
             try {
                 serverCommandMirror.mirror(originalCommandText(call.command(), command));
             } catch (IOException exception) {
@@ -333,6 +333,11 @@ public final class FunctionSimulator {
             }
         }
         return result;
+    }
+
+    /** execute/function/return 只调度或包装内层命令；内层真正执行到的命令由 executeCommand 各自镜像。 */
+    private static boolean isCommandContainer(McFunctionParser.CommandContext command) {
+        return command.com_execute() != null || command.com_function() != null || command.com_return() != null;
     }
 
     private CommandResult dispatchCommand(McFunctionParser.CommandContext command, CommandCall call) {

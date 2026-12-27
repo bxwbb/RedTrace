@@ -167,8 +167,9 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         }
 
         /**
-         * 模拟成功执行 {@code scoreboard}/{@code gamerule} 时，把命令同步给真实 Minecraft
-         * 服务端；默认不同步。回调抛出的异常会作为该命令的执行错误上报。
+         * 模拟成功执行最终命令时，把命令逐条同步给真实 Minecraft 服务端；默认不同步。
+         * {@code execute}/{@code function}/{@code return} 只由本地调度，不重复发送这些容器，
+         * 宏函数发送已经替换参数后的命令。回调抛出的异常会作为该命令的执行错误上报。
          */
         public Builder serverCommandMirror(ServerCommandMirror serverCommandMirror) {
             this.serverCommandMirror = Objects.requireNonNull(serverCommandMirror, "serverCommandMirror");

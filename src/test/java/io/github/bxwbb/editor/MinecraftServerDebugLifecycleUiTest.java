@@ -105,14 +105,18 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
-    void debugSimulationMirrorsSuccessfulScoreboardAndGameruleCommands() throws Exception {
+    void debugSimulationMirrorsSuccessfulFinalCommandsIncludingMacros() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {
             EditorLocalization.initialize(tempDir, Locale.US);
+            Path macro = tempDir.resolve("data/demo/function/macro.mcfunction");
+            Files.createDirectories(macro.getParent());
+            Files.writeString(macro, "$say $(message)\n", StandardCharsets.UTF_8);
             Path file = write("mirror.mcfunction", """
                     scoreboard objectives add pts dummy
                     scoreboard players set Alice pts 10
                     gamerule keep_inventory true
+                    function demo:macro {message:"expanded in game"}
                     say done
                     """);
             FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
@@ -126,7 +130,9 @@ class MinecraftServerDebugLifecycleUiTest {
             assertEquals(List.of(
                     "scoreboard objectives add pts dummy",
                     "scoreboard players set Alice pts 10",
-                    "gamerule keep_inventory true"), server.sentCommands);
+                    "gamerule keep_inventory true",
+                    "say expanded in game",
+                    "say done"), server.sentCommands);
         } finally {
             EditorLocalization.restore(snapshot);
         }
