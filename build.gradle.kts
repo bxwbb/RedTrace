@@ -25,7 +25,7 @@ dependencies {
     implementation("org.antlr:antlr4-runtime:4.13.2")
     implementation("org.jline:jline:3.30.4")
 
-    testImplementation(platform("org.junit:junit-bom:5.10.0"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
 }
 
