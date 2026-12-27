@@ -83,8 +83,8 @@ class ServerSettingsAndDownloadTest {
                 output, "java.exe", Map.of("ProgramFiles", "C:\\Program Files"));
 
         assertTrue(candidates.contains(Path.of("C:\\Java\\jdk25", "bin", "java.exe")), candidates.toString());
-        assertTrue(candidates.contains(Path.of("C:\\Program Files", "Eclipse Adoptium", "jdk-25", "bin", "java.exe")),
-                candidates.toString());
+        assertTrue(candidates.contains(Path.of("C:\\Program Files\\Eclipse Adoptium\\jdk-25")
+                .resolve("bin").resolve("java.exe")), candidates.toString());
     }
 
     @Test
