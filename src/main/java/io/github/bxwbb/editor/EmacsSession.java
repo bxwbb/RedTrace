@@ -50,6 +50,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 与终端无关的 Emacs 风格文本编辑器状态机。
@@ -75,7 +77,7 @@ public final class EmacsSession {
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
-        EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_EULA
+        EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_EULA, SERVER_COMMAND
     }
 
     private EditorWindow selected;
@@ -119,6 +121,9 @@ public final class EmacsSession {
     private MinecraftServerStatus minecraftServerStatus = MinecraftServerStatus.STOPPED;
     private final ConcurrentLinkedQueue<String> minecraftServerNotices = new ConcurrentLinkedQueue<>();
     private MinecraftServerLifecycle serverLifecycle;
+    private final ConcurrentLinkedQueue<MinecraftServerCommandResult> minecraftServerCommandResults =
+            new ConcurrentLinkedQueue<>();
+    private ExecutorService minecraftServerCommandExecutor;
     private boolean skipUnparsableLines;
     private EditorWindow markWindow;
     private EditorBuffer markBuffer;
@@ -129,6 +134,8 @@ public final class EmacsSession {
     }
 
     private record ExtendedCommand(String name, Runnable action) {
+    }
+    private record MinecraftServerCommandResult(String command, MinecraftServerCommandOutput output, String error) {
     }
     private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
 
@@ -1055,6 +1062,125 @@ public final class EmacsSession {
         lifecycle.send(command);
     }
 
+    /** M-x mts / M-x minecraft_test_server：进入可重复输入的服务端命令提示。 */
+    private void beginMinecraftServerCommandMinibuffer() {
+        if (!canUseMinecraftServerCommand()) {
+            message = minecraftServerCommandUnavailableMessage();
+            return;
+        }
+        beginMinibuffer(EditorLocalization.t("Minecraft server command: "),
+                MinibufferAction.SERVER_COMMAND, "");
+    }
+
+    private boolean canUseMinecraftServerCommand() {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        return debugMode && debugSessionActive() && lifecycle != null
+                && lifecycle.status() == MinecraftServerStatus.RUNNING;
+    }
+
+    private String minecraftServerCommandUnavailableMessage() {
+        if (!debugMode) {
+            return EditorLocalization.t("Minecraft server commands are only available in debug mode");
+        }
+        if (!debugSessionActive()) {
+            return EditorLocalization.t("Start a debug run before using Minecraft server commands");
+        }
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null || lifecycle.status() == MinecraftServerStatus.STOPPED) {
+            return EditorLocalization.t("Minecraft server is not running");
+        }
+        if (lifecycle.status() == MinecraftServerStatus.STARTING) {
+            return EditorLocalization.t("Minecraft server is still starting");
+        }
+        return EditorLocalization.t("Minecraft server is not ready");
+    }
+
+    private void submitMinecraftServerCommand(String input) {
+        String command = input.strip();
+        if (command.isEmpty()) {
+            message = EditorLocalization.t("Quit");
+            return;
+        }
+        if (!canUseMinecraftServerCommand()) {
+            message = minecraftServerCommandUnavailableMessage();
+            return;
+        }
+        MinecraftServerLifecycle lifecycle = Objects.requireNonNull(serverLifecycle, "serverLifecycle");
+        // 清空本次输入并保留提示，方便连续测试多条服务端命令。
+        beginMinibuffer(EditorLocalization.t("Minecraft server command: "),
+                MinibufferAction.SERVER_COMMAND, "");
+        try {
+            minecraftServerCommandExecutor().submit(() -> {
+                try {
+                    MinecraftServerCommandOutput output = lifecycle.execute(command);
+                    minecraftServerCommandResults.add(
+                            new MinecraftServerCommandResult(command, output, null));
+                } catch (IOException | RuntimeException exception) {
+                    minecraftServerCommandResults.add(
+                            new MinecraftServerCommandResult(command, null, detailOf(exception)));
+                }
+            });
+        } catch (RuntimeException exception) {
+            message = EditorLocalization.t("Minecraft server command cannot be started: %s",
+                    detailOf(exception));
+        }
+    }
+
+    private ExecutorService minecraftServerCommandExecutor() {
+        if (minecraftServerCommandExecutor == null) {
+            minecraftServerCommandExecutor = Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "RedTrace-Minecraft-server-command");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        return minecraftServerCommandExecutor;
+    }
+
+    private void presentMinecraftServerCommandResult(MinecraftServerCommandResult result) {
+        addDebugOutputLine(FormattedText.plain(
+                EditorLocalization.t("Minecraft server command: %s", result.command()))
+                .withTimestamp(debugClock.current()));
+        if (result.error() != null) {
+            addDebugOutputLine(FormattedText.plain("[错误] " + result.error())
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
+            refreshDebugReport();
+            setMinecraftServerCommandMessage(
+                    EditorLocalization.t("Minecraft server command failed: %s", result.error()));
+            return;
+        }
+        MinecraftServerCommandOutput output = result.output();
+        List<String> lines = output == null ? List.of() : output.lines();
+        if (lines.isEmpty()) {
+            String notice = output != null && output.timedOut()
+                    ? EditorLocalization.t("Minecraft server command timed out")
+                    : EditorLocalization.t("Minecraft server command returned no text feedback");
+            addDebugOutputLine(FormattedText.plain(notice)
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.WARNING));
+            refreshDebugReport();
+            setMinecraftServerCommandMessage(notice);
+            return;
+        }
+        for (String line : lines) {
+            addDebugOutputLine(FormattedText.plain(line).withTimestamp(debugClock.current()));
+        }
+        refreshDebugReport();
+        String joined = String.join(" | ", lines);
+        String summary = joined.length() <= 240
+                ? joined
+                : EditorLocalization.t("Minecraft server command returned %d lines; see *RedTrace Output*",
+                        lines.size());
+        setMinecraftServerCommandMessage(summary);
+    }
+
+    private void setMinecraftServerCommandMessage(String text) {
+        if (mode == InputMode.MINIBUFFER
+                && (minibufferAction != MinibufferAction.SERVER_COMMAND || minibuffer.length() > 0)) {
+            return;
+        }
+        message = text;
+    }
+
     /** 返回需要追加到 echo area 的错误；成功时返回空串。 */
     private String stopMinecraftServerForDebug() {
         MinecraftServerLifecycle lifecycle = serverLifecycle;
@@ -1089,6 +1215,10 @@ public final class EmacsSession {
 
     /** 终端循环周期调用：显示后台 Minecraft 服务器意外退出的信息。 */
     public void tickMinecraftServer() {
+        MinecraftServerCommandResult result;
+        while ((result = minecraftServerCommandResults.poll()) != null) {
+            presentMinecraftServerCommandResult(result);
+        }
         String notice;
         while ((notice = minecraftServerNotices.poll()) != null) {
             message = EditorLocalization.t("Minecraft server stopped unexpectedly: %s", notice);
@@ -1103,6 +1233,10 @@ public final class EmacsSession {
     /** 关闭会话持有的调试会话与 Minecraft 服务器；用于应用退出时的最后清理。 */
     public void close() {
         terminateActiveDebugSession(false);
+        if (minecraftServerCommandExecutor != null) {
+            minecraftServerCommandExecutor.shutdownNow();
+            minecraftServerCommandExecutor = null;
+        }
     }
 
     private void startScratchBuffer() {
@@ -1529,7 +1663,9 @@ public final class EmacsSession {
                 new ExtendedCommand("redtrace-step-over", this::debugStepNextCommand),
                 new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
                 new ExtendedCommand("redtrace-continue", this::debugContinueCommand),
-                new ExtendedCommand("redtrace-toggle-breakpoint", this::toggleBreakpointAtCurrentLine));
+                new ExtendedCommand("redtrace-toggle-breakpoint", this::toggleBreakpointAtCurrentLine),
+                new ExtendedCommand("mts", this::beginMinecraftServerCommandMinibuffer),
+                new ExtendedCommand("minecraft_test_server", this::beginMinecraftServerCommandMinibuffer));
     }
 
     private List<String> extendedCommandNames() {
@@ -3116,6 +3252,7 @@ public final class EmacsSession {
             case SERVER_JAVA -> applyServerJava(input);
             case SERVER_PROXY -> applyServerProxy(input);
             case SERVER_EULA -> confirmServerEula(input);
+            case SERVER_COMMAND -> submitMinecraftServerCommand(input);
         }
     }
 

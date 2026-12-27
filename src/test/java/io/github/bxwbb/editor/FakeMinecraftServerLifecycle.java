@@ -26,6 +26,10 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     List<String> readyCommands = List.of();
     List<String> readyOutputLines = List.of();
     final List<String> sentCommands = new CopyOnWriteArrayList<>();
+    final List<String> executedCommands = new CopyOnWriteArrayList<>();
+    volatile List<String> executeOutputLines = List.of();
+    volatile boolean executeTimedOut;
+    volatile String executeError = "";
     private Consumer<MinecraftServerCommandOutput> readyOutputListener = ignored -> { };
     private volatile MinecraftServerStatus status = MinecraftServerStatus.STOPPED;
 
@@ -72,7 +76,11 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
 
     @Override
     public MinecraftServerCommandOutput execute(String command, long timeoutMillis) throws IOException {
-        return new MinecraftServerCommandOutput(command, List.of(), false);
+        executedCommands.add(command);
+        if (!executeError.isEmpty()) {
+            throw new IOException(executeError);
+        }
+        return new MinecraftServerCommandOutput(command, executeOutputLines, executeTimedOut);
     }
 
     @Override

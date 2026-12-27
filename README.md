@@ -117,7 +117,7 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 | `^`（`Shift+6`） | 在目录列表中返回上级目录 |
 
 - `M-` 表示先按 `Esc`，再按对应键（例如 `M-f` 是 `Esc` 后按 `f`）；方向键等由终端转义序列解码。
-- `M-x` 已接入可扩展的命令注册表，支持 `find-file`、`save-buffer`、`write-file`、`save-buffers-kill-terminal`、`goto-line`、`set-mark-command`、`kill-region`、`kill-ring-save`、`copy-region-as-kill`、`yank`、`mark-whole-buffer`、`recenter-top-bottom`、`beginning-of-buffer`、`end-of-buffer`、方向/行/单词/翻页移动、`split-window-below`、`split-window-right`、`other-window`、`delete-window`、`delete-other-windows`、`balance-windows`、窗口高度/宽度调整、`load-game-context`、`save-game-context`，以及 `redtrace-debug-mode`、`redtrace-exit-debug-mode`、`toggle-debug-mode`、`redtrace-run-current-function`、`redtrace-step-over`、`redtrace-step-into`、`redtrace-continue`、`redtrace-toggle-breakpoint`。未定义命令会在 echo area 提示 `Undefined command: ...`。
+- `M-x` 已接入可扩展的命令注册表，支持 `find-file`、`save-buffer`、`write-file`、`save-buffers-kill-terminal`、`goto-line`、`set-mark-command`、`kill-region`、`kill-ring-save`、`copy-region-as-kill`、`yank`、`mark-whole-buffer`、`recenter-top-bottom`、`beginning-of-buffer`、`end-of-buffer`、方向/行/单词/翻页移动、`split-window-below`、`split-window-right`、`other-window`、`delete-window`、`delete-other-windows`、`balance-windows`、窗口高度/宽度调整、`load-game-context`、`save-game-context`，以及 `redtrace-debug-mode`、`redtrace-exit-debug-mode`、`toggle-debug-mode`、`redtrace-run-current-function`、`redtrace-step-over`、`redtrace-step-into`、`redtrace-continue`、`redtrace-toggle-breakpoint、mts / minecraft_test_server`。未定义命令会在 echo area 提示 `Undefined command: ...`。
 - 普通 `C-c` **不是退出键**，也不会再触发终端的 SIGINT 中断进程：查看器在进入 raw 模式时会关闭 `ISIG`（以及 `IXON` 流控），让 `C-c` 作为普通按键交给编辑器处理。现在 `C-c` 是命令前缀：`C-c C-r` 模拟运行、`C-c C-d` 进入调试模式、`C-c C-q` 退出调试模式；如果只按 `C-c` 会等待第二个键，可用 `C-g` 取消。退出程序请使用 `C-x C-c`。
 - 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  C-q Exit  C-g Cancel`。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
 - `C-x C-f` 的 minibuffer 支持字符输入、`Backspace`、`Delete`、左右移动、`Home/End`、`C-a/C-e/C-b/C-f`；`Enter` 确认，`C-g`/`Esc` 取消。相对路径相对于进程当前工作目录，支持 `~` 展开。
@@ -362,6 +362,12 @@ System.out.println(output.text());   // The game is frozen
 
 - 调试模式的输出报告开头是 `RedTrace debug simulation`，状态为 `running` / `paused` / `finished` / `finished with errors` / `cancelled` / `failed: ...`；结束时给出 `Commands: N  Failed: M`。正文只收集实际的聊天可见文本（`say`/`tellraw`，不加 `[聊天]` 前缀，保留颜色/格式样式）、`[数据]`（`data get`）和 `[错误]`，**不会输出 `[暂停]` 之类的暂停日志**；当前停止位置只由源窗口的淡蓝高亮、摘要块、黄色箭头和 echo area 提示表示。由于断点行和单步行都是执行完成后才暂停，报告里已经包含当前暂停行产生的输出/错误。结果窗口的复用、右侧拆分、只读属性和空间不足报错与普通 `C-c C-r` 相同。
 - 控制台编辑器当前已实现 `C-c i` 步入和 `C-c s` step over：`C-c s` 会执行整个被调函数，只是不进入其内部逐行调试；尚未提供 step out 快捷键、变量/栈检查面板、条件断点编辑框或 GUD 命令缓冲区。已删除的 `C-c C-c` 和 `C-c C-p` 仍然是 undefined。
+
+### 手动服务端命令
+
+- 仅当处于调试模式、调试运行仍活动且 Minecraft 服务端处于 `RUNNING` 时可用。`M-x mts` 或 `M-x minecraft_test_server` 会打开 `Minecraft 服务端命令: ` 提示；非调试模式、尚未启动调试或服务端未就绪时会在 echo area 说明原因。
+- 输入命令并回车后，命令由后台串行线程交给服务端控制台（带或不带开头 `/` 均可），提示会清空并保留以便连续输入下一条。返回的文本消息追加到 `*RedTrace Output*`；echo area 显示一行响应或 `Line one | Line two` 形式的短摘要，较长/多行响应显示“返回了 N 行”的摘要。
+- 按 `C-g` 或空回车退出服务端命令提示。该功能只转发控制台命令并显示文本反馈，不改变调试器当前暂停位置。
 
 ## 嵌入编辑器的调试器 API
 
@@ -907,6 +913,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 调试模式新增 `M-x mts` / `M-x minecraft_test_server` 服务端命令提示：仅在调试模式、活动调试运行且服务端 `RUNNING` 时可用；提示清空后保持可连续输入，命令通过后台串行线程转发到服务端控制台，返回文本追加到 `*RedTrace Output*`，echo area 显示响应摘要；`C-g` 或空回车退出。
 - 调试启动的 Minecraft 服务端现在始终写入 `online-mode=false`（正版验证关闭）、`white-list=false` 和 `enforce-whitelist=false`（白名单关闭，保证服务端可以直接进入；已有对应值会被覆盖），并在日志出现 `Done ...! For help` 后自动执行 `tick freeze`（等价 `/tick freeze`），与随后同步的 gamerule 设置全部完成后把 mode line 状态灯变为绿色。
 - 调试模式同步游戏规则与记分板命令：启动服务端时在 `tick freeze` 后按当前游戏上下文逐条发送全部 58 条 `gamerule <规则> <值>`，这些启动命令完成并进入 `RUNNING` 后，需要服务端的镜像命令才会按顺序写入；模拟中本地成功执行的 `scoreboard` / `gamerule` 命令（包括函数体内、`execute ... run`、`return run` 和宏展开后的命令）按执行顺序同步到服务端，本地失败或条件不成立的命令不发送。新增 `MinecraftServerCommandConsole.send(String)` 串行发送接口、`MinecraftServerLifecycle.setReadyCommands(List<String>)` 与 `DebugSession.Builder.serverCommandMirror(...)`；镜像失败会作为命令错误上报。`execute` 在此前有镜像发送时会等待其反馈排空，避免输出串扰。
 - 调试启动新增服务端实体快照：服务端就绪后执行 `execute as @e run data get entity @s`，把每个实体的 NBT 解析为 `NbtCompound` 并替换游戏上下文 `entities`；调试会话等待快照写入后才开始。调试树实体节点优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标；新增 `MinecraftServerLifecycle.setReadyOutputListener(Consumer<MinecraftServerCommandOutput>)` 接收整批就绪命令输出。启动前会清理 `world`，因此快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，NBT 按原样保存。
