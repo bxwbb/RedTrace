@@ -19,7 +19,7 @@ class WelcomeScreenUiTest {
                 org.jline.utils.AttributedString.stripAnsi(line)).toList());
         assertTrue(rendered.contains("bh#8@$$$$$'"), "应显示 title.txt 字符画");
         assertTrue(rendered.contains("Welcome to RedTrace"));
-        assertTrue(rendered.contains("Minecraft Java Edition 26.3 · RedTrace 1.2.1"));
+        assertTrue(rendered.contains("Minecraft Java Edition 26.3 | RedTrace 1.2.1"));
         assertTrue(rendered.contains("C-x C-f  Open file"));
         assertTrue(rendered.contains("Enter  Start *scratch*"));
         assertFalse(screen.plainLine(0).stripLeading().matches("^\\d+\\s.*"),

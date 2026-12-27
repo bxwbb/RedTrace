@@ -21,7 +21,7 @@ public final class WelcomeScreen {
         addCentered(lines, width,
                 EditorLocalization.t("Welcome to RedTrace — a line-by-line debugger for Minecraft functions."));
         addCentered(lines, width,
-                EditorLocalization.t("Minecraft Java Edition 26.3 · RedTrace %s", version));
+                EditorLocalization.t("Minecraft Java Edition 26.3 | RedTrace %s", version));
         lines.add("");
         addCentered(lines, width,
                 EditorLocalization.t("C-x C-f  Open file    C-c C-r  Run    C-c C-d  Debug mode    C-x C-c  Quit"));

@@ -33,12 +33,12 @@ public final class StartMenus {
                 MAIN,
                 WelcomeScreen.titleArt(),
                 "RedTrace",
-                EditorLocalization.t("Minecraft Java Edition 26.3 · RedTrace %s", version),
+                EditorLocalization.t("Minecraft Java Edition 26.3 | RedTrace %s", version),
                 hint(),
                 List.of(
-                        new ChoiceMenu.Item("open-file", EditorLocalization.t("Open file…")),
+                        new ChoiceMenu.Item("open-file", EditorLocalization.t("Open file...")),
                         new ChoiceMenu.Item("scratch", EditorLocalization.t("New empty *scratch* buffer")),
-                        new ChoiceMenu.Item("settings", EditorLocalization.t("Settings…")),
+                        new ChoiceMenu.Item("settings", EditorLocalization.t("Settings...")),
                         new ChoiceMenu.Item("quit", EditorLocalization.t("Quit RedTrace")))));
     }
 
@@ -49,8 +49,8 @@ public final class StartMenus {
                 List.of(
                         new ChoiceMenu.Item("language",
                                 EditorLocalization.t("Language: %s", languageName(EditorLocalization.currentLanguage()))),
-                        new ChoiceMenu.Item("minecraft-server", EditorLocalization.t("Minecraft server…")),
-                        new ChoiceMenu.Item("back", EditorLocalization.t("← Back")))));
+                        new ChoiceMenu.Item("minecraft-server", EditorLocalization.t("Minecraft server...")),
+                        new ChoiceMenu.Item("back", EditorLocalization.t("< Back")))));
     }
 
     public static EditorBuffer server() {
@@ -81,7 +81,7 @@ public final class StartMenus {
                         new ChoiceMenu.Item("server-eula",
                                 EditorLocalization.t("EULA: %s", eula)),
                         new ChoiceMenu.Item("server-download", download),
-                        new ChoiceMenu.Item("back", EditorLocalization.t("← Back")))));
+                        new ChoiceMenu.Item("back", EditorLocalization.t("< Back")))));
     }
 
     public static EditorBuffer language() {
@@ -96,11 +96,11 @@ public final class StartMenus {
                 List.of(
                         new ChoiceMenu.Item("language:zh_cn", chinese),
                         new ChoiceMenu.Item("language:en_us", english),
-                        new ChoiceMenu.Item("back", EditorLocalization.t("← Back")))));
+                        new ChoiceMenu.Item("back", EditorLocalization.t("< Back")))));
     }
 
     private static String hint() {
-        return EditorLocalization.t("↑/↓ or C-p/C-n  Select    Enter  Confirm");
+        return EditorLocalization.t("Up/Down or C-p/C-n  Select    Enter  Confirm");
     }
 
     private static String languageName(String language) {

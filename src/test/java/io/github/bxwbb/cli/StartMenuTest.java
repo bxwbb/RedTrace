@@ -32,10 +32,10 @@ class StartMenuTest {
         String rendered = String.join("\n", screen.lines().stream().map(line ->
                 org.jline.utils.AttributedString.stripAnsi(line)).toList());
         assertTrue(rendered.contains("bh#8@$$$$$'"));
-        assertTrue(rendered.contains("[ Open file…"));
+        assertTrue(rendered.contains("[ Open file..."));
         assertTrue(rendered.contains("[ New empty *scratch* buffer ]"));
         assertTrue(rendered.contains("[ Quit RedTrace"));
-        assertTrue(screen.plainLine(screen.cursorRow()).contains("> [ Open file…"));
+        assertTrue(screen.plainLine(screen.cursorRow()).contains("> [ Open file..."));
     }
 
     @Test
@@ -46,7 +46,7 @@ class StartMenuTest {
                 org.jline.utils.AttributedString.stripAnsi(line)).toList());
         assertFalse(rendered.contains("bh#8@$$$$$'"));
         assertTrue(rendered.contains("RedTrace"));
-        assertTrue(rendered.contains("[ Open file…"));
-        assertTrue(screen.plainLine(screen.cursorRow()).contains("> [ Open file…"));
+        assertTrue(rendered.contains("[ Open file..."));
+        assertTrue(screen.plainLine(screen.cursorRow()).contains("> [ Open file..."));
     }
 }

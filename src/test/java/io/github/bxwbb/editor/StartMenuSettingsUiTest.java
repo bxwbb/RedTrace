@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,9 +66,29 @@ class StartMenuSettingsUiTest {
             assertEquals("back", session.buffer().menu().selected().id());
             session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
             assertEquals(StartMenus.MAIN, session.buffer().menu().id());
-            assertEquals("Open file…", session.buffer().menu().selected().label(),
+            assertEquals("Open file...", session.buffer().menu().selected().label(),
                     "返回主菜单后按钮也应使用新语言");
-            assertEquals("Settings…", session.buffer().menu().items().get(2).label());
+            assertEquals("Settings...", session.buffer().menu().items().get(2).label());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void builtInMenusAvoidAmbiguousWidthDecorationsThatBreakLegacyWindowsConsole() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            Files.writeString(tempDir.resolve("RedTrace.ini"), "language=zh_cn\n", StandardCharsets.UTF_8);
+            EditorLocalization.initialize(tempDir, java.util.Locale.SIMPLIFIED_CHINESE);
+            for (String id : List.of(StartMenus.MAIN, StartMenus.SETTINGS, StartMenus.LANGUAGE, StartMenus.SERVER)) {
+                ChoiceMenu menu = StartMenus.create(id).menu();
+                List<String> texts = new ArrayList<>(List.of(menu.title(), menu.subtitle(), menu.hint()));
+                menu.items().forEach(item -> texts.add(item.label()));
+                for (String text : texts) {
+                    assertTrue(text.matches("[^…←→↑↓·—]*"),
+                            "菜单装饰应使用 ASCII 安全字符以免 conhost 列宽错位: " + id + " / " + text);
+                }
+            }
         } finally {
             EditorLocalization.restore(previous);
         }
