@@ -42,7 +42,8 @@ class MinecraftServerProcessTest {
         Files.createDirectories(serverDir.resolve("world"));
         Files.writeString(serverDir.resolve("world/level.dat"), "stale world", StandardCharsets.UTF_8);
         Files.writeString(serverDir.resolve("server.properties"),
-                "# keep header\nmotd=Keep me\nonline-mode=true\nserver-ip=0.0.0.0\nserver-port=12345\n",
+                "# keep header\nmotd=Keep me\nonline-mode=true\nwhite-list=true\n"
+                        + "enforce-whitelist=true\nserver-ip=0.0.0.0\nserver-port=12345\n",
                 StandardCharsets.UTF_8);
 
         FakeLauncher launcher = new FakeLauncher();
@@ -60,12 +61,20 @@ class MinecraftServerProcessTest {
         assertTrue(launcher.propertiesAtLaunch.contains("server-port=25565"), launcher.propertiesAtLaunch);
         assertTrue(launcher.propertiesAtLaunch.contains("motd=Keep me"), launcher.propertiesAtLaunch);
         assertTrue(launcher.propertiesAtLaunch.contains("online-mode=false"), launcher.propertiesAtLaunch);
+        assertTrue(launcher.propertiesAtLaunch.contains("white-list=false"), launcher.propertiesAtLaunch);
+        assertFalse(launcher.propertiesAtLaunch.contains("white-list=true"), launcher.propertiesAtLaunch);
+        assertTrue(launcher.propertiesAtLaunch.contains("enforce-whitelist=false"), launcher.propertiesAtLaunch);
+        assertFalse(launcher.propertiesAtLaunch.contains("enforce-whitelist=true"), launcher.propertiesAtLaunch);
         assertFalse(Files.exists(serverDir.resolve("world/level.dat")), "stale world must be removed before launch");
         String initialProperties = Files.readString(serverDir.resolve("server.properties"), StandardCharsets.UTF_8);
         assertTrue(initialProperties.contains("# keep header"), initialProperties);
         assertTrue(initialProperties.contains("motd=Keep me"), initialProperties);
         assertTrue(initialProperties.contains("online-mode=false"), initialProperties);
         assertFalse(initialProperties.contains("online-mode=true"), initialProperties);
+        assertTrue(initialProperties.contains("white-list=false"), initialProperties);
+        assertFalse(initialProperties.contains("white-list=true"), initialProperties);
+        assertTrue(initialProperties.contains("enforce-whitelist=false"), initialProperties);
+        assertFalse(initialProperties.contains("enforce-whitelist=true"), initialProperties);
         assertTrue(initialProperties.contains("server-ip=127.0.0.1"), initialProperties);
         assertTrue(initialProperties.contains("server-port=25565"), initialProperties);
         assertFalse(initialProperties.contains("server-ip=0.0.0.0"), initialProperties);
@@ -103,6 +112,10 @@ class MinecraftServerProcessTest {
         assertTrue(finalProperties.contains("motd=Keep me"), finalProperties);
         assertTrue(finalProperties.contains("online-mode=false"), finalProperties);
         assertFalse(finalProperties.contains("online-mode=true"), finalProperties);
+        assertTrue(finalProperties.contains("white-list=false"), finalProperties);
+        assertFalse(finalProperties.contains("white-list=true"), finalProperties);
+        assertTrue(finalProperties.contains("enforce-whitelist=false"), finalProperties);
+        assertFalse(finalProperties.contains("enforce-whitelist=true"), finalProperties);
         assertTrue(finalProperties.contains("server-ip=127.0.0.1"), finalProperties);
         assertTrue(finalProperties.contains("server-port=25565"), finalProperties);
 
@@ -350,6 +363,8 @@ class MinecraftServerProcessTest {
                 "# keep this comment\n"
                         + "motd=Keep me\n"
                         + "online-mode=true\n"
+                        + "white-list=true\n"
+                        + "enforce-whitelist=true\n"
                         + "server-port=12345\n"
                         + "SERVER-IP=0.0.0.0\n"
                         + "server-port=23456\n",
@@ -363,6 +378,10 @@ class MinecraftServerProcessTest {
         assertTrue(updated.contains("motd=Keep me"), updated);
         assertTrue(updated.contains("online-mode=false"), updated);
         assertFalse(updated.contains("online-mode=true"), updated);
+        assertTrue(updated.contains("white-list=false"), updated);
+        assertFalse(updated.contains("white-list=true"), updated);
+        assertTrue(updated.contains("enforce-whitelist=false"), updated);
+        assertFalse(updated.contains("enforce-whitelist=true"), updated);
         assertTrue(updated.contains("server-ip=10.0.0.5"), updated);
         assertEquals(2, updated.lines().filter(line -> line.equals("server-port=25566")).count(), updated);
         assertFalse(updated.contains("server-ip=0.0.0.0"), updated);
@@ -376,6 +395,8 @@ class MinecraftServerProcessTest {
         assertTrue(created.contains("server-ip=192.168.1.20"), created);
         assertTrue(created.contains("server-port=25567"), created);
         assertTrue(created.contains("online-mode=false"), created);
+        assertTrue(created.contains("white-list=false"), created);
+        assertTrue(created.contains("enforce-whitelist=false"), created);
     }
 
     @Test

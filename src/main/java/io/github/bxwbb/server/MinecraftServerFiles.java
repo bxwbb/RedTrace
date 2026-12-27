@@ -58,7 +58,8 @@ public final class MinecraftServerFiles {
 
     /**
      * 把 RedTrace 的 Minecraft 服务器设置写入 server.properties 的 server-ip / server-port，
-     * 并强制写 online-mode=false（正版验证始终关闭），
+     * 并强制写 online-mode=false（正版验证始终关闭）、white-list=false 和
+     * enforce-whitelist=false（白名单始终关闭，保证调试服务端可以直接进入），
      * 保留文件中的其他属性、注释和顺序。
      */
     public static void writeServerProperties(Path applicationDir, MinecraftServerSettings settings)
@@ -75,6 +76,8 @@ public final class MinecraftServerFiles {
         boolean updatedIp = false;
         boolean updatedPort = false;
         boolean updatedOnlineMode = false;
+        boolean updatedWhiteList = false;
+        boolean updatedEnforceWhiteList = false;
         for (int i = 0; i < lines.size(); i++) {
             String stripped = lines.get(i).strip();
             if (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith(";")
@@ -95,6 +98,12 @@ public final class MinecraftServerFiles {
             } else if (key.equalsIgnoreCase("online-mode")) {
                 lines.set(i, "online-mode=false");
                 updatedOnlineMode = true;
+            } else if (key.equalsIgnoreCase("white-list")) {
+                lines.set(i, "white-list=false");
+                updatedWhiteList = true;
+            } else if (key.equalsIgnoreCase("enforce-whitelist")) {
+                lines.set(i, "enforce-whitelist=false");
+                updatedEnforceWhiteList = true;
             }
         }
         if (!updatedIp) {
@@ -105,6 +114,12 @@ public final class MinecraftServerFiles {
         }
         if (!updatedOnlineMode) {
             lines.add("online-mode=false");
+        }
+        if (!updatedWhiteList) {
+            lines.add("white-list=false");
+        }
+        if (!updatedEnforceWhiteList) {
+            lines.add("enforce-whitelist=false");
         }
         Files.write(config, lines, StandardCharsets.UTF_8);
     }
