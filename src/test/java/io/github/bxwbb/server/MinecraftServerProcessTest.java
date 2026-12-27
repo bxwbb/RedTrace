@@ -39,7 +39,7 @@ class MinecraftServerProcessTest {
         Files.createDirectories(serverDir.resolve("world"));
         Files.writeString(serverDir.resolve("world/level.dat"), "stale world", StandardCharsets.UTF_8);
         Files.writeString(serverDir.resolve("server.properties"),
-                "# keep header\nmotd=Keep me\nonline-mode=false\nserver-ip=0.0.0.0\nserver-port=12345\n",
+                "# keep header\nmotd=Keep me\nonline-mode=true\nserver-ip=0.0.0.0\nserver-port=12345\n",
                 StandardCharsets.UTF_8);
 
         FakeLauncher launcher = new FakeLauncher();
@@ -56,11 +56,13 @@ class MinecraftServerProcessTest {
         assertTrue(launcher.propertiesAtLaunch.contains("server-ip=127.0.0.1"), launcher.propertiesAtLaunch);
         assertTrue(launcher.propertiesAtLaunch.contains("server-port=25565"), launcher.propertiesAtLaunch);
         assertTrue(launcher.propertiesAtLaunch.contains("motd=Keep me"), launcher.propertiesAtLaunch);
+        assertTrue(launcher.propertiesAtLaunch.contains("online-mode=false"), launcher.propertiesAtLaunch);
         assertFalse(Files.exists(serverDir.resolve("world/level.dat")), "stale world must be removed before launch");
         String initialProperties = Files.readString(serverDir.resolve("server.properties"), StandardCharsets.UTF_8);
         assertTrue(initialProperties.contains("# keep header"), initialProperties);
         assertTrue(initialProperties.contains("motd=Keep me"), initialProperties);
         assertTrue(initialProperties.contains("online-mode=false"), initialProperties);
+        assertFalse(initialProperties.contains("online-mode=true"), initialProperties);
         assertTrue(initialProperties.contains("server-ip=127.0.0.1"), initialProperties);
         assertTrue(initialProperties.contains("server-port=25565"), initialProperties);
         assertFalse(initialProperties.contains("server-ip=0.0.0.0"), initialProperties);
@@ -97,6 +99,7 @@ class MinecraftServerProcessTest {
         assertTrue(finalProperties.contains("# keep header"), finalProperties);
         assertTrue(finalProperties.contains("motd=Keep me"), finalProperties);
         assertTrue(finalProperties.contains("online-mode=false"), finalProperties);
+        assertFalse(finalProperties.contains("online-mode=true"), finalProperties);
         assertTrue(finalProperties.contains("server-ip=127.0.0.1"), finalProperties);
         assertTrue(finalProperties.contains("server-port=25565"), finalProperties);
 
@@ -177,6 +180,26 @@ class MinecraftServerProcessTest {
     }
 
     @Test
+    void sendsReadyCommandOnceServerReportsDone() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(
+                ignored -> { }, "/tick freeze", launcher, 500, 200);
+        server.start(tempDir, settings());
+        awaitStatus(server, MinecraftServerStatus.STARTING);
+        assertFalse(launcher.process.receivedCommands.contains("tick freeze"));
+        launcher.process.commandResponses.put("tick freeze", "The game is frozen");
+
+        launcher.process.sayReady();
+
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+        awaitCondition(() -> launcher.process.receivedCommands.contains("tick freeze"));
+        assertEquals(1, launcher.process.receivedCommands.stream()
+                .filter("tick freeze"::equals).count());
+        server.stop();
+    }
+
+    @Test
     void refusesToLaunchWithoutVerifiedServerEulaOrConfiguredJava() throws Exception {
         Files.createDirectories(MinecraftServerInstaller.serverDirectory(tempDir));
         Files.writeString(MinecraftServerInstaller.serverJar(tempDir), "jar", StandardCharsets.UTF_8);
@@ -253,14 +276,14 @@ class MinecraftServerProcessTest {
     }
 
     @Test
-    void writesIpAndPortIntoExistingAndNewServerProperties() throws Exception {
+    void writesIpPortAndForcedOfflineModeIntoExistingAndNewServerProperties() throws Exception {
         Path serverDir = MinecraftServerInstaller.serverDirectory(tempDir);
         Files.createDirectories(serverDir);
         Path properties = serverDir.resolve("server.properties");
         Files.writeString(properties,
                 "# keep this comment\n"
                         + "motd=Keep me\n"
-                        + "online-mode=false\n"
+                        + "online-mode=true\n"
                         + "server-port=12345\n"
                         + "SERVER-IP=0.0.0.0\n"
                         + "server-port=23456\n",
@@ -273,6 +296,7 @@ class MinecraftServerProcessTest {
         assertTrue(updated.contains("# keep this comment"), updated);
         assertTrue(updated.contains("motd=Keep me"), updated);
         assertTrue(updated.contains("online-mode=false"), updated);
+        assertFalse(updated.contains("online-mode=true"), updated);
         assertTrue(updated.contains("server-ip=10.0.0.5"), updated);
         assertEquals(2, updated.lines().filter(line -> line.equals("server-port=25566")).count(), updated);
         assertFalse(updated.contains("server-ip=0.0.0.0"), updated);
@@ -285,6 +309,7 @@ class MinecraftServerProcessTest {
         String created = Files.readString(properties, StandardCharsets.UTF_8);
         assertTrue(created.contains("server-ip=192.168.1.20"), created);
         assertTrue(created.contains("server-port=25567"), created);
+        assertTrue(created.contains("online-mode=false"), created);
     }
 
     @Test
@@ -381,6 +406,7 @@ class MinecraftServerProcessTest {
         private final CountDownLatch exited = new CountDownLatch(1);
         private final AtomicInteger code = new AtomicInteger(-1);
         final Map<String, String> commandResponses = new ConcurrentHashMap<>();
+        final CopyOnWriteArrayList<String> receivedCommands = new CopyOnWriteArrayList<>();
         final AtomicInteger stopCommands = new AtomicInteger();
         final AtomicInteger destroyed = new AtomicInteger();
         volatile boolean ignoreStop;
@@ -400,14 +426,16 @@ class MinecraftServerProcessTest {
                     new InputStreamReader(stdinReader, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    if (line.strip().equals("stop")) {
+                    String stripped = line.strip();
+                    receivedCommands.add(stripped);
+                    if (stripped.equals("stop")) {
                         stopCommands.incrementAndGet();
                         if (!ignoreStop) {
                             exit(0);
                         }
                         continue;
                     }
-                    String response = commandResponses.get(line.strip());
+                    String response = commandResponses.get(stripped);
                     if (response != null) {
                         for (String responseLine : response.split("\n", -1)) {
                             writeLine("[00:00:00] [Server thread/INFO]: System chat: " + responseLine);

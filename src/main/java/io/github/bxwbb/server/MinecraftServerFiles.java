@@ -58,6 +58,7 @@ public final class MinecraftServerFiles {
 
     /**
      * 把 RedTrace 的 Minecraft 服务器设置写入 server.properties 的 server-ip / server-port，
+     * 并强制写 online-mode=false（正版验证始终关闭），
      * 保留文件中的其他属性、注释和顺序。
      */
     public static void writeServerProperties(Path applicationDir, MinecraftServerSettings settings)
@@ -73,6 +74,7 @@ public final class MinecraftServerFiles {
                 : new ArrayList<>();
         boolean updatedIp = false;
         boolean updatedPort = false;
+        boolean updatedOnlineMode = false;
         for (int i = 0; i < lines.size(); i++) {
             String stripped = lines.get(i).strip();
             if (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith(";")
@@ -90,6 +92,9 @@ public final class MinecraftServerFiles {
             } else if (key.equalsIgnoreCase("server-port")) {
                 lines.set(i, "server-port=" + settings.port());
                 updatedPort = true;
+            } else if (key.equalsIgnoreCase("online-mode")) {
+                lines.set(i, "online-mode=false");
+                updatedOnlineMode = true;
             }
         }
         if (!updatedIp) {
@@ -97,6 +102,9 @@ public final class MinecraftServerFiles {
         }
         if (!updatedPort) {
             lines.add("server-port=" + settings.port());
+        }
+        if (!updatedOnlineMode) {
+            lines.add("online-mode=false");
         }
         Files.write(config, lines, StandardCharsets.UTF_8);
     }

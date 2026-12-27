@@ -64,6 +64,7 @@ public final class EmacsSession {
 
     private static final String READ_ONLY_MESSAGE =
             "Buffer is read-only";
+    private static final String DEBUG_SERVER_READY_COMMAND = "/tick freeze";
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
@@ -959,7 +960,8 @@ public final class EmacsSession {
 
     private MinecraftServerLifecycle minecraftServerLifecycle() {
         if (serverLifecycle == null) {
-            serverLifecycle = new MinecraftServerProcess(minecraftServerNotices::add);
+            serverLifecycle = new MinecraftServerProcess(
+                    minecraftServerNotices::add, DEBUG_SERVER_READY_COMMAND);
         }
         return serverLifecycle;
     }

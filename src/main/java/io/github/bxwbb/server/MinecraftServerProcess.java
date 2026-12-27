@@ -42,6 +42,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
 
     private final Consumer<String> noticeSink;
     private final ProcessLauncher launcher;
+    private final String readyCommand;
     private final long stopWaitMillis;
     private final long killWaitMillis;
     private final Object lock = new Object();
@@ -59,13 +60,26 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     private boolean ready;
 
     public MinecraftServerProcess(Consumer<String> noticeSink) {
-        this(noticeSink, MinecraftServerProcess::launch, DEFAULT_STOP_WAIT_MILLIS, DEFAULT_KILL_WAIT_MILLIS);
+        this(noticeSink, null);
+    }
+
+    /** 可在服务器首次就绪时自动发送一条控制台命令（例如 {@code /tick freeze}）。 */
+    public MinecraftServerProcess(Consumer<String> noticeSink, String readyCommand) {
+        this(noticeSink, readyCommand, MinecraftServerProcess::launch,
+                DEFAULT_STOP_WAIT_MILLIS, DEFAULT_KILL_WAIT_MILLIS);
     }
 
     MinecraftServerProcess(Consumer<String> noticeSink, ProcessLauncher launcher,
                            long stopWaitMillis, long killWaitMillis) {
+        this(noticeSink, null, launcher, stopWaitMillis, killWaitMillis);
+    }
+
+    MinecraftServerProcess(Consumer<String> noticeSink, String readyCommand, ProcessLauncher launcher,
+                           long stopWaitMillis, long killWaitMillis) {
         this.noticeSink = noticeSink == null ? ignored -> { } : noticeSink;
         this.launcher = Objects.requireNonNull(launcher, "launcher");
+        this.readyCommand = readyCommand == null || readyCommand.isBlank()
+                ? null : normalizeCommand(readyCommand);
         this.stopWaitMillis = Math.max(0, stopWaitMillis);
         this.killWaitMillis = Math.max(0, killWaitMillis);
     }
@@ -148,6 +162,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
             String line;
             while ((line = reader.readLine()) != null) {
                 String cleaned = ANSI.matcher(line).replaceAll("").strip();
+                boolean sendReadyCommand = false;
                 synchronized (lock) {
                     if (!cleaned.isEmpty()) {
                         recentOutput.addLast(cleaned.length() > 300 ? cleaned.substring(0, 300) : cleaned);
@@ -157,8 +172,18 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                     }
                     if (!ready && !stopRequested && READY_LINE.matcher(cleaned).find()) {
                         ready = true;
-                        status = MinecraftServerStatus.RUNNING;
+                        if (readyCommand == null) {
+                            status = MinecraftServerStatus.RUNNING;
+                        } else {
+                            sendReadyCommand = true;
+                        }
                     }
+                }
+                if (sendReadyCommand) {
+                    Thread readyWorker = new Thread(() -> runReadyCommand(running),
+                            "RedTrace-Minecraft-ready-command");
+                    readyWorker.setDaemon(true);
+                    readyWorker.start();
                 }
                 String consoleOutput = systemChatOutput(cleaned);
                 if (consoleOutput != null) {
@@ -220,6 +245,25 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         }
     }
 
+    private void runReadyCommand(Process running) {
+        synchronized (lock) {
+            if (process != running || stopRequested) {
+                return;
+            }
+        }
+        try {
+            executeInternal(readyCommand,
+                    MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS, false);
+        } catch (IOException ignored) {
+            // 进程正在退出或输入流关闭时由 monitor 的退出路径统一报告。
+        }
+        synchronized (lock) {
+            if (process == running && ready && !stopRequested) {
+                status = MinecraftServerStatus.RUNNING;
+            }
+        }
+    }
+
     private String recentTailLocked() {
         if (recentOutput.isEmpty()) {
             return "";
@@ -268,6 +312,11 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         if (timeoutMillis <= 0) {
             throw new IllegalArgumentException("timeoutMillis must be positive");
         }
+        return executeInternal(normalized, timeoutMillis, true);
+    }
+
+    private MinecraftServerCommandOutput executeInternal(String normalized, long timeoutMillis,
+                                                          boolean requireRunning) throws IOException {
         synchronized (commandLock) {
             Process running;
             synchronized (lock) {
@@ -275,7 +324,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                 if (running == null || !running.isAlive()) {
                     throw new IOException("Minecraft server is not running");
                 }
-                if (status != MinecraftServerStatus.RUNNING) {
+                if (requireRunning && status != MinecraftServerStatus.RUNNING) {
                     throw new IOException("Minecraft server is not ready");
                 }
             }
