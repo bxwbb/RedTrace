@@ -145,7 +145,7 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 - API 可通过 `MinecraftContext.snapshot()` / `load(GameContext)`、`DebugSession.getGameContext()` / `loadGameContext(GameContext)` 以及 `GameContextFiles.save/load` 使用同一上下文文件
 - 实体列表是纯数据 `List<NbtCompound>`：每个元素是一个 unnamed NBT 复合标签，字段遵循 Minecraft Java 版实体数据格式（`id` 命名空间 ID，`Pos` 为 3 个 double 的位置，`Motion` 为 3 个 double 的速度，`Rotation` 为 2 个 float 的 yaw/pitch，`UUID` 为 4 个 int 的整型数组；还可包含 `OnGround`、`Tags`、`Passengers`、`data` 等原版字段）。NBT 类型完整保留，`Passengers` 等嵌套复合标签/列表也按原结构递归保存
 - 上下文 JSON 中 `entities` 是 SNBT 字符串数组（每项对应一个实体复合标签），使用 `GameContext.entities()` 读取、`GameContext.withEntities(List<NbtCompound>)` 或 `MinecraftContext.entities(List<NbtCompound>)` 替换；实体作为纯数据可被目标选择器和相关命令读取/匹配；仍不模拟移动、碰撞、AI、物理等行为
-- 调试启动时会在服务端就绪后执行 `execute as @e run data get entity @s`，把返回的实体 NBT 填入/替换游戏上下文的 `entities`；调试树中的实体节点名称优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标。由于启动前会清理 `world`，刚启动时通常没有实体，快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，NBT 按原样保存
+- 调试启动时会在服务端就绪后执行 `execute as @e run data get entity @s`，把返回的实体 NBT 填入/替换游戏上下文的 `entities`；调试树中的实体节点名称优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标。由于启动前会清理 `world`，刚启动时通常没有实体，快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，因此启动快照还会执行 `execute as @a run data get entity @s UUID`，仅按 UUID 给对应玩家补上 `id:"minecraft:player"`，其余 NBT 按原样保存
 - 维度列表是 `List<DimensionDefinition>`，每项保存资源位置 ID 和原始维度定义 NBT（`type`、`generator` 等字段按数据包 JSON 解析后保存，不模拟维度生成）。默认包含 `minecraft:overworld`、`minecraft:the_nether`、`minecraft:the_end`。每次模拟运行或调试开始时，会递归加载当前数据包的 `data/<namespace>/dimension/**.json`，并与上下文已有维度按 ID 合并：数据包可以覆盖原版或已有同名维度，也可以添加自定义维度；无法解析的维度文件会作为读取错误报告。上下文 JSON 的 `dimensions` 会保存/恢复该列表，调试树按维度 ID 展示定义字段层级
 - 内置 `GameRules` 默认表：按 Minecraft Java 版 26.3 收录 58 条游戏规则（名称、分类、Bool/Int 类型、默认值），初始化上下文时填入全部默认值；上下文文件中的 `gameRules` 会一并保存/恢复，使用 `gameRule(name)` 和 `withGameRule(name, GameRuleValue)` 读取或生成修改后的上下文。**已接入行为的规则只有 `max_command_sequence_length`（函数执行链限制，默认 65536；命令方块链未实现）和 `max_command_forks`（函数标签多目标调用及 `execute as/at` 分支的命令上下文计数）**；其余 56 条规则仍未实现，源码注释逐条标明状态
 - `max_command_sequence_length` 限制同一轮运行中主函数及所有嵌套调用函数累计执行的命令数；实际生效上限还受 `SimulationOptions.maxCommands` 限制（取较小值）。超过时抛出 `SimulationLimitException` 并中止，错误信息会明确说明“仅实现函数执行链；命令方块链未实现”
@@ -192,7 +192,7 @@ language=zh_cn
 - EULA：默认未同意；选择后必须明确输入 `yes` 或 `no`。只有同意后才写入 `minecraft-server/26.3/eula.txt` 的 `eula=true`，拒绝则写 `eula=false`；官方协议地址 <https://aka.ms/MinecraftEULA>
 - “下载并校验 Minecraft 26.3 服务端”：需先同意 EULA；读取 Mojang 官方 version manifest 定位 26.3，下载官方 `server.jar`（约 62.3 MB），校验大小和 Mojang SHA-1 后原子写入 `minecraft-server/26.3/server.jar` 并留下 `server.jar.sha1`；下载失败或校验失败会删除临时文件。下载在后台线程进行，echo area 显示解析/下载进度/结果，完成后刷新菜单为“已安装并校验”
 
-对应配置键为 `mc_server_ip`、`mc_server_port`、`mc_server_java`、`mc_server_proxy`、`mc_server_eula`。在调试模式中按 `C-c C-r` 启动调试时，RedTrace 会以 `minecraft-server/26.3` 为工作目录运行 `java -jar server.jar nogui`：需要已下载并校验的 `server.jar`、已同意的 EULA 和可用的 Java 25。启动前会清理上次可能残留的运行文件，把设置中的 `mc_server_ip` / `mc_server_port` 写入 `server.properties` 的 `server-ip` / `server-port`，并强制写入 `online-mode=false`（正版验证始终关闭）、`white-list=false` 和 `enforce-whitelist=false`（白名单始终关闭，保证服务端可以直接进入；已有对应值会被覆盖）；读取到服务器日志中的 `Done ...! For help` 后自动向控制台发送 `tick freeze`（等价 `/tick freeze`），并按当前游戏上下文逐条发送 `gamerule <规则> <值>`（26.3 共 58 条）；冻结与全部规则同步完成后，RedTrace 还会在同一批就绪命令中执行 `execute as @e run data get entity @s`，把当前已加载实体的 NBT 填入游戏上下文；实体快照写入后调试会话才开始执行；整批就绪命令完成后，mode line 最右端的 `▣` 变为绿色。
+对应配置键为 `mc_server_ip`、`mc_server_port`、`mc_server_java`、`mc_server_proxy`、`mc_server_eula`。在调试模式中按 `C-c C-r` 启动调试时，RedTrace 会以 `minecraft-server/26.3` 为工作目录运行 `java -jar server.jar nogui`：需要已下载并校验的 `server.jar`、已同意的 EULA 和可用的 Java 25。启动前会清理上次可能残留的运行文件，把设置中的 `mc_server_ip` / `mc_server_port` 写入 `server.properties` 的 `server-ip` / `server-port`，并强制写入 `online-mode=false`（正版验证始终关闭）、`white-list=false` 和 `enforce-whitelist=false`（白名单始终关闭，保证服务端可以直接进入；已有对应值会被覆盖）；读取到服务器日志中的 `Done ...! For help` 后自动向控制台发送 `tick freeze`（等价 `/tick freeze`），并按当前游戏上下文逐条发送 `gamerule <规则> <值>`（26.3 共 58 条）；冻结与全部规则同步完成后，RedTrace 还会在同一批就绪命令中依次执行 `execute as @a run data get entity @s UUID` 和 `execute as @e run data get entity @s`，用玩家 UUID 给对应实体补回 `id:"minecraft:player"`，把当前已加载实体的 NBT 填入游戏上下文；实体快照写入后调试会话才开始执行；整批就绪命令完成后，mode line 最右端的 `▣` 变为绿色。
 
 调试正常结束、取消、重新运行、退出调试模式或退出程序时，RedTrace 会向服务器控制台发送 `stop` 并等待进程退出；超时则依次调用普通终止和强制终止。只有进程退出后才会递归删除 `world`、`logs`、`libraries`、`versions`、缓存等本次或上次调试生成的运行文件，保留 `server.jar`、`eula.txt`、`server.properties` 和下载校验标记 `server.jar.sha1`。`server.properties` 中除 `server-ip`、`server-port`、`online-mode`、`white-list` 和 `enforce-whitelist` 外的其他属性、注释和顺序会保留；除这些保留文件外，不要在 `minecraft-server/26.3` 中放置需要跨调试保留的自定义文件。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始，原因会显示在 `*RedTrace Output*` 和 echo area。官方服务端 jar 不随本项目分发，由用户在同意 EULA 后从 Mojang 官方地址下载。
 
@@ -210,7 +210,7 @@ System.out.println(output.text());   // The game is frozen
 - `execute(String)` 默认等待 5 秒；`execute(String, long timeoutMillis)` 可自定义超时。
 - 命令可以带或不带开头的 `/`；命令串行发送，一次只执行一条。
 - `send(String)` 只发送命令并等待写入完成，不等待或返回文本反馈；如果服务器仍在启动，会等待其进入 `RUNNING` 后再写入。它和 `execute` 共用串行队列，保证发送顺序。
-- `MinecraftServerLifecycle.setReadyCommands(List<String>)` 可在 `start` 前设置服务器就绪后依次执行的命令；这些命令全部发送并收集完反馈后才进入 `RUNNING`。调试启动用它发送 `tick freeze`、当前上下文的全部 gamerule 和 `execute as @e run data get entity @s`。
+- `MinecraftServerLifecycle.setReadyCommands(List<String>)` 可在 `start` 前设置服务器就绪后依次执行的命令；这些命令全部发送并收集完反馈后才进入 `RUNNING`。调试启动用它发送 `tick freeze`、当前上下文的全部 gamerule、`execute as @a run data get entity @s UUID` 和 `execute as @e run data get entity @s`。
 - `MinecraftServerLifecycle.setReadyOutputListener(Consumer<MinecraftServerCommandOutput>)` 可在 `start` 前接收整批就绪命令的文本输出；调试启动用它解析实体 NBT 并填充游戏上下文。
 - `execute` 开始前会等待此前 `send` 命令的文本反馈排空，避免把镜像命令的反馈误收为自身输出。
 - `MinecraftServerCommandOutput` 包含规范化后的 `command`、不可变的 `lines`、`timedOut`，以及 `text()`（按行拼接）和 `hasOutput()`。
@@ -371,7 +371,7 @@ System.out.println(output.text());   // The game is frozen
 - `-c` 后必须跟双引号括起的命令（带或不带开头 `/` 均可）；命令中的双引号写成 `\"`，反斜杠写成 `\\`，其他反斜杠序列原样保留。例如 `mts -c "say \"hello\""` 会发送 `say "hello"`。缺少引号、引号未闭合、空命令或闭合引号后还有多余参数时只显示用法，不发送请求。
 - 上述两种操作都仅在调试模式、调试运行仍活动且 Minecraft 服务端处于 `RUNNING` 时可用；非调试模式、尚未启动调试或服务端未就绪时会在 echo area 说明原因。
 - `-c` 由后台串行线程交给服务端控制台；返回的文本消息追加到 `*RedTrace Output*`，echo area 显示单行响应或 `Line one | Line two` 形式的短摘要，较长/多行响应显示“返回了 N 行”的摘要。
-- `-ue` 重新执行 `execute as @e run data get entity @s`，用返回的全部实体替换游戏上下文的实体列表；`@e` 不按类型过滤，玩家也会保留。成功时 echo area 显示刷新数量，调试暂停时会立即重建“实体”树节点；查询失败时保留原实体列表并报告错误。没有实体时该查询不会产生文本反馈，刷新结果为空列表。
+- `-ue` 重新执行 `execute as @e run data get entity @s`，用返回的全部实体替换游戏上下文的实体列表；`@e` 不按类型过滤，玩家也会保留。如果返回的实体缺少 `id`，还会执行 `execute as @a run data get entity @s UUID`，仅按 UUID 给对应玩家补上 `id:"minecraft:player"`，让 `@a`、`@p`、`@r` 能识别这些玩家；其他缺少 `id` 的实体不会被当作玩家。成功时 echo area 显示刷新数量，调试暂停时会立即重建“实体”树节点；查询失败时保留原实体列表并报告错误。没有实体时该查询不会产生文本反馈，刷新结果为空列表。
 
 ## 嵌入编辑器的调试器 API
 
@@ -468,7 +468,7 @@ io.github.bxwbb.cli.BatchMain [选项] <function-file>
 @e[x=0,y=64,z=0,dx=10,dy=5,dz=10,nbt={data:{owner:"Alice"}}]
 ```
 
-- 变量：`@e` 所有实体、`@a` 所有玩家（`id` 为 `minecraft:player`）、`@p` 最近玩家、`@r` 随机玩家、`@s` 当前执行者
+- 变量：`@e` 所有实体、`@a` 所有玩家（`id` 为 `minecraft:player`；从服务端刷新时会按 UUID 补回玩家类型）、`@p` 最近玩家、`@r` 随机玩家、`@s` 当前执行者
 - `distance=<range>`：到选择器原点的三维欧氏距离，支持 `..5`、`3..`、`2..8`、精确值；负数/非法范围报错
 - `x/y/z`：选择器原点坐标，可写绝对数字或 `~` 相对当前执行位置；`dx/dy/dz`：以该原点为角的包围盒（包含边界）
 - `type=<实体ID>` / `type=!<实体ID>`：按实体 `id` 匹配，可省略 `minecraft:` 命名空间；`type=!#namespace:path` / `type=#namespace:path` 读取 `data/<namespace>/tags/entity_type/<path>.json`（兼容 `entity_types`）并递归展开嵌套标签、支持 `required:false`
@@ -918,10 +918,11 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 ### 未发布
 
 - 游戏上下文新增维度列表：默认包含主世界、下界、末地三个原版维度；每次模拟/调试开始递归加载当前数据包 `data/<namespace>/dimension/**.json`，并与上下文已有维度按 ID 合并（数据包可覆盖同名维度）；维度定义保存为 `NbtCompound` 并通过上下文 JSON 的 `dimensions` 字段保存/恢复，调试树新增“维度”分支。
-- 调试模式的 `M-x mts` / `M-x minecraft_test_server` 改为在同一个 `M-x` 输入中携带参数，不再二次打开提示：单独输入显示用法；`-c "..."` 经后台串行线程执行服务端命令（`\"` 转义双引号、`\\` 转义反斜杠）；`-ue`（update_entity）重新执行 `execute as @e run data get entity @s` 并刷新游戏上下文的实体列表，结果包括玩家；启动实体快照与 `-ue` 共用同一查询命令。
+- 调试模式的 `M-x mts` / `M-x minecraft_test_server` 改为在同一个 `M-x` 输入中携带参数，不再二次打开提示：单独输入显示用法；`-c "..."` 经后台串行线程执行服务端命令（`\"` 转义双引号、`\\` 转义反斜杠）；`-ue`（update_entity）重新执行 `execute as @e run data get entity @s` 并刷新游戏上下文的实体列表，结果包括玩家；启动实体快照与 `-ue` 共用实体查询和玩家 UUID 补全查询。
+- 修复从 Minecraft 服务端刷新实体后 `@a`/`@p`/`@r` 找不到玩家的问题：`/data get entity` 不返回 `id`，RedTrace 现在会在启动快照和 `-ue` 发现缺少 `id` 的实体时追加 `execute as @a run data get entity @s UUID`，仅按 UUID 给玩家补上 `id:"minecraft:player"`；`@e` 仍匹配所有实体，其他缺少 `id` 的实体不会被当作玩家。
 - 调试启动的 Minecraft 服务端现在始终写入 `online-mode=false`（正版验证关闭）、`white-list=false` 和 `enforce-whitelist=false`（白名单关闭，保证服务端可以直接进入；已有对应值会被覆盖），并在日志出现 `Done ...! For help` 后自动执行 `tick freeze`（等价 `/tick freeze`），与随后同步的 gamerule 设置全部完成后把 mode line 状态灯变为绿色。
 - 调试模式同步游戏规则与记分板命令：启动服务端时在 `tick freeze` 后按当前游戏上下文逐条发送全部 58 条 `gamerule <规则> <值>`，这些启动命令完成并进入 `RUNNING` 后，需要服务端的镜像命令才会按顺序写入；模拟中本地成功执行的 `scoreboard` / `gamerule` 命令（包括函数体内、`execute ... run`、`return run` 和宏展开后的命令）按执行顺序同步到服务端，本地失败或条件不成立的命令不发送。新增 `MinecraftServerCommandConsole.send(String)` 串行发送接口、`MinecraftServerLifecycle.setReadyCommands(List<String>)` 与 `DebugSession.Builder.serverCommandMirror(...)`；镜像失败会作为命令错误上报。`execute` 在此前有镜像发送时会等待其反馈排空，避免输出串扰。
-- 调试启动新增服务端实体快照：服务端就绪后执行 `execute as @e run data get entity @s`，把每个实体的 NBT 解析为 `NbtCompound` 并替换游戏上下文 `entities`；调试会话等待快照写入后才开始。调试树实体节点优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标；新增 `MinecraftServerLifecycle.setReadyOutputListener(Consumer<MinecraftServerCommandOutput>)` 接收整批就绪命令输出。启动前会清理 `world`，因此快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，NBT 按原样保存。
+- 调试启动新增服务端实体快照：服务端就绪后执行 `execute as @e run data get entity @s`，把每个实体的 NBT 解析为 `NbtCompound` 并替换游戏上下文 `entities`；调试会话等待快照写入后才开始。调试树实体节点优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标；新增 `MinecraftServerLifecycle.setReadyOutputListener(Consumer<MinecraftServerCommandOutput>)` 接收整批就绪命令输出。启动前会清理 `world`，因此快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，玩家类型通过后续的 UUID 查询补全。
 - 根据真实 Minecraft 26.3 服务端验证，移除已不在命令规则表中的 `max_minecart_speed`：`GameRules` 默认表、调试树和中英文文档中的 59 条规则同步更新为 58 条；当前 58 条规则均已验证可被 26.3 服务端接受。
 - 新增 Minecraft 服务器控制台命令接口：`MinecraftServerProcess`（以及 `MinecraftServerLifecycle`）实现 `MinecraftServerCommandConsole`，可串行执行 `tick freeze` 等控制台命令并返回 `MinecraftServerCommandOutput`（`command`、`lines`、`timedOut`、`text()`、`hasOutput()`）；收集 `System chat:` 文本反馈，支持默认 5 秒或自定义超时，不包含结构化命令返回码。
 - 新增 Emacs 设置“跳过无法解析的行”（`RedTrace.ini` 的 `skip_unparsable_lines`，默认关闭）：开启后普通模拟和调试会跳过语法无法解析的物理行，保留原始行号并继续执行其余行，便于逐步补齐命令支持；解析成功但执行时返回错误的命令仍按错误处理。README 补充架构前提：所有纯数据组件（`storage`、`scoreboard` 等）和纯客户端输出组件（`say`、`tellraw`、`title` 等）由 RedTrace 模拟，实体、方块等真实世界状态由真实 Minecraft 服务器模拟。

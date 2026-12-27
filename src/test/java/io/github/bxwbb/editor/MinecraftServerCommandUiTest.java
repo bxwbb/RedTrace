@@ -3,7 +3,10 @@ package io.github.bxwbb.editor;
 import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerStatus;
+import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.GameContext;
+import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.simulate.TargetSelector;
 import io.github.bxwbb.storage.NbtString;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +24,7 @@ import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -28,6 +32,7 @@ class MinecraftServerCommandUiTest {
     private static final String USAGE =
             "Usage: mts -c \"<command>\" | mts -ue (update_entity)";
     private static final String ENTITY_QUERY = "execute as @e run data get entity @s";
+    private static final String PLAYER_UUID_QUERY = "execute as @a run data get entity @s UUID";
     private static final String PLAYER_ENTITY = """
             {id:"minecraft:player",Pos:[1.0d,64.0d,2.0d],UUID:[I;1,2,3,4]}
             """.strip();
@@ -36,6 +41,12 @@ class MinecraftServerCommandUiTest {
             """.strip();
     private static final String ARMOR_STAND_ENTITY = """
             {id:"minecraft:armor_stand",Pos:[2.0d,64.0d,2.0d],UUID:[I;9,10,11,12]}
+            """.strip();
+    private static final String PLAYER_ENTITY_WITHOUT_ID = """
+            {Pos:[1.0d,64.0d,2.0d],UUID:[I;1,2,3,4],playerGameType:0,Inventory:[],foodLevel:20}
+            """.strip();
+    private static final String PIG_ENTITY_WITHOUT_ID = """
+            {Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}
             """.strip();
 
     @TempDir
@@ -180,6 +191,81 @@ class MinecraftServerCommandUiTest {
         assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()),
                 "实体查询失败时不应清空原实体列表");
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+    }
+
+    @Test
+    void updateEntityRestoresPlayerTypesSoAllScoreboardSelectorsWork() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.readyOutputLines = List.of(
+                entityLine("Steve", PLAYER_ENTITY_WITHOUT_ID),
+                entityLine("Pig", PIG_ENTITY_WITHOUT_ID));
+        session = session(write("selectors.mcfunction", """
+                scoreboard objectives add vmr.run dummy
+                scoreboard objectives add vmr.e dummy
+                scoreboard objectives add vmr.p dummy
+                scoreboard objectives add vmr.r dummy
+                scoreboard players set @a vmr.run 0
+                scoreboard players set @e vmr.e 1
+                scoreboard players set @p vmr.p 2
+                scoreboard players set @r vmr.r 3
+                """), server);
+        startDebugAndPauseAtFirstBreakpoint();
+        assertFalse(entityIds(session.gameContextSnapshot()).contains("minecraft:player"),
+                "复现服务端 data get 缺少 id 的上下文");
+
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY, List.of(
+                entityLine("Steve", PLAYER_ENTITY_WITHOUT_ID),
+                entityLine("Pig", PIG_ENTITY_WITHOUT_ID)));
+        server.executeOutputLinesByCommand.put(PLAYER_UUID_QUERY,
+                List.of(entityLine("Steve", "[I;1,2,3,4]")));
+        invokeExtendedCommand("mts -ue");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed 2 Minecraft entities (including players)"));
+        assertEquals(List.of(ENTITY_QUERY, PLAYER_UUID_QUERY), server.executedCommands);
+
+        GameContext refreshed = session.gameContextSnapshot();
+        List<TargetSelector.Target> all = TargetSelector.select(
+                "@e", refreshed.entities(), TargetSelector.Source.ORIGIN);
+        List<TargetSelector.Target> players = TargetSelector.select(
+                "@a", refreshed.entities(), TargetSelector.Source.ORIGIN);
+        assertEquals(2, all.size(), "@e 应匹配玩家和猪");
+        assertEquals(1, players.size(), "@a 应只匹配玩家");
+        assertTrue(players.getFirst().entity().get("id") instanceof NbtString id
+                && id.value().equals("minecraft:player"));
+        assertEquals(players.getFirst().index(),
+                TargetSelector.select("@p", refreshed.entities(), TargetSelector.Source.ORIGIN)
+                        .getFirst().index());
+        assertEquals(players.getFirst().index(),
+                TargetSelector.select("@r", refreshed.entities(), TargetSelector.Source.ORIGIN)
+                        .getFirst().index());
+
+        press(session, 'c', 'n');
+        pumpUntil(() -> session.debugSession() == null
+                && session.message().startsWith("Debug simulation finished"));
+        assertTrue(session.message().startsWith("Debug simulation finished: commands=8;"),
+                session.message());
+
+        GameContext finished = session.gameContextSnapshot();
+        Scoreboard board = finished.scoreboard();
+        List<TargetSelector.Target> finishedPlayers = TargetSelector.select(
+                "@a", finished.entities(), TargetSelector.Source.ORIGIN);
+        List<TargetSelector.Target> finishedAll = TargetSelector.select(
+                "@e", finished.entities(), TargetSelector.Source.ORIGIN);
+        String playerHolder = FunctionSimulator.scoreHolderKey(finishedPlayers.getFirst());
+        String pigHolder = finishedAll.stream()
+                .filter(target -> target.entity().get("id") == null)
+                .map(FunctionSimulator::scoreHolderKey)
+                .findFirst().orElseThrow();
+
+        assertEquals(0, board.get(playerHolder, "vmr.run"));
+        assertEquals(1, board.get(playerHolder, "vmr.e"));
+        assertEquals(1, board.get(pigHolder, "vmr.e"));
+        assertEquals(2, board.get(playerHolder, "vmr.p"));
+        assertEquals(3, board.get(playerHolder, "vmr.r"));
+        assertNull(board.get(pigHolder, "vmr.run"));
+        assertNull(board.get(pigHolder, "vmr.p"));
+        assertNull(board.get(pigHolder, "vmr.r"));
     }
 
     @Test

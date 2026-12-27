@@ -9,6 +9,8 @@ import io.github.bxwbb.server.MinecraftServerStatus;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -28,6 +30,7 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     final List<String> sentCommands = new CopyOnWriteArrayList<>();
     final List<String> executedCommands = new CopyOnWriteArrayList<>();
     volatile List<String> executeOutputLines = List.of();
+    final Map<String, List<String>> executeOutputLinesByCommand = new ConcurrentHashMap<>();
     volatile boolean executeTimedOut;
     volatile String executeError = "";
     private Consumer<MinecraftServerCommandOutput> readyOutputListener = ignored -> { };
@@ -80,7 +83,8 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
         if (!executeError.isEmpty()) {
             throw new IOException(executeError);
         }
-        return new MinecraftServerCommandOutput(command, executeOutputLines, executeTimedOut);
+        List<String> lines = executeOutputLinesByCommand.getOrDefault(command, executeOutputLines);
+        return new MinecraftServerCommandOutput(command, lines, executeTimedOut);
     }
 
     @Override

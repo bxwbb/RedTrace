@@ -33,7 +33,10 @@ import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
+import io.github.bxwbb.storage.NbtArray;
 import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtScalar;
+import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 
 import java.io.IOException;
@@ -49,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -75,6 +79,8 @@ public final class EmacsSession {
     private static final String DEBUG_SERVER_READY_COMMAND = "/tick freeze";
     private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
     private static final String MINECRAFT_ENTITY_QUERY_COMMAND = "execute as @e run data get entity @s";
+    private static final String MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND =
+            "execute as @a run data get entity @s UUID";
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
@@ -1012,6 +1018,8 @@ public final class EmacsSession {
                 commands.add("gamerule " + definition.name() + " " + value);
             }
         }
+        // data get 不返回实体 id；先查询玩家 UUID，给随后的完整实体数据补回 player 类型。
+        commands.add(MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND);
         commands.add(MINECRAFT_ENTITY_QUERY_COMMAND);
         return List.copyOf(commands);
     }
@@ -1037,6 +1045,7 @@ public final class EmacsSession {
 
     private int updateGameContextEntitiesFromServer(MinecraftServerCommandOutput output) {
         List<NbtCompound> entities = new ArrayList<>();
+        Set<UUID> playerUuids = new HashSet<>();
         if (output != null) {
             for (String line : output.lines()) {
                 int marker = line.indexOf(ENTITY_DATA_MARKER);
@@ -1048,14 +1057,75 @@ public final class EmacsSession {
                     NbtTag parsed = SnbtParser.parse(snbt);
                     if (parsed instanceof NbtCompound entity) {
                         entities.add(entity);
+                    } else if (parsed instanceof NbtArray array) {
+                        UUID playerUuid = uuidFromUuidArray(array);
+                        if (playerUuid != null) {
+                            playerUuids.add(playerUuid);
+                        }
                     }
                 } catch (RuntimeException ignored) {
                     // 单条 NBT 无法解析时跳过，其余实体仍可填入上下文。
                 }
             }
         }
+        // 服务端 /data get entity 会省略 id；用玩家 UUID 查询的结果补回类型，不能把未知类型
+        // 实体一概当作玩家，否则 @a/@p/@r 会错误匹配动物或其他实体。
+        if (!playerUuids.isEmpty()) {
+            for (NbtCompound entity : entities) {
+                if (entity.get("id") != null) {
+                    continue;
+                }
+                UUID entityUuid = uuidOfEntity(entity);
+                if (entityUuid != null && playerUuids.contains(entityUuid)) {
+                    entity.put("id", new NbtString("minecraft:player"));
+                }
+            }
+        }
         gameContext.entities(entities);
         return entities.size();
+    }
+
+    private static UUID uuidOfEntity(NbtCompound entity) {
+        return entity.get("UUID") instanceof NbtArray array ? uuidFromUuidArray(array) : null;
+    }
+
+    private static UUID uuidFromUuidArray(NbtArray array) {
+        if (array.size() != 4) {
+            return null;
+        }
+        NbtTag first = array.get(0);
+        NbtTag second = array.get(1);
+        NbtTag third = array.get(2);
+        NbtTag fourth = array.get(3);
+        if (!(first instanceof NbtScalar a) || !(second instanceof NbtScalar b)
+                || !(third instanceof NbtScalar c) || !(fourth instanceof NbtScalar d)) {
+            return null;
+        }
+        long most = (a.asLong() << 32) | (b.asLong() & 0xffffffffL);
+        long least = (c.asLong() << 32) | (d.asLong() & 0xffffffffL);
+        return new UUID(most, least);
+    }
+
+    private static boolean hasEntityDataWithoutId(MinecraftServerCommandOutput output) {
+        if (output == null) {
+            return false;
+        }
+        for (String line : output.lines()) {
+            int marker = line.indexOf(ENTITY_DATA_MARKER);
+            if (marker < 0) {
+                continue;
+            }
+            try {
+                NbtTag parsed = SnbtParser.parse(
+                        line.substring(marker + ENTITY_DATA_MARKER.length()).strip());
+                if (parsed instanceof NbtCompound entity && entity.get("id") == null) {
+                    return true;
+                }
+            } catch (RuntimeException ignored) {
+                // 无法解析的单行不影响其余实体；继续检查后面的行。
+            }
+        }
+        return false;
     }
 
     /** 调试模拟成功执行 scoreboard/gamerule 后同步到真实服务端；服务端未就绪时 send 会等待。 */
@@ -1176,6 +1246,14 @@ public final class EmacsSession {
             minecraftServerCommandExecutor().submit(() -> {
                 try {
                     MinecraftServerCommandOutput output = lifecycle.execute(command);
+                    if (updateEntities && hasEntityDataWithoutId(output)) {
+                        MinecraftServerCommandOutput playerOutput =
+                                lifecycle.execute(MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND);
+                        List<String> combinedLines = new ArrayList<>(output.lines());
+                        combinedLines.addAll(playerOutput.lines());
+                        output = new MinecraftServerCommandOutput(command, combinedLines,
+                                output.timedOut() || playerOutput.timedOut());
+                    }
                     minecraftServerCommandResults.add(
                             new MinecraftServerCommandResult(command, output, null, updateEntities));
                 } catch (IOException | RuntimeException exception) {

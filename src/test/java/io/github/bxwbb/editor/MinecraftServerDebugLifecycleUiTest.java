@@ -6,6 +6,7 @@ import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleValue;
 import io.github.bxwbb.simulate.GameRules;
+import io.github.bxwbb.storage.NbtString;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -83,7 +84,7 @@ class MinecraftServerDebugLifecycleUiTest {
             press(session, 'c', 'd');
             press(session, 'c', 'r');
 
-            assertEquals(GameRules.definitions().size() + 2, server.readyCommands.size());
+            assertEquals(GameRules.definitions().size() + 3, server.readyCommands.size());
             assertEquals("/tick freeze", server.readyCommands.getFirst());
             List<String> expectedRules = new ArrayList<>();
             for (GameRules.Definition definition : GameRules.definitions()) {
@@ -91,6 +92,8 @@ class MinecraftServerDebugLifecycleUiTest {
                         + context.gameRule(definition.name()));
             }
             assertEquals(expectedRules, server.readyCommands.subList(1, expectedRules.size() + 1));
+            assertEquals("execute as @a run data get entity @s UUID",
+                    server.readyCommands.get(expectedRules.size() + 1));
             assertEquals("execute as @e run data get entity @s", server.readyCommands.getLast());
             assertTrue(server.readyCommands.contains("gamerule keep_inventory true"));
             assertTrue(server.readyCommands.contains("gamerule random_tick_speed 7"));
@@ -185,9 +188,13 @@ class MinecraftServerDebugLifecycleUiTest {
             Path file = write("entities.mcfunction", "say ready\n");
             FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
             server.readyOutputLines = List.of(
+                    "\"RT Player\" has the following entity data: [I; 0, 0, 0, 2]",
                     "\"RT Pig\" has the following entity data: "
                             + "{Brain: {memories: {}}, UUID: [I; 0, 0, 0, 1], "
-                            + "Tags: [\"rt_probe\"], Pos: [0.5d, 100.5d, 0.5d], attributes: []}");
+                            + "Tags: [\"rt_probe\"], Pos: [0.5d, 100.5d, 0.5d], attributes: []}",
+                    "\"RT Player\" has the following entity data: "
+                            + "{UUID: [I; 0, 0, 0, 2], Pos: [1.0d, 100.5d, 2.0d], "
+                            + "playerGameType: 0, Inventory: []}");
             EmacsSession session = session(file, server);
 
             press(session, 'c', 'd');
@@ -200,11 +207,16 @@ class MinecraftServerDebugLifecycleUiTest {
             pumpUntil(session, () -> session.debugSession() == null);
 
             GameContext loaded = session.gameContextSnapshot();
-            assertEquals(1, loaded.entities().size());
+            assertEquals(2, loaded.entities().size());
             assertTrue(loaded.entities().getFirst().toSnbt().contains("rt_probe"),
                     loaded.entities().getFirst().toSnbt());
             assertTrue(loaded.entities().getFirst().toSnbt().contains("100.5d"),
                     loaded.entities().getFirst().toSnbt());
+            assertTrue(loaded.entities().stream().anyMatch(entity ->
+                    entity.get("id") instanceof NbtString id
+                            && id.value().equals("minecraft:player")
+                            && entity.toSnbt().contains("playerGameType")),
+                    "启动快照应通过玩家 UUID 查询补回 player 类型");
         } finally {
             EditorLocalization.restore(snapshot);
         }
