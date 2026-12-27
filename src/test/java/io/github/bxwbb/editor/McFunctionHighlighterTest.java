@@ -77,6 +77,18 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsScoreboardObjectivesRemoveObjectiveLikeAdd() {
+        String line = "scoreboard objectives remove vmr.run";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "objectives", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
+        assertEquals(McFunctionHighlighter.OBJECTIVE, styles[line.indexOf("run")],
+                "objective 名中的 run 不应被当作 execute 子命令");
+    }
+
+    @Test
     void highlightsScoreboardPlayersSetForms() {
         String line = "scoreboard players set @a[type=player] vmr.run -12";
         int[] styles = McFunctionHighlighter.highlight(line);

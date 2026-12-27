@@ -348,6 +348,21 @@ public final class FunctionSimulator {
                 }
             }
         }
+        if (command.com_scoreboard() != null) {
+            String objectiveName = scoreboardObjectiveRemoveName(command.com_scoreboard());
+            if (objectiveName != null) {
+                String serverCommand = originalCommandText(call.command(), command);
+                try {
+                    Optional<List<String>> serverOutput = serverCommandMirror.execute(serverCommand);
+                    if (serverOutput.isPresent()) {
+                        return removeLocalScoreboardObjective(objectiveName);
+                    }
+                } catch (IOException exception) {
+                    return CommandResult.failure(EditorLocalization.t(
+                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+                }
+            }
+        }
         CommandResult result = dispatchCommand(command, call);
         if (result.success() && result.error() == null
                 && !isCommandContainer(command)) {
@@ -1416,6 +1431,24 @@ public final class FunctionSimulator {
         return CommandResult.success(result);
     }
 
+    /** 只识别格式完整的 `scoreboard objectives remove <objective>`；无效形状仍交给本地解析报错。 */
+    private static String scoreboardObjectiveRemoveName(McFunctionParser.Com_scoreboardContext ctx) {
+        if (ctx.KW_OBJECTIVES() == null) {
+            return null;
+        }
+        List<McFunctionParser.ScoreArgContext> args = ctx.scoreArg();
+        if (args.size() != 2 || !args.get(0).getText().equals("remove")) {
+            return null;
+        }
+        return args.get(1).getText();
+    }
+
+    /** 服务端执行完成后只删除本地计分项；本地不存在时返回失败 0，不产生命令错误。 */
+    private CommandResult removeLocalScoreboardObjective(String objective) {
+        return context.scoreboard().removeObjective(objective)
+                ? CommandResult.success(1) : CommandResult.failed();
+    }
+
     private CommandResult executeScoreboard(McFunctionParser.Com_scoreboardContext ctx, CommandCall call) {
         List<String> args = new ArrayList<>();
         for (McFunctionParser.ScoreArgContext arg : ctx.scoreArg()) {
@@ -1455,10 +1488,7 @@ public final class FunctionSimulator {
                 if (args.size() != 2) {
                     throw new CommandExecutionException("scoreboard objectives remove 需要名称");
                 }
-                if (!board.removeObjective(args.get(1))) {
-                    throw new CommandExecutionException("记分项 " + args.get(1) + " 不存在");
-                }
-                return CommandResult.success(1);
+                return removeLocalScoreboardObjective(args.get(1));
             }
             if (action.equals("list")) {
                 listener.onData("scoreboard objectives",

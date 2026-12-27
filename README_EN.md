@@ -608,6 +608,14 @@ RedTrace provides an in-memory scoreboard subset:
 - highlighting: command blue, `players`/`set` keyword purple, selector targets teal or literal targets sky blue, `<objective>` sky blue and `<score>` peach
 - Singular `<target>` commands (currently the holder parameters of `get` and `operation`) accept exactly one score holder; `*` is invalid there and multiple selector matches are rejected
 
+### `scoreboard objectives remove`
+
+`scoreboard objectives remove <objective>`:
+
+- In debug mode with a complete command, the full command is sent to the server first; only after it completes is the objective removed locally, together with its display name and all holders' scores.
+- When the local objective does not exist, nothing changes and the command returns failure 0 without a command error or warning.
+- Without a synchronous server channel, the local removal path is used. Highlighting matches `objectives add`: `<objective>` is bold bright sky blue, and a name such as `vmr.run` is colored as one objective token rather than treating `run` as an execute subcommand.
+
 ### `compute`
 
 `compute default integer|float <provider> [scale]` evaluates a numeric provider and returns its integer result. Float results are scaled when provided, floored and clamped to the 32-bit integer range. Integer values reject a scale.
@@ -744,7 +752,7 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 .\gradlew.bat ciTest
 ```
 
-`test` is the full test entry point; 12 historical UI test classes (45 assertion failures) are currently known to be stale and remain unfixed. CI gates use `ciTest`, which runs the other 43 stable test classes; these historical tests should be brought back into the full gate once repaired.
+`test` is the full test entry point; 12 historical UI test classes (45 assertion failures) are currently known to be stale and remain unfixed. CI gates use `ciTest`, which runs the other 44 stable test classes; these historical tests should be brought back into the full gate once repaired.
 
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
@@ -752,6 +760,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- In debug server mode, `scoreboard objectives remove <objective>` now sends the full command first and then removes the local objective and its display name and scores; if the local target does not exist, nothing changes and the command returns failure 0 without an error. Callbacks without synchronous server execution keep the local path; the `<objective>` token gets the same highlighting as `objectives add`.
 - A target selector that matches no entities is now a warning: it prints `[警告]`, returns failure 0, is excluded from the failed-command count, and does not pause as an error; this covers the shared paths in `tellraw`, `title`, `scoreboard players`, `tag`, and `execute as/at`. Debug events gained `DebugEvent.Warning`, and ordinary simulation reports and the CLI also show warnings.
 - Added syntax highlighting for the rule name after `gamerule` (including inside `execute ... run gamerule`); highlighting is positional and does not validate whether the rule exists. Minecraft 26.3 still accepts only snake_case names such as `keep_inventory`; `keepInventory` is reported as an unknown rule.
 - In debug server mode, `tag <targets> remove <name>` now sends the full command first, then uses UUIDs from locally selected targets to run `data get entity <uuid> Tags` for each and replaces the entity's `Tags` with the server result; `Found no elements matching Tags` clears the tags, and `No entity was found` removes that entity from the game context. Future adapters follow the same convention. `ServerCommandMirror` gained an optional synchronous `execute` callback; ordinary simulation or callbacks without it keep the old local path. Tag names after `tag ... add|remove` now have syntax highlighting.

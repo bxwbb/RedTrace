@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -172,6 +173,40 @@ class MinecraftServerDebugLifecycleUiTest {
             assertTrue(snbt.contains("keep"), snbt);
             assertTrue(!snbt.contains("remove_me"), snbt);
             assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugObjectiveRemoveExecutesOnServerThenDeletesLocalObjective() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.executeOutputLinesByCommand.put(
+                    "scoreboard objectives remove vmr.run", List.of("Removed objective vmr.run"));
+            Path file = write("remove-objective.mcfunction", """
+                    scoreboard objectives add vmr.run dummy
+                    scoreboard players set Alice vmr.run 5
+                    scoreboard objectives remove vmr.run
+                    """);
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertEquals(List.of("scoreboard objectives remove vmr.run"), server.executedCommands);
+            assertEquals(List.of(
+                    "scoreboard objectives add vmr.run dummy",
+                    "scoreboard players set Alice vmr.run 5"), server.sentCommands);
+            assertFalse(server.sentCommands.contains("scoreboard objectives remove vmr.run"));
+            GameContext loaded = session.gameContextSnapshot();
+            assertFalse(loaded.scoreboard().hasObjective("vmr.run"));
+            assertTrue(session.message().startsWith("Debug simulation finished: commands=3;"),
+                    session.message());
         } finally {
             EditorLocalization.restore(snapshot);
         }

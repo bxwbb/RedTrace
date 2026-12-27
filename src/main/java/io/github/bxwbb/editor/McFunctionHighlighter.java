@@ -46,6 +46,7 @@ final class McFunctionHighlighter {
     static int[] highlight(String line) {
         int[] styles = new int[line.length()];
         if (highlightScoreboardObjectiveAdd(line, styles)) return styles;
+        if (highlightScoreboardObjectiveRemove(line, styles)) return styles;
         if (highlightScoreboardPlayersSet(line, styles)) return styles;
         int length = line.length();
         int index = 0;
@@ -288,6 +289,34 @@ final class McFunctionHighlighter {
             int[] componentStyles = JsonTagHighlighter.highlight(line.substring(index));
             System.arraycopy(componentStyles, 0, styles, index, componentStyles.length);
         }
+        return true;
+    }
+
+    /** `scoreboard objectives remove <objective>` 使用与 add 相同的命令、子命令和 objective 配色。 */
+    private static boolean highlightScoreboardObjectiveRemove(String line, int[] styles) {
+        int index = skipSpaces(line, 0);
+        int start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("scoreboard")) return false;
+        int commandEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("objectives")) return false;
+        int objectivesEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("remove")) return false;
+        int removeEnd = index;
+        Arrays.fill(styles, 0, commandEnd, COMMAND);
+        Arrays.fill(styles, skipSpaces(line, commandEnd), objectivesEnd, KEYWORD);
+        Arrays.fill(styles, skipSpaces(line, objectivesEnd), removeEnd, KEYWORD);
+        index = skipSpaces(line, removeEnd);
+        int objectiveStart = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index == objectiveStart) return false;
+        Arrays.fill(styles, objectiveStart, index, OBJECTIVE);
         return true;
     }
 
