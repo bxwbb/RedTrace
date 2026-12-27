@@ -21,6 +21,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +48,43 @@ class ServerSettingsAndDownloadTest {
         assertTrue(MinecraftServerJava.versionAtLeast25("openjdk version \"25.0.1\" 2026-10-20"));
         assertTrue(MinecraftServerJava.versionAtLeast25("java version \"26.3\" 2026-12-01"));
         assertFalse(MinecraftServerJava.versionAtLeast25("openjdk version \"21.0.3\" 2024-04-16"));
+    }
+
+    @Test
+    void javaDetectionScansNestedJdkRootsAndSkipsOlderVersions() throws IOException {
+        String executableName = javaExecutableName();
+        Path olderDirect = fakeJava(tempDir.resolve("direct-jdk21"), "21.0.3", executableName);
+        Path roots = tempDir.resolve("jdks");
+        fakeJava(roots.resolve("corretto-17"), "17.0.11", executableName);
+        Path jdk26 = fakeJava(roots.resolve("openjdk-26.0.2.1"), "26.0.2.1", executableName);
+
+        assertEquals(jdk26.toRealPath().toString(),
+                MinecraftServerJava.detectCandidates(List.of(olderDirect), List.of(roots), executableName));
+    }
+
+    @Test
+    void javaDetectionParsesReleaseMetadataAndLegacyVersionNumbers() throws IOException {
+        String executableName = javaExecutableName();
+        Path java8 = fakeJava(tempDir.resolve("jre8"), "1.8.0_411", executableName);
+        Path java25 = fakeJava(tempDir.resolve("jdk25"), "25.0.1", executableName);
+
+        assertEquals(8, MinecraftServerJava.javaMajorVersion(java8));
+        assertEquals(25, MinecraftServerJava.javaMajorVersion(java25));
+        assertTrue(MinecraftServerJava.versionAtLeast25("openjdk version \"25-ea\" 2026-01-01"));
+        assertFalse(MinecraftServerJava.versionAtLeast25("java version \"1.8.0_411\""));
+        assertFalse(MinecraftServerJava.versionAtLeast25("openjdk version \"24.0.2\""));
+    }
+
+    @Test
+    void registryCandidatesExpandEnvironmentVariables() {
+        String output = "    JavaHome    REG_SZ    C:\\Java\\jdk25\n"
+                + "    Path    REG_EXPAND_SZ    %ProgramFiles%\\Eclipse Adoptium\\jdk-25\n";
+        List<Path> candidates = MinecraftServerJava.parseRegistryCandidates(
+                output, "java.exe", Map.of("ProgramFiles", "C:\\Program Files"));
+
+        assertTrue(candidates.contains(Path.of("C:\\Java\\jdk25", "bin", "java.exe")), candidates.toString());
+        assertTrue(candidates.contains(Path.of("C:\\Program Files", "Eclipse Adoptium", "jdk-25", "bin", "java.exe")),
+                candidates.toString());
     }
 
     @Test
@@ -288,6 +327,19 @@ class ServerSettingsAndDownloadTest {
         } catch (java.security.NoSuchAlgorithmException exception) {
             throw new IOException(exception);
         }
+    }
+
+    private static String javaExecutableName() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java";
+    }
+
+    private static Path fakeJava(Path home, String version, String executableName) throws IOException {
+        Path bin = home.resolve("bin");
+        Files.createDirectories(bin);
+        Path executable = bin.resolve(executableName);
+        Files.writeString(executable, "", StandardCharsets.UTF_8);
+        Files.writeString(home.resolve("release"), "JAVA_VERSION=\"" + version + "\"\n", StandardCharsets.UTF_8);
+        return executable;
     }
 
     private static void respond(HttpExchange exchange, byte[] body, String contentType) throws IOException {

@@ -166,7 +166,7 @@ language=zh_cn
 启动菜单的 `设置... → Minecraft 服务器...` 可配置调试时自动启动的 Minecraft 服务器，并保存到 `RedTrace.ini`：
 
 - 服务器 IP / 主机（默认 `127.0.0.1`）和端口（默认 `25565`）
-- Java 25 可执行文件路径；留空时从 `JAVA_HOME` / `PATH` 自动查找 Java 25+。Minecraft 26.3 官方服务端要求 Java 25，RedTrace 自身仍用 Java 21
+- Java 25 可执行文件路径；留空时自动检测：优先检查 `JAVA_HOME` / `JDK_HOME` / `JRE_HOME` / `PATH`，再查 Windows Java/Adoptium/Microsoft/Azul/BellSoft 等注册表项、Mojang 启动器 `runtime`、常见 JDK 厂商安装目录以及 `.jdks`、`.gradle/jdks`、SDKMAN、Scoop 等用户目录；通过 JDK 的 `release` 文件（缺失时执行 `java -version`）筛选 Java 25+，未找到时不缓存空结果。Minecraft 26.3 官方服务端要求 Java 25，RedTrace 自身仍用 Java 21
 - 下载代理：留空直连；`http://host:port` 为无认证 HTTP 代理（访问 HTTPS 下载地址时使用 CONNECT）；`socks5://host:port` 为无认证 SOCKS5 代理（`socks://` 也接受）；不支持代理认证和 `https://` 代理本身
 - EULA：默认未同意；选择后必须明确输入 `yes` 或 `no`。只有同意后才写入 `minecraft-server/26.3/eula.txt` 的 `eula=true`，拒绝则写 `eula=false`；官方协议地址 <https://aka.ms/MinecraftEULA>
 - “下载并校验 Minecraft 26.3 服务端”：需先同意 EULA；读取 Mojang 官方 version manifest 定位 26.3，下载官方 `server.jar`（约 62.3 MB），校验大小和 Mojang SHA-1 后原子写入 `minecraft-server/26.3/server.jar` 并留下 `server.jar.sha1`；下载失败或校验失败会删除临时文件。下载在后台线程进行，echo area 显示解析/下载进度/结果，完成后刷新菜单为“已安装并校验”
@@ -850,6 +850,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 增强 Minecraft 服务器 Java 自动检测：除 `JAVA_HOME` / `PATH` 外，还扫描 `JDK_HOME` / `JRE_HOME`、Windows Java/Adoptium/Microsoft/Azul/BellSoft 等注册表项、Mojang 启动器 `runtime`、常见 JDK 厂商安装目录以及 `.jdks`、`.gradle/jdks`、SDKMAN、Scoop 等用户目录；优先读取 JDK 的 `release` 文件（缺失时执行 `java -version`）筛选 Java 25+，未找到时不缓存空结果。
 - 修复 CI 暴露的测试环境依赖：CLI 帮助测试改用临时 `RedTrace.ini` 固定中文并隔离配置目录，报告窗口测试按内容定位聊天行，避免受系统默认语言和 Windows 临时路径换行影响。
 - 完善 CI / Release 质量门禁：`build.yml` 运行 `ciTest` 稳定回归套件（排除 12 个已知断言过时的历史 UI 测试类，`test` 全量入口仍保留），新增 Windows 回归 job，并按 ref 自动取消过时构建；`release.yml` 只复用同一提交的分支 push 成功构建、不再在发布 job 内兜底编译，发布前用 `.github/scripts/check_release.py` 校验 tag、`build.gradle.kts` / `BatchMain.VERSION`、中英文更新日志段落和两个 JAR 文件名；新增 Dependabot 每周检查 Gradle 与 GitHub Actions 依赖。
 - GitHub Release 的更新摘要末尾恢复“完整更新日志 / Full Changelog”链接，指向相邻版本的 GitHub compare 页面（如 `v1.2.1...v1.2.2`）；发布脚本从更新日志版本顺序自动推断前一个版本，摘要正文仍不显示文件或提交列表。
