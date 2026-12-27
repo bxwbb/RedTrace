@@ -16,14 +16,16 @@ public final class MinecraftServerFiles {
     public static final String SERVER_JAR = "server.jar";
     public static final String SERVER_CHECKSUM = "server.jar.sha1";
     public static final String EULA_FILE = "eula.txt";
-    private static final Set<String> PRESERVED = Set.of(SERVER_JAR, SERVER_CHECKSUM, EULA_FILE);
+    public static final String SERVER_PROPERTIES = "server.properties";
+    private static final Set<String> PRESERVED = Set.of(
+            SERVER_JAR, SERVER_CHECKSUM, EULA_FILE, SERVER_PROPERTIES);
 
     private MinecraftServerFiles() {
     }
 
     /**
-     * 删除服务器目录中除 server.jar、eula.txt 和下载校验标记以外的全部文件和目录。
-     * 服务器运行产生的 world、logs、libraries、versions、配置和缓存都会在调试停止时和下次启动前被移除。
+     * 删除服务器目录中除 server.jar、eula.txt、server.properties 和下载校验标记以外的全部文件和目录。
+     * 服务器运行产生的 world、logs、libraries、versions、其余配置和缓存都会在调试停止时和下次启动前被移除。
      */
     public static void deleteGeneratedFiles(Path serverDirectory) throws IOException {
         if (serverDirectory == null || !Files.isDirectory(serverDirectory)) {
@@ -52,6 +54,51 @@ public final class MinecraftServerFiles {
         if (failure != null) {
             throw failure;
         }
+    }
+
+    /**
+     * 把 RedTrace 的 Minecraft 服务器设置写入 server.properties 的 server-ip / server-port，
+     * 保留文件中的其他属性、注释和顺序。
+     */
+    public static void writeServerProperties(Path applicationDir, MinecraftServerSettings settings)
+            throws IOException {
+        if (applicationDir == null) {
+            throw new IOException("Configuration directory is unavailable");
+        }
+        Path directory = MinecraftServerInstaller.serverDirectory(applicationDir);
+        Files.createDirectories(directory);
+        Path config = directory.resolve(SERVER_PROPERTIES);
+        List<String> lines = Files.exists(config)
+                ? new ArrayList<>(Files.readAllLines(config, StandardCharsets.UTF_8))
+                : new ArrayList<>();
+        boolean updatedIp = false;
+        boolean updatedPort = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String stripped = lines.get(i).strip();
+            if (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith(";")
+                    || stripped.startsWith("[")) {
+                continue;
+            }
+            int equals = stripped.indexOf('=');
+            if (equals < 0) {
+                continue;
+            }
+            String key = stripped.substring(0, equals).strip();
+            if (key.equalsIgnoreCase("server-ip")) {
+                lines.set(i, "server-ip=" + settings.ip());
+                updatedIp = true;
+            } else if (key.equalsIgnoreCase("server-port")) {
+                lines.set(i, "server-port=" + settings.port());
+                updatedPort = true;
+            }
+        }
+        if (!updatedIp) {
+            lines.add("server-ip=" + settings.ip());
+        }
+        if (!updatedPort) {
+            lines.add("server-port=" + settings.port());
+        }
+        Files.write(config, lines, StandardCharsets.UTF_8);
     }
 
     /** 读取 eula.txt 中最后一个有效 eula 值；文件缺失、不可读或为 false 时返回 false。 */

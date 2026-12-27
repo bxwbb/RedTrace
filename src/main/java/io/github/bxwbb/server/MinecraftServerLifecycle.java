@@ -11,7 +11,7 @@ public interface MinecraftServerLifecycle {
     /** 发送控制台 stop 命令并等待进程退出；超时后依次 destroy、destroyForcibly。 */
     void stop() throws IOException;
 
-    /** 删除运行产生的文件；保留 server.jar、eula.txt 和 server.jar.sha1。 */
+    /** 删除运行产生的文件；保留 server.jar、eula.txt、server.properties 和 server.jar.sha1。 */
     void cleanupGeneratedFiles() throws IOException;
 
     /** 当前可供 mode line 展示的服务器状态。 */

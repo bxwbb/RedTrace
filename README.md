@@ -171,9 +171,9 @@ language=zh_cn
 - EULA：默认未同意；选择后必须明确输入 `yes` 或 `no`。只有同意后才写入 `minecraft-server/26.3/eula.txt` 的 `eula=true`，拒绝则写 `eula=false`；官方协议地址 <https://aka.ms/MinecraftEULA>
 - “下载并校验 Minecraft 26.3 服务端”：需先同意 EULA；读取 Mojang 官方 version manifest 定位 26.3，下载官方 `server.jar`（约 62.3 MB），校验大小和 Mojang SHA-1 后原子写入 `minecraft-server/26.3/server.jar` 并留下 `server.jar.sha1`；下载失败或校验失败会删除临时文件。下载在后台线程进行，echo area 显示解析/下载进度/结果，完成后刷新菜单为“已安装并校验”
 
-对应配置键为 `mc_server_ip`、`mc_server_port`、`mc_server_java`、`mc_server_proxy`、`mc_server_eula`。在调试模式中按 `C-c C-r` 启动调试时，RedTrace 会以 `minecraft-server/26.3` 为工作目录运行 `java -jar server.jar nogui`：需要已下载并校验的 `server.jar`、已同意的 EULA 和可用的 Java 25。启动前会清理上次可能残留的运行文件；启动后 mode line 最右端的 `▣` 先显示黄色，读取到服务器日志中的 `Done ...! For help` 后变为绿色。
+对应配置键为 `mc_server_ip`、`mc_server_port`、`mc_server_java`、`mc_server_proxy`、`mc_server_eula`。在调试模式中按 `C-c C-r` 启动调试时，RedTrace 会以 `minecraft-server/26.3` 为工作目录运行 `java -jar server.jar nogui`：需要已下载并校验的 `server.jar`、已同意的 EULA 和可用的 Java 25。启动前会清理上次可能残留的运行文件，并把设置中的 `mc_server_ip` / `mc_server_port` 写入 `server.properties` 的 `server-ip` / `server-port`；启动后 mode line 最右端的 `▣` 先显示黄色，读取到服务器日志中的 `Done ...! For help` 后变为绿色。
 
-调试正常结束、取消、重新运行、退出调试模式或退出程序时，RedTrace 会向服务器控制台发送 `stop` 并等待进程退出；超时则依次调用普通终止和强制终止。只有进程退出后才会递归删除 `world`、`logs`、`libraries`、`versions`、`server.properties`、缓存等本次或上次调试生成的运行文件，仅保留 `server.jar`、`eula.txt` 和下载校验标记 `server.jar.sha1`。不要在 `minecraft-server/26.3` 中放置需要跨调试保留的自定义文件。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始，原因会显示在 `*RedTrace Output*` 和 echo area。官方服务端 jar 不随本项目分发，由用户在同意 EULA 后从 Mojang 官方地址下载。
+调试正常结束、取消、重新运行、退出调试模式或退出程序时，RedTrace 会向服务器控制台发送 `stop` 并等待进程退出；超时则依次调用普通终止和强制终止。只有进程退出后才会递归删除 `world`、`logs`、`libraries`、`versions`、缓存等本次或上次调试生成的运行文件，保留 `server.jar`、`eula.txt`、`server.properties` 和下载校验标记 `server.jar.sha1`。`server.properties` 中除 `server-ip` / `server-port` 外的其他属性、注释和顺序会保留；除这些保留文件外，不要在 `minecraft-server/26.3` 中放置需要跨调试保留的自定义文件。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始，原因会显示在 `*RedTrace Output*` 和 echo area。官方服务端 jar 不随本项目分发，由用户在同意 EULA 后从 Mojang 官方地址下载。
 
 ### 函数超链接
 
@@ -853,7 +853,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 - 修复 CI 暴露的测试环境依赖：CLI 帮助测试改用临时 `RedTrace.ini` 固定中文并隔离配置目录，报告窗口测试按内容定位聊天行，避免受系统默认语言和 Windows 临时路径换行影响。
 - 完善 CI / Release 质量门禁：`build.yml` 运行 `ciTest` 稳定回归套件（排除 12 个已知断言过时的历史 UI 测试类，`test` 全量入口仍保留），新增 Windows 回归 job，并按 ref 自动取消过时构建；`release.yml` 只复用同一提交的分支 push 成功构建、不再在发布 job 内兜底编译，发布前用 `.github/scripts/check_release.py` 校验 tag、`build.gradle.kts` / `BatchMain.VERSION`、中英文更新日志段落和两个 JAR 文件名；新增 Dependabot 每周检查 Gradle 与 GitHub Actions 依赖。
 - GitHub Release 的更新摘要末尾恢复“完整更新日志 / Full Changelog”链接，指向相邻版本的 GitHub compare 页面（如 `v1.2.1...v1.2.2`）；发布脚本从更新日志版本顺序自动推断前一个版本，摘要正文仍不显示文件或提交列表。
-- 调试模式启动调试时自动启动 Minecraft 26.3 服务器：需要已安装并校验的服务端、已同意的 EULA 和可用的 Java 25；mode line 最右端 `▣` 从黄色（启动中）变为绿色（运行），窄窗口中也始终保留该指示灯。调试正常结束、取消、重新运行、退出调试模式或退出程序时发送 `stop`（超时强制结束），进程退出后递归删除 `world`、`logs`、`libraries`、`versions`、`server.properties` 等运行文件，仅保留 `server.jar`、`eula.txt` 和 `server.jar.sha1` 校验标记；服务器无法启动（前置条件不满足或进程创建失败）会阻止本次调试并显示原因。
+- 调试模式启动调试时自动启动 Minecraft 26.3 服务器：需要已安装并校验的服务端、已同意的 EULA 和可用的 Java 25；mode line 最右端 `▣` 从黄色（启动中）变为绿色（运行），窄窗口中也始终保留该指示灯。调试正常结束、取消、重新运行、退出调试模式或退出程序时发送 `stop`（超时强制结束），进程退出后递归删除 `world`、`logs`、`libraries`、`versions` 等运行文件，保留 `server.jar`、`eula.txt`、`server.properties` 和 `server.jar.sha1` 校验标记；每次启动前把设置中的 `mc_server_ip` / `mc_server_port` 写入 `server.properties` 的 `server-ip` / `server-port`，同时保留该文件的其他属性、注释和顺序。服务器无法启动（前置条件不满足或进程创建失败）会阻止本次调试并显示原因。
 
 ### v1.2.2
 

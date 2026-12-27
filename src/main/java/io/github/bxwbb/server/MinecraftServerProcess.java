@@ -87,6 +87,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
             }
             serverDirectory = directory;
             MinecraftServerFiles.deleteGeneratedFiles(directory);
+            MinecraftServerFiles.writeServerProperties(applicationDir, settings);
             recentOutput.clear();
             stopRequested = false;
             ready = false;

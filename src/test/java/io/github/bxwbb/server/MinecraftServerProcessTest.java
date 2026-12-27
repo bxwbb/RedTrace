@@ -30,12 +30,15 @@ class MinecraftServerProcessTest {
     Path tempDir;
 
     @Test
-    void startsMarksRunningStopsAndDeletesRuntimeFilesButKeepsJarEulaAndChecksum() throws Exception {
+    void startsMarksRunningStopsAndCleansRuntimeFilesButKeepsInstallationAndServerProperties()
+            throws Exception {
         installFakeServer();
         Path serverDir = MinecraftServerInstaller.serverDirectory(tempDir);
         Files.createDirectories(serverDir.resolve("world"));
         Files.writeString(serverDir.resolve("world/level.dat"), "stale world", StandardCharsets.UTF_8);
-        Files.writeString(serverDir.resolve("server.properties"), "stale config", StandardCharsets.UTF_8);
+        Files.writeString(serverDir.resolve("server.properties"),
+                "# keep header\nmotd=Keep me\nonline-mode=false\nserver-ip=0.0.0.0\nserver-port=12345\n",
+                StandardCharsets.UTF_8);
 
         FakeLauncher launcher = new FakeLauncher();
         CopyOnWriteArrayList<String> notices = new CopyOnWriteArrayList<>();
@@ -48,9 +51,18 @@ class MinecraftServerProcessTest {
         assertEquals(serverDir, launcher.directory);
         assertEquals(List.of(javaExecutable(), "-jar", "server.jar", "nogui"), launcher.command);
         assertEquals(MinecraftServerStatus.STARTING, server.status());
+        assertTrue(launcher.propertiesAtLaunch.contains("server-ip=127.0.0.1"), launcher.propertiesAtLaunch);
+        assertTrue(launcher.propertiesAtLaunch.contains("server-port=25565"), launcher.propertiesAtLaunch);
+        assertTrue(launcher.propertiesAtLaunch.contains("motd=Keep me"), launcher.propertiesAtLaunch);
         assertFalse(Files.exists(serverDir.resolve("world/level.dat")), "stale world must be removed before launch");
-        assertFalse(Files.exists(serverDir.resolve("server.properties")),
-                "stale server.properties must be removed before launch");
+        String initialProperties = Files.readString(serverDir.resolve("server.properties"), StandardCharsets.UTF_8);
+        assertTrue(initialProperties.contains("# keep header"), initialProperties);
+        assertTrue(initialProperties.contains("motd=Keep me"), initialProperties);
+        assertTrue(initialProperties.contains("online-mode=false"), initialProperties);
+        assertTrue(initialProperties.contains("server-ip=127.0.0.1"), initialProperties);
+        assertTrue(initialProperties.contains("server-port=25565"), initialProperties);
+        assertFalse(initialProperties.contains("server-ip=0.0.0.0"), initialProperties);
+        assertFalse(initialProperties.contains("server-port=12345"), initialProperties);
 
         launcher.process.sayReady();
         awaitStatus(server, MinecraftServerStatus.RUNNING);
@@ -61,7 +73,7 @@ class MinecraftServerProcessTest {
         Files.writeString(serverDir.resolve("logs/latest.log"), "log", StandardCharsets.UTF_8);
         Files.createDirectories(serverDir.resolve("libraries/example"));
         Files.writeString(serverDir.resolve("libraries/example/lib.jar"), "lib", StandardCharsets.UTF_8);
-        Files.writeString(serverDir.resolve("server.properties"), "online-mode=false", StandardCharsets.UTF_8);
+        Files.writeString(serverDir.resolve("usercache.json"), "[]", StandardCharsets.UTF_8);
         Files.writeString(serverDir.resolve("server.jar.part"), "partial", StandardCharsets.UTF_8);
 
         server.stop();
@@ -73,11 +85,18 @@ class MinecraftServerProcessTest {
         assertTrue(Files.isRegularFile(MinecraftServerInstaller.serverJar(tempDir)));
         assertTrue(Files.isRegularFile(MinecraftServerInstaller.eulaFile(tempDir)));
         assertTrue(Files.isRegularFile(serverDir.resolve("server.jar.sha1")));
+        assertTrue(Files.isRegularFile(serverDir.resolve("server.properties")));
         assertFalse(Files.exists(serverDir.resolve("world")));
         assertFalse(Files.exists(serverDir.resolve("logs")));
         assertFalse(Files.exists(serverDir.resolve("libraries")));
-        assertFalse(Files.exists(serverDir.resolve("server.properties")));
+        assertFalse(Files.exists(serverDir.resolve("usercache.json")));
         assertFalse(Files.exists(serverDir.resolve("server.jar.part")));
+        String finalProperties = Files.readString(serverDir.resolve("server.properties"), StandardCharsets.UTF_8);
+        assertTrue(finalProperties.contains("# keep header"), finalProperties);
+        assertTrue(finalProperties.contains("motd=Keep me"), finalProperties);
+        assertTrue(finalProperties.contains("online-mode=false"), finalProperties);
+        assertTrue(finalProperties.contains("server-ip=127.0.0.1"), finalProperties);
+        assertTrue(finalProperties.contains("server-port=25565"), finalProperties);
 
         server.cleanupGeneratedFiles();
         assertEquals(MinecraftServerStatus.STOPPED, server.status());
@@ -140,15 +159,16 @@ class MinecraftServerProcessTest {
         awaitStatus(server, MinecraftServerStatus.RUNNING);
         launcher.process.ignoreStop = true;
 
-        Files.writeString(MinecraftServerInstaller.serverDirectory(tempDir).resolve("server.properties"),
-                "generated", StandardCharsets.UTF_8);
+        Files.writeString(MinecraftServerInstaller.serverDirectory(tempDir).resolve("usercache.json"),
+                "[]", StandardCharsets.UTF_8);
         server.stop();
         server.cleanupGeneratedFiles();
 
         assertEquals(1, launcher.process.stopCommands.get());
         assertTrue(launcher.process.destroyed.get() > 0);
         assertEquals(MinecraftServerStatus.STOPPED, server.status());
-        assertFalse(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("server.properties")));
+        assertFalse(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("usercache.json")));
+        assertTrue(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("server.properties")));
     }
 
     @Test
@@ -162,20 +182,55 @@ class MinecraftServerProcessTest {
         launcher.process.ignoreStop = true;
         launcher.process.ignoreDestroy = true;
         launcher.process.ignoreForcible = true;
-        Files.writeString(MinecraftServerInstaller.serverDirectory(tempDir).resolve("server.properties"),
-                "generated", StandardCharsets.UTF_8);
+        Files.writeString(MinecraftServerInstaller.serverDirectory(tempDir).resolve("usercache.json"),
+                "[]", StandardCharsets.UTF_8);
 
         IOException stopError = assertThrows(IOException.class, server::stop);
         assertTrue(stopError.getMessage().contains("did not exit after stop"), stopError.getMessage());
         assertEquals(MinecraftServerStatus.RUNNING, server.status());
         IOException cleanupError = assertThrows(IOException.class, server::cleanupGeneratedFiles);
         assertTrue(cleanupError.getMessage().contains("still running"), cleanupError.getMessage());
-        assertTrue(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("server.properties")));
+        assertTrue(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("usercache.json")));
 
         launcher.process.exit(0);
         awaitStatus(server, MinecraftServerStatus.STOPPED);
         server.cleanupGeneratedFiles();
-        assertFalse(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("server.properties")));
+        assertFalse(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("usercache.json")));
+    }
+
+    @Test
+    void writesIpAndPortIntoExistingAndNewServerProperties() throws Exception {
+        Path serverDir = MinecraftServerInstaller.serverDirectory(tempDir);
+        Files.createDirectories(serverDir);
+        Path properties = serverDir.resolve("server.properties");
+        Files.writeString(properties,
+                "# keep this comment\n"
+                        + "motd=Keep me\n"
+                        + "online-mode=false\n"
+                        + "server-port=12345\n"
+                        + "SERVER-IP=0.0.0.0\n"
+                        + "server-port=23456\n",
+                StandardCharsets.UTF_8);
+        MinecraftServerSettings configured = settings().withIp("10.0.0.5").withPort(25566);
+
+        MinecraftServerFiles.writeServerProperties(tempDir, configured);
+
+        String updated = Files.readString(properties, StandardCharsets.UTF_8);
+        assertTrue(updated.contains("# keep this comment"), updated);
+        assertTrue(updated.contains("motd=Keep me"), updated);
+        assertTrue(updated.contains("online-mode=false"), updated);
+        assertTrue(updated.contains("server-ip=10.0.0.5"), updated);
+        assertEquals(2, updated.lines().filter(line -> line.equals("server-port=25566")).count(), updated);
+        assertFalse(updated.contains("server-ip=0.0.0.0"), updated);
+        assertFalse(updated.contains("server-port=12345"), updated);
+        assertFalse(updated.contains("server-port=23456"), updated);
+
+        Files.delete(properties);
+        MinecraftServerFiles.writeServerProperties(tempDir, settings().withIp("192.168.1.20").withPort(25567));
+
+        String created = Files.readString(properties, StandardCharsets.UTF_8);
+        assertTrue(created.contains("server-ip=192.168.1.20"), created);
+        assertTrue(created.contains("server-port=25567"), created);
     }
 
     @Test
@@ -185,6 +240,8 @@ class MinecraftServerProcessTest {
         Files.writeString(serverDir.resolve("server.jar"), "jar", StandardCharsets.UTF_8);
         Files.writeString(serverDir.resolve("server.jar.sha1"), "checksum", StandardCharsets.UTF_8);
         Files.writeString(serverDir.resolve("eula.txt"), "eula=true\n", StandardCharsets.UTF_8);
+        Files.writeString(serverDir.resolve("server.properties"), "motd=Keep me\nonline-mode=false\n",
+                StandardCharsets.UTF_8);
         Files.writeString(serverDir.resolve("world/region/r.0.0.mca"), "chunk", StandardCharsets.UTF_8);
         Files.writeString(serverDir.resolve("usercache.json"), "[]", StandardCharsets.UTF_8);
 
@@ -193,6 +250,9 @@ class MinecraftServerProcessTest {
         assertEquals("jar", Files.readString(serverDir.resolve("server.jar"), StandardCharsets.UTF_8));
         assertEquals("checksum", Files.readString(serverDir.resolve("server.jar.sha1"), StandardCharsets.UTF_8));
         assertTrue(Files.readString(serverDir.resolve("eula.txt"), StandardCharsets.UTF_8).contains("eula=true"));
+        String properties = Files.readString(serverDir.resolve("server.properties"), StandardCharsets.UTF_8);
+        assertTrue(properties.contains("motd=Keep me"), properties);
+        assertTrue(properties.contains("online-mode=false"), properties);
         assertFalse(Files.exists(serverDir.resolve("world")));
         assertFalse(Files.exists(serverDir.resolve("usercache.json")));
         MinecraftServerFiles.deleteGeneratedFiles(serverDir);
@@ -242,6 +302,7 @@ class MinecraftServerProcessTest {
         final AtomicInteger launches = new AtomicInteger();
         List<String> command;
         Path directory;
+        String propertiesAtLaunch = "";
         FakeServerProcess process;
 
         @Override
@@ -249,6 +310,10 @@ class MinecraftServerProcessTest {
             launches.incrementAndGet();
             this.command = List.copyOf(command);
             directory = workingDirectory;
+            Path properties = workingDirectory.resolve("server.properties");
+            if (Files.isRegularFile(properties)) {
+                propertiesAtLaunch = Files.readString(properties, StandardCharsets.UTF_8);
+            }
             process = new FakeServerProcess();
             return process;
         }
