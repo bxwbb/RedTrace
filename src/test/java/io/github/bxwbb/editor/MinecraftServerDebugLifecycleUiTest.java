@@ -213,7 +213,8 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
-    void debugNonDummyScoresSyncBeforeEveryCommandAndKeepVirtualHolders() throws Exception {
+    void debugNonDummyScoresSyncOnlyBeforeScoreboardReadingCommandsAndKeepVirtualHolders()
+            throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {
             EditorLocalization.initialize(tempDir, Locale.US);
@@ -226,8 +227,6 @@ class MinecraftServerDebugLifecycleUiTest {
             server.executeOutputLinesByCommand.put(entityQuery, List.of(
                     "Pig has the following entity data: "
                             + "{Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}"));
-            server.queueExecuteOutput(scoreQuery, List.of("Pig has 10 [break_spawner]"));
-            server.queueExecuteOutput(scoreQuery, List.of("Pig has 11 [break_spawner]"));
             server.queueExecuteOutput(scoreQuery, List.of("Pig has 11 [break_spawner]"));
             server.queueExecuteOutput(scoreQuery, List.of("Pig has 20 [break_spawner]"));
             Path file = write("sync-non-dummy.mcfunction", """
@@ -235,8 +234,11 @@ class MinecraftServerDebugLifecycleUiTest {
                     scoreboard objectives add pts dummy
                     scoreboard players set Virtual break_spawner 7
                     scoreboard players set @e break_spawner 1
+                    say no-sync
                     scoreboard players add @e break_spawner 1
-                    """);
+                    say still-no-sync
+                    execute if score %s break_spawner matches 20 run scoreboard players set Marker break_spawner 1
+                    """.formatted(pigUuid));
             EmacsSession session = session(file, server);
 
             press(session, 'c', 'd');
@@ -245,16 +247,16 @@ class MinecraftServerDebugLifecycleUiTest {
 
             assertEquals(List.of(
                     entityQuery, playerQuery, scoreQuery,
-                    entityQuery, playerQuery, scoreQuery,
-                    entityQuery, playerQuery, scoreQuery,
                     entityQuery, playerQuery, scoreQuery), server.executedCommands);
             assertFalse(server.executedCommands.stream().anyMatch(command -> command.endsWith(" pts")),
                     "dummy 计分项不应查询服务端：" + server.executedCommands);
             GameContext loaded = session.gameContextSnapshot();
-            assertEquals(Integer.valueOf(21), loaded.scoreboard().get(pigUuid, "break_spawner"),
-                    "最后一条命令执行前应先同步到服务端的最新分数 20，再加 1");
+            assertEquals(Integer.valueOf(20), loaded.scoreboard().get(pigUuid, "break_spawner"),
+                    "execute if score 读取前应同步到服务端的最新分数 20");
             assertEquals(Integer.valueOf(7), loaded.scoreboard().get("Virtual", "break_spawner"),
                     "虚拟持有者不随服务端实体分数同步变化");
+            assertEquals(Integer.valueOf(1), loaded.scoreboard().get("Marker", "break_spawner"),
+                    "execute if score 条件应基于同步后的 20 成立");
             assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
         } finally {
             EditorLocalization.restore(snapshot);
@@ -280,8 +282,10 @@ class MinecraftServerDebugLifecycleUiTest {
                     scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
                     scoreboard players set @e break_spawner 7
                     scoreboard players set Virtual break_spawner 3
+                    say no-sync
+                    execute if score %s break_spawner matches 7 run scoreboard players set Marker break_spawner 1
                     say done
-                    """);
+                    """.formatted(pigUuid));
             EmacsSession session = session(file, server);
 
             press(session, 'c', 'd');
@@ -289,14 +293,14 @@ class MinecraftServerDebugLifecycleUiTest {
             pumpUntil(session, () -> session.debugSession() == null);
 
             assertEquals(List.of(
-                    entityQuery, "execute as @a run data get entity @s UUID", scoreQuery,
-                    entityQuery, "execute as @a run data get entity @s UUID", scoreQuery,
                     entityQuery, "execute as @a run data get entity @s UUID", scoreQuery),
                     server.executedCommands);
             GameContext loaded = session.gameContextSnapshot();
             assertNull(loaded.scoreboard().get(pigUuid, "break_spawner"),
                     "服务端未赋分的实体不应保留旧分数");
             assertEquals(Integer.valueOf(3), loaded.scoreboard().get("Virtual", "break_spawner"));
+            assertNull(loaded.scoreboard().get("Marker", "break_spawner"),
+                    "旧分数被清除后，execute if score 不应再匹配 7");
             assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
         } finally {
             EditorLocalization.restore(snapshot);

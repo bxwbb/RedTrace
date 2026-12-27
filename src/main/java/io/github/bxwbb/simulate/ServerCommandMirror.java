@@ -32,8 +32,8 @@ public interface ServerCommandMirror {
     }
 
     /**
-     * 在每条函数命令执行前同步服务端状态。默认不执行任何操作；调试模式用它刷新实体与
-     * 非 dummy 计分项分数。抛出的 IOException 会作为当前命令的执行错误上报。
+     * 在执行需要读取计分板的函数命令前同步服务端状态。默认不执行任何操作；调试模式用它
+     * 刷新实体与非 dummy 计分项分数。抛出的 IOException 会作为当前命令的执行错误上报。
      */
     default void syncBeforeCommand(MinecraftContext context) throws IOException {
     }

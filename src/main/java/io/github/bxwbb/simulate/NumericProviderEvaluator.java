@@ -14,6 +14,43 @@ final class NumericProviderEvaluator {
     private NumericProviderEvaluator() {
     }
 
+    /**
+     * 判断整数/浮点数值提供器是否会读取计分板：score 提供器，或任意子提供器/条件谓词中
+     * 依赖计分板的部分。以后接入 score 提供器或谓词条件时，这里会直接覆盖。
+     */
+    static boolean usesScoreboard(NbtTag provider) {
+        if (provider instanceof NbtList list) {
+            for (int i = 0; i < list.size(); i++) {
+                if (usesScoreboard(list.get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (!(provider instanceof NbtCompound compound)) {
+            return false;
+        }
+        if (compound.get("type") instanceof NbtString type) {
+            String normalized = type.value();
+            int colon = normalized.indexOf(':');
+            if (colon >= 0) {
+                normalized = normalized.substring(colon + 1);
+            }
+            if (normalized.equals("score")) {
+                return true;
+            }
+        }
+        if (PredicateEvaluator.usesScoreboard(compound)) {
+            return true;
+        }
+        for (String key : compound.keys()) {
+            if (usesScoreboard(compound.get(key))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static int integer(NbtTag provider, NbtStorage storage) {
         return evalInteger(provider, storage, 0);
     }

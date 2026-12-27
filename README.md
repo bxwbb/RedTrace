@@ -368,11 +368,12 @@ System.out.println(output.text());   // The game is frozen
 
 ### 手动服务端命令
 
-- 在 `M-x` 中直接输入整条命令，不再打开第二个提示框。单独输入 `mts` 或 `minecraft_test_server` 只显示用法，不发送请求；`mts -c "..."` 运行服务端命令，`mts -ue`（update_entity）重新查询并刷新游戏上下文的实体列表。两个命令名等价；`M-x` 空回车会重复上一条完整扩展命令（包括 `mts` 参数）。
+- 在 `M-x` 中直接输入整条命令，不再打开第二个提示框。单独输入 `mts` 或 `minecraft_test_server` 只显示用法，不发送请求；`mts -c "..."` 运行服务端命令，`mts -ue`（update_entity）重新查询并刷新游戏上下文的实体列表，`mts -us`（update_scoreboard）刷新实体并同步非 dummy 计分项分数。两个命令名等价；`M-x` 空回车会重复上一条完整扩展命令（包括 `mts` 参数）。
 - `-c` 后必须跟双引号括起的命令（带或不带开头 `/` 均可）；命令中的双引号写成 `\"`，反斜杠写成 `\\`，其他反斜杠序列原样保留。例如 `mts -c "say \"hello\""` 会发送 `say "hello"`。缺少引号、引号未闭合、空命令或闭合引号后还有多余参数时只显示用法，不发送请求。
-- 上述两种操作都仅在调试模式、调试运行仍活动且 Minecraft 服务端处于 `RUNNING` 时可用；非调试模式、尚未启动调试或服务端未就绪时会在 echo area 说明原因。
+- 上述三种操作都仅在调试模式、调试运行仍活动且 Minecraft 服务端处于 `RUNNING` 时可用；非调试模式、尚未启动调试或服务端未就绪时会在 echo area 说明原因。
 - `-c` 由后台串行线程交给服务端控制台；返回的文本消息追加到 `*RedTrace Output*`，echo area 显示单行响应或 `Line one | Line two` 形式的短摘要，较长/多行响应显示“返回了 N 行”的摘要。
 - `-ue` 重新执行 `execute as @e run data get entity @s`，用返回的全部实体替换游戏上下文的实体列表；`@e` 不按类型过滤，玩家也会保留。如果返回的实体缺少 `id`，还会执行 `execute as @a run data get entity @s UUID`，仅按 UUID 给对应玩家补上 `id:"minecraft:player"`，让 `@a`、`@p`、`@r` 能识别这些玩家；其他缺少 `id` 的实体不会被当作玩家。成功时 echo area 显示刷新数量，调试暂停时会立即重建“实体”树节点；查询失败时保留原实体列表并报告错误。没有实体时该查询不会产生文本反馈，刷新结果为空列表。
+- `-us` 在后台执行与自动同步相同的读取流程：先刷新实体并补回玩家类型，再对上下文中每个带 UUID 的实体和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`，全部查询成功后才在 UI 线程一次写入实体和分数。成功后 echo area 显示实体数、计分项数和分数条数，调试暂停时重建调试树；失败时保留原数据并报错。若本地只有 dummy 计分项或不含计分项，则不发送请求，只提示“没有可更新的非 dummy 计分项”。
 
 ## 嵌入编辑器的调试器 API
 
@@ -671,7 +672,7 @@ scoreboard objectives add <objective> <criteria> [<displayName>]
 - `<objective>`：单个不含空白的词，允许字符 `-`、`+`、`.`、`_`、`A-Z`、`a-z`、`0-9`
 - `<criteria>`：接受简单准则 `dummy`、`trigger`、`deathCount`、`playerKillCount`、`totalKillCount`、`health`、`xp`、`level`、`food`、`air`、`armor`，以及统计复合准则（如 `minecraft.mined:minecraft.oak_log`、`minecraft.killed_by:minecraft.zombie`）；`teamkill.<颜色>` 与 `killedByTeam.<颜色>` 仅做语法校验并标 TODO，队伍事件计分尚未模拟
 - `[<displayName>]`：可选文本组件（JSON/SNBT 对象、数组或字符串）；保存原始组件文本并随游戏上下文 JSON 的 `scoreboard.displayNames` 持久化。记分板侧边栏等显示槽位仍不模拟
-- 记分项名称重复、名称字符非法、准则无效或显示名组件无效会产生命令错误；普通模拟中 `health`/`xp`/统计准则等不会自动随游戏事件更新，调试服务端模式下会在每条命令执行前同步非 dummy 分数（见下文）
+- 记分项名称重复、名称字符非法、准则无效或显示名组件无效会产生命令错误；普通模拟中 `health`/`xp`/统计准则等不会自动随游戏事件更新，调试服务端模式下会在需要读取计分板的命令执行前同步非 dummy 分数（见下文）
 - 语法高亮：`scoreboard` 为命令蓝、`objectives`/`add` 为关键字紫，`<objective>` 为加粗亮天蓝、`<criteria>` 为桃色、`[<displayName>]` 按 JSON 语法着色；`vmr.run` 这样的目标名整体按 objective 色显示，内部的 `run` 不再被误判为 execute 子命令关键字
 
 ### `scoreboard objectives remove`
@@ -687,9 +688,17 @@ scoreboard objectives remove <objective>
 ### 非 dummy 计分项同步
 
 - 仅在调试服务端模式下启用，且仅当本地记分板至少存在一个准则不为 `dummy` 的计分项时才同步；只有 dummy 计分项时不会发出额外服务端查询
-- 每条函数命令执行前，先刷新全部实体（`execute as @e run data get entity @s`；若有实体数据缺少 `id`，再执行 `execute as @a run data get entity @s UUID` 补回玩家类型），再对上下文中每个带 UUID 的实体和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`
+- 按需刷新：只有当前命令需要读取计分板时才在执行前刷新，不再每条命令都刷新。`ScoreboardReadDetector` 是集中标记点，当前识别：
+  - `execute` 的 `if`/`unless`：`score`、`predicate`，以及带 `scores` 过滤器的 `entity`、`as`、`at` 目标选择器；并递归检查 `run` 后的命令
+  - `tellraw`/`title` 的 score 文本组件，以及 `interpret` 为 true 的 NBT/storage 文本组件
+  - `compute default` 与 `data modify ... compute default` 的数值提供器：识别 `score` 提供器及条件谓词中读取计分板的部分（score 提供器的执行求值尚未实现，检测已预留）
+  - `scoreboard players get`/`add`/`remove`/`operation`，以及目标为 `*` 的 `set`/`reset`（读取当前持有者集合）；其他目标只检测带 `scores` 过滤器的选择器
+  - 目标选择器 `scores=...` 已纳入检测；当前选择器求值尚未实现分数过滤，后续实现时可直接复用该检测
+- 需要刷新时，先刷新全部实体（`execute as @e run data get entity @s`；若有实体数据缺少 `id`，再执行 `execute as @a run data get entity @s UUID` 补回玩家类型），再对上下文中每个带 UUID 的实体和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`
 - 服务端返回 `<holder> has <score> [<objective>]` 时把分数写回该 UUID 的本地分数；明确未赋分（`Can't get value of ...; none is set`）、目标不存在（`Unknown scoreboard objective '...'`）、实体不存在或没有反馈时清除该 UUID 的旧记录
 - 虚拟持有者（非上下文实体，例如 `Alice`、`#test`）不会自动变化，不查询也不修改
+- 新增 `mts -us`（`minecraft_test_server -us` 等价）手动执行同一读取流程；后台读取完成后在 UI 线程统一写入实体和分数，只有 dummy 计分项或没有计分项时不请求并提示没有可更新项
+- 扩展方式：新增会读取计分板的命令时实现 `ScoreboardReadDetector.Rule` 并调用 `ScoreboardReadDetector.register(...)`；选择器、谓词、数值提供器和文本组件分别在 `TargetSelector.usesScoreboard`、`PredicateEvaluator.usesScoreboard`、`NumericProviderEvaluator.usesScoreboard`、`TextComponentEvaluator.usesScoreboard` 中登记
 - 查询超时或通信失败会把当前命令标记为同步错误；普通模拟或没有同步服务端通道时不受影响
 
 ### `scoreboard players set`
@@ -930,7 +939,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 .\gradlew.bat ciTest
 ```
 
-`test` 是完整测试入口；当前其中 12 个历史 UI 测试类（45 个断言失败）已知过时，尚未修复。CI 门禁暂用 `ciTest`，运行其余 45 个稳定测试类；修复这些历史测试后应重新纳入全量门禁。
+`test` 是完整测试入口；当前其中 12 个历史 UI 测试类（45 个断言失败）已知过时，尚未修复。CI 门禁暂用 `ciTest`，运行其余 46 个稳定测试类；修复这些历史测试后应重新纳入全量门禁。
 
 测试覆盖 SNBT 的所有标量和容器类型（无后缀整数默认 Int、无后缀小数和科学计数法默认 Float、显式 b/s/l/f/d 后缀与越界检查）、转义往返、类型数组、NBT 路径的多选与负数下标、`set/merge/append/prepend/insert/compute/remove`、`execute` 顺序执行/多条件/中途条件中断不执行 store（已记录的目标保持原值）/结尾 if data 或 predicate 直接输出匹配数量或 1/结尾 unless 成功输出 1/结尾条件失败时 store 写入 0/无修饰 execute run/`store result|success storage` 的类型、倍率、缺失路径、Void 跳过写入、return 输出捕获/`execute if function` 非零返回值语义/`if function` 不可作结尾、函数解析与宏（宏函数仅展开行首 `$` 宏行、每条宏行必须含有效占位符、数字键路径、`Byte/Short/Int/Long` 去类型后缀、`Float/Double` 普通十进制/指数展开/最多15位小数、字符串去最外层引号且保留内部空格、列表/复合标签/数组用 SNBT、直接 SNBT 参数与 `with storage <id>` 无路径整根/有路径单个复合标签、非宏函数忽略参数、宏缺失参数/无参数/无占位符报错）、`function #标签` JSON 读取（顺序、同 id 去重、嵌套标签、`required:false` 可选缺失、必需缺失与循环引用报错）、直接多函数非 Void 返回值和、全 Void 标签返回 Void、`return run function #tag` 首个非 Void 结果即停止并传播、`execute if function #tag` 逐个执行到首个非 Void 结果、标签内宏函数参数、`return` / `return run` / `return fail` 提前返回与返回值传播、32 位整数解析范围（小数/类型后缀/越界解析失败）、`return fail` 为无错误失败 0、`return run` 传播内层成败与结果并对 Void 内层失败返回 0、外层 `execute store result/success ... run return ...` 能捕获 return 自身输出且函数仍立即结束、`return run execute ...` 与 `execute ... run return ...` 在条件不成立时的区别、Void 函数使 `execute store` 跳过写入且 `execute if/unless function` 只把存在且非 0 的返回值视为真、`random` 命令的 `value`/`roll`、闭区间/开区间/完整范围/单值 int_range 解析、至少两个可能值限制（单值/min>max失败输出 0）、`0..2147483646`/`0..`/`..`/完整 32 位范围均能抽取且落在边界、大范围拒绝采样、`execute store success/result` 捕获、命名随机序列现场创建/连续抽样/相同参数 reset 后可重复/seed 与 includeSequenceId/includeWorldSeed 参数效果、`reset *` 移除数量与默认参数更新（随后创建的序列与显式同参数序列一致）、`new_class` 风格的 `return run function` + 宏 + `execute store result` 链、递归上限、命令数上限、谓词组合、错误后继续执行，以及批处理 CLI 选项与退出码。调试 API 测试额外覆盖条件断点、按函数 id / 文件路径设断点、单步进入/跳过/跳出、暂停请求、命令异常暂停、调用栈、暂停时读写 storage、watch 求值、事件线程切换和会话取消。Emacs 编辑器测试覆盖打开文件、minibuffer、字符/行/单词/翻页移动、目标列保持、滚动、制表符和宽字符、控制字符转义、按键解码，Find file 的 Tab 补全（唯一匹配、公共前缀、目录分隔符、候选分页、隐藏项、`~`、光标后缀），目录列表的排序和 `../` 项、`C-n/C-p` 选择、`Enter` 进入目录或打开文件、`^` 返回上级，`.mcfunction` 词法着色（字符串转义、`say` 消息、`#` 注释、宏占位符、数字后缀、水平滚动和普通文件不着色；直接 `function id` 与 `execute ... run function id` 的函数名亮青高亮、字符串里的 function 不误判、淡蓝暂停行上的函数名深青高亮），编辑器断点（`C-x space` 切换、红色圆点断点栏、按文件分别保留、非 `.mcfunction` 缓冲区拒绝、滚动时圆点固定、编辑行时的位置调整），基本编辑（字符 / Enter / Backspace / Delete / C-d、已修改 mode line 标记、Unicode 输入、Dired 只读），`C-x C-s` / `C-x C-w` 保存（UTF-8、BOM 与 CRLF 保留、无修改提示、scratch 新文件、覆盖确认、另存为和断点迁移、写失败保留修改、未保存修改阻止切换与退出确认），mode line 最左端 Vim 风格彩色模式徽标（蓝色 `-- NORMAL --`、绿色 `-- DEBUG --`、淡紫 `-- DIRED --`，选中窗口徽标后为反显白底、未选中窗口暗灰，echo area 不再重复显示模式），调试步入（`C-c i` 的第二键为不带 Ctrl 的 i，也接受 C-c 后 Tab/Ctrl-I：从暂停行步入直接 `function` 调用与 `execute store result ... run function` 嵌套调用，停在被调函数第一行；命中 `function` 调用行的断点先停在执行前，之后 C-c i 可进入、C-c s 可完整执行整个函数并在调用行完成后暂停；进入外层函数后若第一行仍是 function 调用（包括 return run function），会先停在该嵌套调用行执行前，再按 C-c i 进入内层函数、按 C-c s 整体执行内层并在外层调用行暂停，提前 return 会停止被调函数剩余行并恢复外层和主函数继续调试；暂停在 return 行时内联摘要显示 `返回 9`；C-c s 完整执行被调函数并保留其全部 say 输出，只是不进入其内部逐行调试，进入函数后 C-c s 可在函数内逐行、继续完成后恢复主函数缓冲区和光标；前缀提示含 `i Into`；无会话提示；暂停行与普通代码行的函数名颜色），以及调试模式（`C-c C-d` 切到 `-- DEBUG --`、`C-c C-q` 返回 `-- NORMAL --`，重复切换提示，调试模式标记、调试会话活动期间拒绝编辑/打开/另存为、退出后恢复），`C-x s` 保存别名），多窗口框架（`C-x 2` 上下拆分与 `C-x 3` 左右拆分、新窗口共享同一缓冲区、各窗口独立光标与滚动及独立 mode line、选中/未选中窗口的 mode line 样式、`C-x o` 循环选择、`C-x 0` 删除并重分配其余窗口大小、`C-x 1` 保留唯一窗口、在不同窗口打开不同文件与独立修改状态、删除/替换窗口和 `showBufferInWindow` 的未保存保护、共享同一已修改缓冲区的安全删除、最小尺寸拒绝与过小终端自动折叠布局、窗口之间的制表符分隔线（横线 `─`、竖线 `│` 与嵌套交点 `┬`、暗灰样式）、`C-x ^` / `C-x -` 调整高度、`C-x }` / `C-x {` 调整宽度、逐格调整到最小尺寸后拒绝、`C-x +` 恢复均匀、无拆分时提示、`C-x` 前缀提示列出窗口与调整命令）、模拟运行结果窗口（`C-c C-r` 首次在右侧拆出未选中的只读 `*RedTrace Output*`、焦点/光标留在源窗口、say/tellraw/data get 输出捕获、命令错误后继续、语法错误中止报告、状态与命令计数、重复运行复用并刷新同一结果窗口、结果窗口只读不能编辑保存、未保存/非 mcfunction/空间不足时拒绝、旧结果窗口被关闭或替换后重新创建、`tellraw` 的 `text`/`extra`/`translate` 纯文本提取与非法 JSON 错误）、调试模式运行与高亮（调试模式 `C-c C-r` 异步运行到主函数断点暂停、整行淡蓝背景只标当前停止行、`C-c C-s` step over 不进入被调函数并移动高亮、`C-c C-n` 继续立即清除高亮并在下一断点重现、结束后恢复原主函数缓冲区与光标、被调函数断点自动切换源文件并在结束后恢复、普通模式运行忽略断点且不高亮、无活动会话时快捷键提示、`C-c C-q` 取消调试并清除高亮、调试期间编辑/切换窗口被拒绝、输出报告只含聊天/数据/错误与最终计数且不写 `[暂停]` 日志）、调试内联执行摘要（`pauseAfterCommand` 断点/单行在命令执行完成后暂停、只显示当前暂停行摘要且上下各一行淡蓝空行、say/tellraw 与 data get 输出、storage 新增/数值变化/删除的深拷贝对比、错误摘要、function 调用摘要、整块连续淡蓝背景、单步后旧摘要和高亮完全消失不累计、当前暂停行左侧黄色小箭头（带断点显示 `▸●`、无断点只有 `▸`、下一步移动、继续或结束后隐藏、旧暂停行不显示箭头）、摘要显示时按虚拟行滚动保持当前暂停行可见、继续执行后摘要隐藏、结束后恢复原 topLine 且无高亮；DebugSession 测试覆盖后置暂停在嵌套断点下的栈式调用者/被调函数暂停顺序）、storage 树（从 NbtStorage 快照构建“存储”根节点、各 storage id、复合键、列表/数组元素层级，折叠/展开可见前序，空根与特殊字符键转义；UI 中初始 `▸ 存储` 根节点白色选中、Enter 展开为 `▾` 并显示子节点、再按折叠整棵子树、叶子节点可选中且 Enter 无效、`C-n`/`C-p` 与上下方向键移动选中且不改变暂停行、始终只有一行白色选中、焦点在输出窗口时不操作树、继续后整树隐藏；33 个节点的 storage 树自动滚动选中窗口、上滚后根节点移出视口、结束后恢复 topLine；12 种 NBT 类型徽标的文字与 RGB 配色、根与 storage id 的 `{}` 徽标、数组/列表/字符串/复合标签映射，`C-f`/`C-b`/左右方向键只跳过叶子在可展开节点间移动且不改变暂停行、没有可选节点时保持原选中、输出窗口焦点不拦截；普通节点中除复合标签和列表外的所有类型都显示当前值（字节/短整/整型/长整/单精度浮点/双精度浮点/字符串/字节数组/整型数组/长整型数组，例如 `"" class "io.github.bxwbb.text.Test"`、`I count 1`、`[I;1,2]` 格式的完整数组值）、复合标签和列表本行不重复整个容器值；当前暂停命令改变 storage 时，变化节点行默认自动展开祖先及自身，所有变化节点显示旧→新：修改已有值显示旧值→新值并两侧分别截短；新增标量/数组/复合标签显示 `(不存在) → 新值`，窄窗口下完整保留 `(不存在)` 占位并保留新值开头与省略号（例如 `new_class.class` 新增后父复合标签显示 `(不存在) → {class:…`、内部 `class` 字符串显示 `(不存在) → "io.git…`，两行都红并自动展开）、新增容器每个后代也产生新增变化并标红并显示自己的 `(不存在) → 新值`，删除时父节点显示旧→新；未选中红底白字与选中白底红字、下一步无存储变化时清除上一命令标红但仍保留展开状态；StorageChangeFormatter 单元测试覆盖修改/新增/嵌套/列表追加的深拷贝旧新值、删除键和列表项同时产生父节点变化、特殊字符键路径转义及新建 storage 子节点；新增 `new_class.class` 复合标签时父容器和内部 `class` 字符串节点都各自产生新增变化并携带自己的新值；UI 测试在窄窗口验证 `(不存在) → …` 截短、在宽窗口验证 `"" class (不存在) → "io.github.bxwbb.text.Test"` 完整显示），以及用 JLine `Display` + xterm 能力表驱动的真实按键字节流编辑、保存、断点、补全、Dired 和渲染测试。
 
@@ -938,7 +947,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
-- 非 dummy 计分项在调试服务端模式下改为每条函数命令执行前自动同步：先刷新实体并补回玩家类型，再对上下文中每个实体 UUID 和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`；成功时写回分数，服务端明确未赋分、目标不存在、实体不存在或没有反馈时清除该实体旧记录，虚拟持有者保持不变。只有 dummy 计分项时不发出同步查询；`ServerCommandMirror` 新增默认无操作的 `syncBeforeCommand` 回调。
+- 非 dummy 计分项在调试服务端模式下改为按需同步：仅在命令需要读取计分板时、执行前刷新实体并补回玩家类型，再对上下文中每个实体 UUID 和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`；成功时写回分数，服务端明确未赋分、目标不存在、实体不存在或没有反馈时清除该实体旧记录，未知非空反馈保持原值，虚拟持有者保持不变。只有 dummy 计分项时不发出同步查询；新增 `mts -us` / `minecraft_test_server -us` 手动执行同一读取流程并在后台读取后统一写回。新增 `ScoreboardReadDetector.Rule` 注册接口和集中检测类，选择器、谓词、数值提供器、文本组件各自提供 `usesScoreboard` 标记；只有 `dummy` 计分项时 `-us` 不发请求。
 - 修复调试暂停行的函数名高亮下划线向右延伸到行尾的问题：在函数名样式与普通暂停行样式切换时先重置终端属性，再重新设置暂停行背景和文字颜色。
 - `scoreboard objectives remove <objective>` 在调试服务端模式下改为先发送完整命令，再删除本地计分项及其显示名和分数；本地目标不存在时不做任何修改并返回失败 0（不报错）。没有同步服务端通道时保留本地实现；该命令的 `<objective>` 新增与 `objectives add` 相同的语法高亮。
 - 目标选择器没有匹配任何实体时改为警告：输出 `[警告]`，命令返回失败 0，不计入失败命令数，也不触发错误暂停；覆盖 `tellraw`、`title`、`scoreboard players`、`tag` 和 `execute as/at` 等共用路径。调试事件新增 `DebugEvent.Warning`，普通模拟报告与 CLI 也会显示警告。

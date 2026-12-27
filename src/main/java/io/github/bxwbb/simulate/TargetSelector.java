@@ -55,6 +55,79 @@ public final class TargetSelector {
         return raw != null && raw.startsWith("@");
     }
 
+    /**
+     * 判断选择器文本是否含有会读取计分板的 {@code scores} 过滤器。
+     *
+     * <p>当前 {@link #parse(String)} 尚未实现分数筛选，但同步检测需要先识别这个语法位置；
+     * 以后实现目标选择器分数过滤时，直接复用本方法即可让相关命令在读取前自动刷新计分板。</p>
+     */
+    public static boolean usesScoreboard(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String text = raw.strip();
+        if (text.length() >= 2) {
+            char first = text.charAt(0);
+            if ((first == '"' || first == '\'') && first == text.charAt(text.length() - 1)) {
+                text = text.substring(1, text.length() - 1).strip();
+            }
+        }
+        if (!text.startsWith("@")) {
+            return false;
+        }
+        int open = text.indexOf('[');
+        if (open < 0) {
+            return false;
+        }
+        int square = 0;
+        int curly = 0;
+        char quote = 0;
+        boolean escaped = false;
+        int optionStart = open + 1;
+        for (int i = open; i < text.length(); i++) {
+            char current = text.charAt(i);
+            if (quote != 0) {
+                if (escaped) {
+                    escaped = false;
+                } else if (current == '\\') {
+                    escaped = true;
+                } else if (current == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (current == '"' || current == '\'') {
+                quote = current;
+            } else if (current == '{') {
+                curly++;
+            } else if (current == '}') {
+                curly--;
+            } else if (current == '[') {
+                square++;
+            } else if (current == ']') {
+                square--;
+                if (square == 0) {
+                    return optionReadsScoreboard(text.substring(optionStart, i));
+                }
+            } else if (current == ',' && square == 1 && curly == 0) {
+                if (optionReadsScoreboard(text.substring(optionStart, i))) {
+                    return true;
+                }
+                optionStart = i + 1;
+            }
+        }
+        return false;
+    }
+
+    private static boolean optionReadsScoreboard(String option) {
+        String text = option.strip();
+        if (text.startsWith("!")) {
+            text = text.substring(1).stripLeading();
+        }
+        int equals = text.indexOf('=');
+        return equals > 0 && text.substring(0, equals).strip().equals("scores");
+    }
+
     public static List<Target> select(String raw, List<NbtCompound> entities, Source source) {
         return select(raw, entities, source, tag -> {
             throw new CommandExecutionException("目标选择器中的实体类型标签需要数据包上下文：#" + tag);

@@ -292,7 +292,9 @@ public final class FunctionSimulator {
                 CommandResult result;
                 ReturnSignal returned = null;
                 try {
-                    syncServerStateBeforeCommand();
+                    if (ScoreboardReadDetector.readsScoreboard(line.command())) {
+                        syncScoreboardBeforeCommand();
+                    }
                     result = executeCommand(line.command(), call);
                 } catch (ReturnSignal signal) {
                     returned = signal;
@@ -325,7 +327,7 @@ public final class FunctionSimulator {
         return CommandResult.voidResult();
     }
 
-    private void syncServerStateBeforeCommand() {
+    private void syncScoreboardBeforeCommand() {
         try {
             serverCommandMirror.syncBeforeCommand(context);
         } catch (IOException exception) {
@@ -1161,7 +1163,8 @@ public final class FunctionSimulator {
     }
 
     /** 读取 tellraw/title 的第一个目标参数；允许选择器的 NBT 参数内部包含空格。 */
-    private static int targetTokenEnd(String raw) {
+    /** 命令行中第一个参数（支持选择器方括号、NBT 花括号和引号）结束的位置；供命令解析与读取检测共用。 */
+    static int targetTokenEnd(String raw) {
         int square = 0;
         int curly = 0;
         char quote = 0;

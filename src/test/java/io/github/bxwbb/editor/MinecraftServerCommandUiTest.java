@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class MinecraftServerCommandUiTest {
     private static final String USAGE =
-            "Usage: mts -c \"<command>\" | mts -ue (update_entity)";
+            "Usage: mts -c \"<command>\" | mts -ue (update_entity) | mts -us (update_scoreboard)";
     private static final String ENTITY_QUERY = "execute as @e run data get entity @s";
     private static final String PLAYER_UUID_QUERY = "execute as @a run data get entity @s UUID";
     private static final String PLAYER_ENTITY = """
@@ -329,6 +329,77 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void updateScoreboardCommandRefreshesNonDummyScoresAndLeavesDummyAndVirtualHolders()
+            throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        server.executeOutputLinesByCommand.put(scoreQuery,
+                List.of("Pig has 42 [break_spawner]"));
+        session = session(write("update-scoreboard.mcfunction", """
+                scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
+                scoreboard objectives add pts dummy
+                scoreboard players set Virtual break_spawner 7
+                say paused
+                say after
+                """), server);
+
+        press(session, 'n');
+        press(session, 'n');
+        press(session, 'n');
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 3);
+
+        invokeExtendedCommand("mts -us");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed Minecraft server scoreboard: 1 entities, 1 objectives, 1 scores"));
+
+        assertEquals(List.of(ENTITY_QUERY, scoreQuery), server.executedCommands);
+        assertFalse(server.executedCommands.stream().anyMatch(command -> command.endsWith(" pts")));
+        GameContext loaded = session.gameContextSnapshot();
+        assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
+        assertEquals(Integer.valueOf(7), loaded.scoreboard().get("Virtual", "break_spawner"));
+        assertEquals(DebugState.PAUSED, session.debugSession().getState());
+
+        server.executeError = "server offline";
+        invokeExtendedCommand("mts -us");
+        pumpUntil(() -> session.message()
+                .equals("Minecraft server scoreboard refresh failed: server offline"));
+    }
+
+    @Test
+    void updateScoreboardWithoutNonDummyObjectivesOnlyReportsNothingToUpdate() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("update-scoreboard-empty.mcfunction", """
+                scoreboard objectives add pts dummy
+                say paused
+                """), server);
+        press(session, 'n');
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 1);
+
+        invokeExtendedCommand("mts -us");
+
+        assertEquals("No non-dummy scoreboard objectives to update", session.message());
+        assertTrue(server.executedCommands.isEmpty());
+        assertEquals(DebugState.PAUSED, session.debugSession().getState());
+    }
+
+    @Test
     void minecraftTestServerAliasSupportsCommandAndUpdateEntity() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
@@ -362,6 +433,7 @@ class MinecraftServerCommandUiTest {
                 "mts -c \"   \"",
                 "mts -c \"say \\\"",
                 "mts -ue extra",
+                "mts -us extra",
                 "mts -x");
         for (String invocation : invalidInvocations) {
             invokeExtendedCommand(invocation);
@@ -382,11 +454,15 @@ class MinecraftServerCommandUiTest {
         assertEquals("Minecraft server commands are only available in debug mode", session.message());
         invokeExtendedCommand("mts -ue");
         assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        invokeExtendedCommand("mts -us");
+        assertEquals("Minecraft server commands are only available in debug mode", session.message());
         assertTrue(server.executedCommands.isEmpty());
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
 
         press(session, 'c', 'd');
         invokeExtendedCommand("mts -ue");
+        assertEquals("Start a debug run before using Minecraft server commands", session.message());
+        invokeExtendedCommand("mts -us");
         assertEquals("Start a debug run before using Minecraft server commands", session.message());
         assertTrue(server.executedCommands.isEmpty());
 
@@ -395,6 +471,8 @@ class MinecraftServerCommandUiTest {
         invokeExtendedCommand("mts -c \"tick freeze\"");
         assertEquals("Minecraft server is still starting", session.message());
         invokeExtendedCommand("mts -ue");
+        assertEquals("Minecraft server is still starting", session.message());
+        invokeExtendedCommand("mts -us");
         assertEquals("Minecraft server is still starting", session.message());
         assertTrue(server.executedCommands.isEmpty());
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());

@@ -60,6 +60,55 @@ final class TextComponentEvaluator {
         return evaluate(component, storage, scoreboard, FormattedText.Style.DEFAULT);
     }
 
+    /**
+     * 文本组件求值是否会读取计分板。覆盖 score 组件（含未写 type 的旧格式）、
+     * 可递归解释的 extra/with/children，以及 interpret 为 true 的 NBT/storage 组件。
+     * 这些位置以后新增类型时，请在这里补充对应的读取判断。
+     */
+    static boolean usesScoreboard(NbtTag component) {
+        if (component instanceof NbtList list) {
+            for (int i = 0; i < list.size(); i++) {
+                if (usesScoreboard(list.get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (!(component instanceof NbtCompound compound)) {
+            return false;
+        }
+        String typed = null;
+        if (compound.get("type") instanceof NbtString type) {
+            typed = type.value();
+            int colon = typed.indexOf(':');
+            if (colon >= 0) {
+                typed = typed.substring(colon + 1);
+            }
+        }
+        if ("score".equals(typed) || (typed == null && compound.contains("score"))) {
+            return true;
+        }
+        boolean storageOrNbt = typed == null || typed.equals("nbt") || typed.equals("storage");
+        if (storageOrNbt && (compound.contains("nbt") || compound.contains("storage"))
+                && interpretIsTrue(compound.get("interpret"))) {
+            // interpret 会把 storage 中的字符串重新解析为文本组件，可能包含 score 组件。
+            return true;
+        }
+        for (String key : List.of("text", "value", "with", "extra", "children")) {
+            if (usesScoreboard(compound.get(key))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean interpretIsTrue(NbtTag tag) {
+        if (tag instanceof NbtScalar scalar && !(scalar instanceof NbtString)) {
+            return scalar.asDouble() != 0.0d;
+        }
+        return tag instanceof NbtString string && string.value().equalsIgnoreCase("true");
+    }
+
     private static FormattedText evaluate(NbtTag component, NbtStorage storage, Scoreboard scoreboard,
                                           FormattedText.Style inherited) {
         if (component instanceof NbtString string) {

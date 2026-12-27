@@ -50,6 +50,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -145,8 +146,25 @@ public final class EmacsSession {
 
     private record ExtendedCommand(String name, Runnable action) {
     }
+    private enum MinecraftServerRequestKind {
+        COMMAND, UPDATE_ENTITIES, UPDATE_SCOREBOARD
+    }
+
+    private record ServerScoreboardSnapshot(List<NbtCompound> entities, List<String> objectives,
+                                            Map<String, Map<String, Integer>> scores,
+                                            Set<String> clearKeys) {
+        int scoreCount() {
+            int count = 0;
+            for (Map<String, Integer> byObjective : scores.values()) {
+                count += byObjective.size();
+            }
+            return count;
+        }
+    }
+
     private record MinecraftServerCommandResult(String command, MinecraftServerCommandOutput output, String error,
-                                                boolean updateEntities) {
+                                                MinecraftServerRequestKind kind,
+                                                ServerScoreboardSnapshot scoreboard) {
     }
     private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
 
@@ -1047,11 +1065,13 @@ public final class EmacsSession {
     }
 
     private int updateGameContextEntitiesFromServer(MinecraftServerCommandOutput output) {
-        return updateGameContextEntitiesFromServer(gameContext, output);
+        List<NbtCompound> entities = parseGameContextEntities(output);
+        gameContext.entities(entities);
+        return entities.size();
     }
 
-    private int updateGameContextEntitiesFromServer(MinecraftContext target,
-                                                    MinecraftServerCommandOutput output) {
+    /** 把 `data get entity` 与玩家 UUID 查询结果解析为上下文实体列表，并补回玩家类型。 */
+    private static List<NbtCompound> parseGameContextEntities(MinecraftServerCommandOutput output) {
         List<NbtCompound> entities = new ArrayList<>();
         Set<UUID> playerUuids = new HashSet<>();
         if (output != null) {
@@ -1089,8 +1109,7 @@ public final class EmacsSession {
                 }
             }
         }
-        target.entities(entities);
-        return entities.size();
+        return entities;
     }
 
     private static UUID uuidOfEntity(NbtCompound entity) {
@@ -1170,17 +1189,11 @@ public final class EmacsSession {
     }
 
     /**
-     * 每条函数命令执行前，把真实服务端的实体列表和非 dummy 计分项分数同步进调试上下文。
-     * 没有非 dummy 计分项时完全不查询服务端，避免只使用 dummy 目标的调试运行承担额外等待。
+     * 仅在命令需要读取计分板时由模拟器调用：把真实服务端的实体列表和非 dummy 计分项
+     * 分数同步进调试上下文。没有非 dummy 计分项时完全不查询服务端。
      */
     private void syncDebugContextBeforeCommand(MinecraftContext context) throws IOException {
-        Scoreboard scoreboard = context.scoreboard();
-        List<String> trackedObjectives = new ArrayList<>();
-        for (String objective : scoreboard.objectiveNames()) {
-            if (!"dummy".equals(scoreboard.criteria(objective))) {
-                trackedObjectives.add(objective);
-            }
-        }
+        List<String> trackedObjectives = trackedScoreObjectives(context.scoreboard());
         if (trackedObjectives.isEmpty()) {
             return;
         }
@@ -1188,44 +1201,89 @@ public final class EmacsSession {
         if (lifecycle == null) {
             throw new IOException(EditorLocalization.t("Minecraft server is not running"));
         }
+        applyServerScoreboardSnapshot(context,
+                fetchServerScoreboardSnapshot(lifecycle, trackedObjectives));
+    }
+
+    private static List<String> trackedScoreObjectives(Scoreboard scoreboard) {
+        List<String> trackedObjectives = new ArrayList<>();
+        for (String objective : scoreboard.objectiveNames()) {
+            if (!"dummy".equals(scoreboard.criteria(objective))) {
+                trackedObjectives.add(objective);
+            }
+        }
+        return trackedObjectives;
+    }
+
+    /** 在服务端串行读取实体、玩家类型和分数，不直接修改当前游戏上下文，便于手动刷新在后台执行。 */
+    private static ServerScoreboardSnapshot fetchServerScoreboardSnapshot(
+            MinecraftServerLifecycle lifecycle, List<String> objectives) throws IOException {
         MinecraftServerCommandOutput entitiesOutput =
                 lifecycle.execute(MINECRAFT_ENTITY_QUERY_COMMAND);
-        if (entitiesOutput.timedOut()) {
-            throw new IOException(EditorLocalization.t(
-                    "Minecraft server timed out while synchronizing game state"));
-        }
+        requireServerSyncCompleted(entitiesOutput);
         if (hasEntityDataWithoutId(entitiesOutput)) {
             MinecraftServerCommandOutput playersOutput =
                     lifecycle.execute(MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND);
-            if (playersOutput.timedOut()) {
-                throw new IOException(EditorLocalization.t(
-                        "Minecraft server timed out while synchronizing game state"));
-            }
+            requireServerSyncCompleted(playersOutput);
             List<String> combinedLines = new ArrayList<>(entitiesOutput.lines());
             combinedLines.addAll(playersOutput.lines());
             entitiesOutput = new MinecraftServerCommandOutput(MINECRAFT_ENTITY_QUERY_COMMAND,
                     combinedLines, false);
         }
-        updateGameContextEntitiesFromServer(context, entitiesOutput);
-        for (NbtCompound entity : context.entities()) {
+        List<NbtCompound> entities = parseGameContextEntities(entitiesOutput);
+        Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
+        Set<String> clearKeys = new HashSet<>();
+        for (NbtCompound entity : entities) {
             UUID uuid = uuidOfEntity(entity);
             if (uuid == null) {
                 continue;
             }
             String holder = uuid.toString();
-            for (String objective : trackedObjectives) {
+            for (String objective : objectives) {
                 MinecraftServerCommandOutput scoreOutput = lifecycle.execute(
                         "scoreboard players get " + holder + " " + objective);
-                if (scoreOutput.timedOut()) {
-                    throw new IOException(EditorLocalization.t(
-                            "Minecraft server timed out while synchronizing game state"));
-                }
+                requireServerSyncCompleted(scoreOutput);
                 Integer score = scoreFromServerFeedback(scoreOutput.lines(), objective);
                 if (score != null) {
-                    scoreboard.set(holder, objective, score);
+                    scores.computeIfAbsent(holder, ignored -> new LinkedHashMap<>())
+                            .put(objective, score);
                 } else if (scoreOutput.lines().isEmpty()
                         || isNoScoreServerFeedback(scoreOutput.lines(), objective)) {
-                    // 未赋分（或服务端目标已不存在）的实体不保留旧分数；虚拟持有者不在此循环内。
+                    clearKeys.add(holder + "\u0000" + objective);
+                }
+            }
+        }
+        return new ServerScoreboardSnapshot(entities, List.copyOf(objectives), scores, clearKeys);
+    }
+
+    private static void requireServerSyncCompleted(MinecraftServerCommandOutput output) throws IOException {
+        if (output.timedOut()) {
+            throw new IOException(EditorLocalization.t(
+                    "Minecraft server timed out while synchronizing game state"));
+        }
+    }
+
+    private static void applyServerScoreboardSnapshot(MinecraftContext context,
+                                                      ServerScoreboardSnapshot snapshot) {
+        context.entities(snapshot.entities());
+        Scoreboard scoreboard = context.scoreboard();
+        for (NbtCompound entity : snapshot.entities()) {
+            UUID uuid = uuidOfEntity(entity);
+            if (uuid == null) {
+                continue;
+            }
+            String holder = uuid.toString();
+            Map<String, Integer> holderScores = snapshot.scores().getOrDefault(holder, Map.of());
+            for (String objective : snapshot.objectives()) {
+                if (!scoreboard.hasObjective(objective)
+                        || "dummy".equals(scoreboard.criteria(objective))) {
+                    continue;
+                }
+                Integer score = holderScores.get(objective);
+                if (score != null) {
+                    scoreboard.set(holder, objective, score);
+                } else if (snapshot.clearKeys().contains(holder + "\u0000" + objective)) {
+                    // 服务端明确未赋分/不存在时清除旧记录；未知非空反馈保持原值。
                     scoreboard.reset(holder, objective);
                 }
             }
@@ -1276,6 +1334,10 @@ public final class EmacsSession {
             refreshMinecraftServerEntities();
             return;
         }
+        if (options.equals("-us")) {
+            refreshMinecraftServerScoreboard();
+            return;
+        }
         if (options.startsWith("-c")) {
             String command = parseMinecraftServerCommandArgument(options.substring(2));
             if (command != null) {
@@ -1292,7 +1354,7 @@ public final class EmacsSession {
 
     private void showMinecraftTestServerUsage() {
         message = EditorLocalization.t(
-                "Usage: mts -c \"<command>\" | mts -ue (update_entity)");
+                "Usage: mts -c \"<command>\" | mts -ue (update_entity) | mts -us (update_scoreboard)");
     }
 
     /**
@@ -1360,7 +1422,7 @@ public final class EmacsSession {
             message = minecraftServerCommandUnavailableMessage();
             return;
         }
-        submitMinecraftServerRequest(input.strip(), false);
+        submitMinecraftServerRequest(input.strip(), MinecraftServerRequestKind.COMMAND, List.of());
     }
 
     private void refreshMinecraftServerEntities() {
@@ -1369,16 +1431,46 @@ public final class EmacsSession {
             return;
         }
         message = EditorLocalization.t("Refreshing Minecraft server entities...");
-        submitMinecraftServerRequest(MINECRAFT_ENTITY_QUERY_COMMAND, true);
+        submitMinecraftServerRequest(MINECRAFT_ENTITY_QUERY_COMMAND,
+                MinecraftServerRequestKind.UPDATE_ENTITIES, List.of());
     }
 
-    private void submitMinecraftServerRequest(String command, boolean updateEntities) {
+    private void refreshMinecraftServerScoreboard() {
+        if (!canUseMinecraftServerCommand()) {
+            message = minecraftServerCommandUnavailableMessage();
+            return;
+        }
+        List<String> objectives = trackedScoreObjectives(gameContext.scoreboard());
+        if (objectives.isEmpty()) {
+            message = EditorLocalization.t("No non-dummy scoreboard objectives to update");
+            return;
+        }
+        message = EditorLocalization.t("Refreshing Minecraft server scoreboard...");
+        submitMinecraftServerRequest("", MinecraftServerRequestKind.UPDATE_SCOREBOARD, objectives);
+    }
+
+    private void submitMinecraftServerRequest(String command, MinecraftServerRequestKind kind,
+                                              List<String> objectives) {
         MinecraftServerLifecycle lifecycle = Objects.requireNonNull(serverLifecycle, "serverLifecycle");
         try {
             minecraftServerCommandExecutor().submit(() -> {
+                if (kind == MinecraftServerRequestKind.UPDATE_SCOREBOARD) {
+                    try {
+                        ServerScoreboardSnapshot snapshot =
+                                fetchServerScoreboardSnapshot(lifecycle, objectives);
+                        minecraftServerCommandResults.add(
+                                new MinecraftServerCommandResult("", null, null, kind, snapshot));
+                    } catch (IOException | RuntimeException exception) {
+                        minecraftServerCommandResults.add(
+                                new MinecraftServerCommandResult("", null, detailOf(exception),
+                                        kind, null));
+                    }
+                    return;
+                }
                 try {
                     MinecraftServerCommandOutput output = lifecycle.execute(command);
-                    if (updateEntities && hasEntityDataWithoutId(output)) {
+                    if (kind == MinecraftServerRequestKind.UPDATE_ENTITIES
+                            && hasEntityDataWithoutId(output)) {
                         MinecraftServerCommandOutput playerOutput =
                                 lifecycle.execute(MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND);
                         List<String> combinedLines = new ArrayList<>(output.lines());
@@ -1387,18 +1479,25 @@ public final class EmacsSession {
                                 output.timedOut() || playerOutput.timedOut());
                     }
                     minecraftServerCommandResults.add(
-                            new MinecraftServerCommandResult(command, output, null, updateEntities));
+                            new MinecraftServerCommandResult(command, output, null, kind, null));
                 } catch (IOException | RuntimeException exception) {
                     minecraftServerCommandResults.add(
-                            new MinecraftServerCommandResult(command, null, detailOf(exception), updateEntities));
+                            new MinecraftServerCommandResult(command, null,
+                                    detailOf(exception), kind, null));
                 }
             });
         } catch (RuntimeException exception) {
-            message = updateEntities
-                    ? EditorLocalization.t("Minecraft server entity refresh cannot be started: %s",
-                            detailOf(exception))
-                    : EditorLocalization.t("Minecraft server command cannot be started: %s",
-                            detailOf(exception));
+            message = switch (kind) {
+                case UPDATE_ENTITIES -> EditorLocalization.t(
+                        "Minecraft server entity refresh cannot be started: %s",
+                        detailOf(exception));
+                case UPDATE_SCOREBOARD -> EditorLocalization.t(
+                        "Minecraft server scoreboard refresh cannot be started: %s",
+                        detailOf(exception));
+                case COMMAND -> EditorLocalization.t(
+                        "Minecraft server command cannot be started: %s",
+                        detailOf(exception));
+            };
         }
     }
 
@@ -1414,8 +1513,12 @@ public final class EmacsSession {
     }
 
     private void presentMinecraftServerCommandResult(MinecraftServerCommandResult result) {
-        if (result.updateEntities()) {
+        if (result.kind() == MinecraftServerRequestKind.UPDATE_ENTITIES) {
             presentMinecraftServerEntityRefreshResult(result);
+            return;
+        }
+        if (result.kind() == MinecraftServerRequestKind.UPDATE_SCOREBOARD) {
+            presentMinecraftServerScoreboardRefreshResult(result);
             return;
         }
         addDebugOutputLine(FormattedText.plain(
@@ -1472,6 +1575,29 @@ public final class EmacsSession {
         }
         String notice = EditorLocalization.t(
                 "Refreshed %d Minecraft entities (including players)", refreshed);
+        addDebugOutputLine(FormattedText.plain(notice).withTimestamp(debugClock.current()));
+        refreshDebugReport();
+        setMinecraftServerCommandMessage(notice);
+    }
+
+    private void presentMinecraftServerScoreboardRefreshResult(MinecraftServerCommandResult result) {
+        if (result.error() != null) {
+            addDebugOutputLine(FormattedText.plain("[错误] " + result.error())
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
+            refreshDebugReport();
+            setMinecraftServerCommandMessage(
+                    EditorLocalization.t("Minecraft server scoreboard refresh failed: %s",
+                            result.error()));
+            return;
+        }
+        ServerScoreboardSnapshot snapshot = result.scoreboard();
+        applyServerScoreboardSnapshot(gameContext, snapshot);
+        if (debugSession != null && debugSession.getState() == DebugState.PAUSED) {
+            rebuildDebugStorageTree();
+        }
+        String notice = EditorLocalization.t(
+                "Refreshed Minecraft server scoreboard: %d entities, %d objectives, %d scores",
+                snapshot.entities().size(), snapshot.objectives().size(), snapshot.scoreCount());
         addDebugOutputLine(FormattedText.plain(notice).withTimestamp(debugClock.current()));
         refreshDebugReport();
         setMinecraftServerCommandMessage(notice);

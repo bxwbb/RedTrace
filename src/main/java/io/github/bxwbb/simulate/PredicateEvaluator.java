@@ -70,6 +70,50 @@ public final class PredicateEvaluator {
         }
     }
 
+    /**
+     * 判断谓词求值是否会读取计分板。当前包括 entity_scores，以及在条件中嵌套的数值提供器。
+     * 以后新增读取计分板的谓词类型时，在这里登记对应的字段/子结构即可。
+     */
+    public static boolean usesScoreboard(NbtTag predicate) {
+        if (predicate instanceof NbtList list) {
+            for (int i = 0; i < list.size(); i++) {
+                if (usesScoreboard(list.get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (!(predicate instanceof NbtCompound compound)) {
+            return false;
+        }
+        String type = detectorString(compound, "type");
+        if (type == null) {
+            // 原版 JSON 也使用 condition 字段；同时识别，便于以后接入原版谓词文件。
+            type = detectorString(compound, "condition");
+        }
+        if (type == null) {
+            return false;
+        }
+        int colon = type.indexOf(':');
+        if (colon >= 0) {
+            type = type.substring(colon + 1);
+        }
+        return switch (type) {
+            case "entity_scores" -> true;
+            case "all_of", "any_of" -> usesScoreboard(compound.get("terms"));
+            case "inverted" -> usesScoreboard(compound.get("term"));
+            case "int_value_check", "float_value_check" ->
+                    NumericProviderEvaluator.usesScoreboard(compound.get("value"))
+                            || NumericProviderEvaluator.usesScoreboard(compound.get("test"));
+            case "random_chance" -> NumericProviderEvaluator.usesScoreboard(compound.get("chance"));
+            default -> false;
+        };
+    }
+
+    private static String detectorString(NbtCompound compound, String key) {
+        return compound.get(key) instanceof NbtString string ? string.value() : null;
+    }
+
     private static boolean evaluateCore(NbtTag predicate, NbtStorage storage, Scoreboard scoreboard) {
         if (predicate instanceof NbtScalar scalar && !(scalar instanceof NbtString)) {
             return scalar.asDouble() != 0.0d;

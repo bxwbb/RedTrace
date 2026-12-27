@@ -1,0 +1,245 @@
+package io.github.bxwbb.simulate;
+
+import io.github.bxwbb.antlr.McFunctionParser;
+import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.storage.NbtTag;
+import org.antlr.v4.runtime.tree.TerminalNode;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * 判断一条已解析命令在本地求值时是否会读取计分板，用于决定执行前是否从服务器刷新分数。
+ *
+ * <p>这里是“需要刷新计分板”的集中标记点。新增会读取计分板的命令时，实现 {@link Rule}
+ * 并通过 {@link #register(Rule)} 注册；读取计分板的条件/数据由
+ * {@link TargetSelector#usesScoreboard(String)}、{@link PredicateEvaluator#usesScoreboard(NbtTag)}、
+ * {@code NumericProviderEvaluator.usesScoreboard(NbtTag)} 和
+ * {@code TextComponentEvaluator.usesScoreboard(NbtTag)} 分别判断，新增对应语法时在各自
+ * {@code usesScoreboard} 中补充即可。</p>
+ */
+public final class ScoreboardReadDetector {
+    /**
+     * 命令读取标记接口。返回 true 表示该命令在执行前需要最新的计分板分数；
+     * 规则必须是只读的，抛出异常会被忽略（由实际命令执行报告解析/语法错误）。
+     */
+    @FunctionalInterface
+    public interface Rule {
+        boolean readsScoreboard(McFunctionParser.CommandContext command);
+    }
+
+    private static final List<Rule> RULES = new CopyOnWriteArrayList<>();
+
+    static {
+        register(ScoreboardReadDetector::readsExecute);
+        register(ScoreboardReadDetector::readsScoreboardCommand);
+        register(ScoreboardReadDetector::readsReturnRun);
+        register(ScoreboardReadDetector::readsProviderCommand);
+        register(ScoreboardReadDetector::readsTextOrSelectorCommand);
+    }
+
+    private ScoreboardReadDetector() {
+    }
+
+    /** 注册一条读取标记规则；可随时追加，后续命令实现可直接接入。 */
+    public static void register(Rule rule) {
+        RULES.add(Objects.requireNonNull(rule, "rule"));
+    }
+
+    /** 该命令是否会读取本地计分板；无法判断或判断失败时返回 false，不影响实际执行报错。 */
+    public static boolean readsScoreboard(McFunctionParser.CommandContext command) {
+        if (command == null) {
+            return false;
+        }
+        for (Rule rule : RULES) {
+            try {
+                if (rule.readsScoreboard(command)) {
+                    return true;
+                }
+            } catch (RuntimeException ignored) {
+                // 检测只决定是否提前刷新；畸形/未知 SNBT 交给实际执行报告错误。
+            }
+        }
+        return false;
+    }
+
+    private static boolean readsExecute(McFunctionParser.CommandContext command) {
+        McFunctionParser.Com_executeContext execute = command.com_execute();
+        if (execute == null) {
+            return false;
+        }
+        for (McFunctionParser.ExecPartContext part : execute.execPart()) {
+            if (part.condition() != null && conditionReads(part.condition())) {
+                return true;
+            }
+            McFunctionParser.TargetSelectorContext selector = part.targetSelector();
+            if (selector != null && selectorReads(selector.SELECTOR().getText())) {
+                return true;
+            }
+        }
+        if (execute.finalCondition() != null
+                && terminalReads(execute.finalCondition().terminalCondition())) {
+            return true;
+        }
+        return execute.command() != null && readsScoreboard(execute.command());
+    }
+
+    private static boolean conditionReads(McFunctionParser.ConditionContext condition) {
+        // if function 调用的是函数体；函数内每条待执行命令会各自判断，无需在这里提前刷新。
+        if (condition.KW_FUNCTION() != null) {
+            return false;
+        }
+        return terminalReads(condition.terminalCondition());
+    }
+
+    private static boolean terminalReads(McFunctionParser.TerminalConditionContext condition) {
+        if (condition == null || condition.COM_DATA() != null) {
+            return false;
+        }
+        if (condition.KW_SCORE() != null) {
+            return true;
+        }
+        if (condition.KW_PREDICATE() != null) {
+            return predicateReads(condition.snbt().getText());
+        }
+        if (condition.KW_ENTITY() != null) {
+            return selectorReads(condition.targetSelector().SELECTOR().getText());
+        }
+        return false;
+    }
+
+    private static boolean readsScoreboardCommand(McFunctionParser.CommandContext command) {
+        McFunctionParser.Com_scoreboardContext scoreboard = command.com_scoreboard();
+        if (scoreboard == null || scoreboard.KW_PLAYERS() == null) {
+            return false;
+        }
+        List<McFunctionParser.ScoreArgContext> args = scoreboard.scoreArg();
+        if (args.isEmpty()) {
+            return false;
+        }
+        for (int i = 1; i < args.size(); i++) {
+            if (selectorReads(args.get(i).getText())) {
+                return true;
+            }
+        }
+        String action = args.get(0).getText();
+        if (action.equals("get") || action.equals("add")
+                || action.equals("remove") || action.equals("operation")) {
+            return true;
+        }
+        if ((action.equals("set") || action.equals("reset")) && args.size() >= 2) {
+            // * 展开为当前所有持有者，读取的是记分板追踪到的持有者集合。
+            return args.get(1).getText().equals("*");
+        }
+        return false;
+    }
+
+    private static boolean readsReturnRun(McFunctionParser.CommandContext command) {
+        McFunctionParser.Com_returnContext returned = command.com_return();
+        return returned != null && returned.KW_RUN() != null && readsScoreboard(returned.command());
+    }
+
+    private static boolean readsProviderCommand(McFunctionParser.CommandContext command) {
+        if (command.com_compute() != null) {
+            return providerReads(command.com_compute().snbt().getText());
+        }
+        McFunctionParser.Com_dataContext data = command.com_data();
+        if (data != null && data.CH_MODIFY() != null && data.dataAction() != null) {
+            McFunctionParser.DataSourceContext source = data.dataAction().dataSource();
+            if (source != null && source.KW_DEFAULT() != null) {
+                return providerReads(source.snbt().getText());
+            }
+        }
+        return false;
+    }
+
+    private static boolean readsTextOrSelectorCommand(McFunctionParser.CommandContext command) {
+        if (command.com_tag() != null) {
+            return rawTargetReads(rawArgument(command.com_tag().MESSAGE()));
+        }
+        if (command.com_tellraw() != null) {
+            return tellrawReads(rawArgument(command.com_tellraw().MESSAGE()));
+        }
+        if (command.com_title() != null) {
+            return titleReads(rawArgument(command.com_title().MESSAGE()));
+        }
+        return false;
+    }
+
+    private static String rawArgument(TerminalNode message) {
+        return message == null ? "" : message.getText().stripLeading();
+    }
+
+    private static boolean rawTargetReads(String raw) {
+        String text = raw.stripLeading();
+        if (text.isEmpty()) {
+            return false;
+        }
+        return selectorReads(text.substring(0, FunctionSimulator.targetTokenEnd(text)));
+    }
+
+    private static boolean tellrawReads(String raw) {
+        String text = raw.stripLeading();
+        if (text.isEmpty()) {
+            return false;
+        }
+        int targetEnd = FunctionSimulator.targetTokenEnd(text);
+        if (selectorReads(text.substring(0, targetEnd))) {
+            return true;
+        }
+        return componentReads(text.substring(targetEnd).strip());
+    }
+
+    private static boolean titleReads(String raw) {
+        String text = raw.stripLeading();
+        if (text.isEmpty()) {
+            return false;
+        }
+        int targetEnd = FunctionSimulator.targetTokenEnd(text);
+        if (selectorReads(text.substring(0, targetEnd))) {
+            return true;
+        }
+        String rest = text.substring(targetEnd).strip();
+        if (rest.isEmpty()) {
+            return false;
+        }
+        int actionEnd = FunctionSimulator.targetTokenEnd(rest);
+        String action = rest.substring(0, actionEnd);
+        if (!action.equals("title") && !action.equals("subtitle") && !action.equals("actionbar")) {
+            return false;
+        }
+        return componentReads(rest.substring(actionEnd).strip());
+    }
+
+    private static boolean selectorReads(String raw) {
+        return TargetSelector.usesScoreboard(raw);
+    }
+
+    private static boolean predicateReads(String snbt) {
+        try {
+            return PredicateEvaluator.usesScoreboard(SnbtParser.parse(snbt));
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
+    private static boolean providerReads(String snbt) {
+        try {
+            return NumericProviderEvaluator.usesScoreboard(SnbtParser.parse(snbt));
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
+    private static boolean componentReads(String snbt) {
+        if (snbt == null || snbt.isBlank()) {
+            return false;
+        }
+        try {
+            return TextComponentEvaluator.usesScoreboard(SnbtParser.parse(snbt));
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+}

@@ -28,9 +28,16 @@ class ServerStateSyncTest {
     }
 
     @Test
-    void syncBeforeCommandRunsBeforeEveryCommandAndFailureOnlyFailsThatCommand() throws IOException {
+    void syncBeforeCommandRunsOnlyForScoreboardReadersAndFailureOnlyFailsThatCommand() throws IOException {
         Path file = Files.createTempFile(tempDir, "sync-", ".mcfunction");
-        Files.writeString(file, "say one\nsay two\nsay three\n", StandardCharsets.UTF_8);
+        Files.writeString(file, """
+                scoreboard objectives add pts dummy
+                scoreboard players set Alice pts 5
+                scoreboard players get Alice pts
+                say not-reading
+                scoreboard players get Alice pts
+                scoreboard players add Alice pts 1
+                """, StandardCharsets.UTF_8);
         MinecraftContext context = new MinecraftContext();
         List<String> events = new ArrayList<>();
         List<MinecraftContext> synchronizedContexts = new ArrayList<>();
@@ -58,14 +65,17 @@ class ServerStateSyncTest {
         simulator.run();
 
         assertEquals(List.of(
-                "sync:1", "mirror:say one",
+                "mirror:scoreboard objectives add pts dummy",
+                "mirror:scoreboard players set Alice pts 5",
+                "sync:1", "mirror:scoreboard players get Alice pts",
+                "mirror:say not-reading",
                 "sync:2",
-                "sync:3", "mirror:say three"), events);
+                "sync:3", "mirror:scoreboard players add Alice pts 1"), events);
         assertEquals(3, synchronizedContexts.size());
         assertSame(context, synchronizedContexts.get(0));
         assertEquals(1, simulator.getFailedCommandCount());
-        assertEquals(3, recorder.results.size());
-        assertTrue(recorder.results.get(1).error().contains("server offline"),
-                recorder.results.get(1).error());
+        assertEquals(6, recorder.results.size());
+        assertTrue(recorder.results.get(4).error().contains("server offline"),
+                recorder.results.get(4).error());
     }
 }
