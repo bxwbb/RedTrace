@@ -136,6 +136,7 @@ To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.j
 | `C-w` | Kill the region (editable buffers only); read-only buffers report `Buffer is read-only` and stay unchanged |
 | `C-y` | Yank the most recently copied/killed text at point, including multi-line text (falls back to system clipboard when the kill ring is empty) |
 | `C-g` | Cancel the mark or leave the current prefix/minibuffer |
+| `M-x` | Open the bottom `M-x ` command minibuffer: enter an Emacs command name and press `Enter`; `Tab` completes command names (unique match, common prefix, paginated candidates), `C-p`/`C-n` browse this session's command history, and empty input repeats the last command |
 | `C-c C-r` | Run the saved `.mcfunction` and show output on the right; debug mode runs with breakpoints |
 | `C-c s` | Step over while paused |
 | `C-c i` | Step into while paused |
@@ -155,6 +156,8 @@ To contribute a new language, copy `zh_cn.json` or `en_us.json` to e.g. `ja_jp.j
 | `Backspace` / `Delete` / `C-d` | Delete adjacent text or join lines |
 
 `M-` means `Esc` followed by the key. `C-c` is a command prefix and is not an exit or SIGINT key in the editor. The echo area lists available second keys after `C-x` or `C-c`.
+
+`M-x` is backed by an extensible command registry and currently includes `find-file`, `save-buffer`, `write-file`, `save-buffers-kill-terminal`, `goto-line`, `set-mark-command`, `kill-region`, `kill-ring-save`, `copy-region-as-kill`, `yank`, `mark-whole-buffer`, `recenter-top-bottom`, `beginning-of-buffer`, `end-of-buffer`, character/line/word/page movement, `split-window-below`, `split-window-right`, `other-window`, `delete-window`, `delete-other-windows`, `balance-windows`, window height/width adjustments, `load-game-context`, `save-game-context`, and `redtrace-debug-mode`, `redtrace-exit-debug-mode`, `toggle-debug-mode`, `redtrace-run-current-function`, `redtrace-step-over`, `redtrace-step-into`, `redtrace-continue`, `redtrace-toggle-breakpoint`. Unknown commands report `Undefined command: ...` in the echo area.
 
 ### Windows
 
@@ -676,6 +679,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Implemented Emacs `M-x` command input in the bottom minibuffer: enter a command name and press Enter; `Tab` completion (unique match, common prefix, paginated candidates), `C-p`/`C-n` command history, and empty input repeats the last command. Added a command registry covering file, character/line/word movement, region/clipboard, window, game-context and RedTrace debugging commands.
 - Split GitHub Actions workflows to avoid duplicate builds: `build.yml` builds and uploads both artifacts only for branch pushes, pull requests and manual dispatches; tag pushes are handled by `release.yml`, which waits for and downloads the successful branch-build artifacts for that commit, falling back to one release-only build only when no reusable build exists. Release summaries and both JAR assets are unchanged.
 
 ### v1.2.1

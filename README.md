@@ -85,6 +85,7 @@ java -jar build\libs\RedTrace-1.2.1-cli-all.jar --help
 | `C-w` | 剪切当前 region（仅可编辑缓冲区）；只读缓冲区只提示 `Buffer is read-only`，不会修改内容 |
 | `C-y` | 在光标处粘贴最近复制/剪切的文本，支持多行文本（内部 kill ring 为空时尝试读取系统剪贴板） |
 | `C-g` | 取消 mark，或退出当前前缀/minibuffer |
+| `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
 | `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式为一次性同步运行，调试模式下带断点异步暂停 |
 | `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
 | `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
@@ -106,6 +107,7 @@ java -jar build\libs\RedTrace-1.2.1-cli-all.jar --help
 | `^`（`Shift+6`） | 在目录列表中返回上级目录 |
 
 - `M-` 表示先按 `Esc`，再按对应键（例如 `M-f` 是 `Esc` 后按 `f`）；方向键等由终端转义序列解码。
+- `M-x` 已接入可扩展的命令注册表，支持 `find-file`、`save-buffer`、`write-file`、`save-buffers-kill-terminal`、`goto-line`、`set-mark-command`、`kill-region`、`kill-ring-save`、`copy-region-as-kill`、`yank`、`mark-whole-buffer`、`recenter-top-bottom`、`beginning-of-buffer`、`end-of-buffer`、方向/行/单词/翻页移动、`split-window-below`、`split-window-right`、`other-window`、`delete-window`、`delete-other-windows`、`balance-windows`、窗口高度/宽度调整、`load-game-context`、`save-game-context`，以及 `redtrace-debug-mode`、`redtrace-exit-debug-mode`、`toggle-debug-mode`、`redtrace-run-current-function`、`redtrace-step-over`、`redtrace-step-into`、`redtrace-continue`、`redtrace-toggle-breakpoint`。未定义命令会在 echo area 提示 `Undefined command: ...`。
 - 普通 `C-c` **不是退出键**，也不会再触发终端的 SIGINT 中断进程：查看器在进入 raw 模式时会关闭 `ISIG`（以及 `IXON` 流控），让 `C-c` 作为普通按键交给编辑器处理。现在 `C-c` 是命令前缀：`C-c C-r` 模拟运行、`C-c C-d` 进入调试模式、`C-c C-q` 退出调试模式；如果只按 `C-c` 会等待第二个键，可用 `C-g` 取消。退出程序请使用 `C-x C-c`。
 - 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  C-q Exit  C-g Cancel`。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
 - `C-x C-f` 的 minibuffer 支持字符输入、`Backspace`、`Delete`、左右移动、`Home/End`、`C-a/C-e/C-b/C-f`；`Enter` 确认，`C-g`/`Esc` 取消。相对路径相对于进程当前工作目录，支持 `~` 展开。
@@ -831,6 +833,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 实现底部 minibuffer 的 Emacs `M-x` 命令输入：输入命令名并回车执行，`Tab` 补全（唯一匹配、公共前缀、分页候选）、`C-p`/`C-n` 命令历史、空输入重复上次命令；接入文件、行/字符/单词移动、region/剪贴板、窗口、游戏上下文和 RedTrace 调试命令的命令注册表。
 - 拆分 GitHub Actions 工作流避免重复构建：`build.yml` 只在分支 push、PR 和手动触发时构建并上传两个 artifact；tag 推送由 `release.yml` 发布，优先等待并下载该提交已成功的分支构建 artifact，只有没有可用构建时才在发布任务里兜底构建一次；Release 摘要与两个 JAR 资源保持不变。
 
 ### v1.2.1

@@ -58,7 +58,8 @@ public final class EmacsSession {
             "Buffer is read-only";
 
     private enum MinibufferAction {
-        FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE
+        FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
+        EXTENDED_COMMAND
     }
 
     private EditorWindow selected;
@@ -93,12 +94,19 @@ public final class EmacsSession {
     private HoverPreview hoverPreview;
     private final List<String> killRing = new ArrayList<>();
     private final Deque<String> startMenuHistory = new ArrayDeque<>();
+    private final List<String> extendedCommandHistory = new ArrayList<>();
+    private int extendedCommandHistoryIndex = -1;
+    private String extendedCommandHistoryDraft = "";
+    private String lastExtendedCommand;
     private EditorWindow markWindow;
     private EditorBuffer markBuffer;
     private int markLineIndex = -1;
     private int markCharOffset = -1;
 
     record Region(int startLine, int startOffset, int endLine, int endOffset) {
+    }
+
+    private record ExtendedCommand(String name, Runnable action) {
     }
     private final Map<Path, FileCursorState> fileCursorPositions = new HashMap<>();
 
@@ -579,6 +587,8 @@ public final class EmacsSession {
                     moveVertical(-Math.max(1, selected.viewportRows));
                 } else if (key.isMeta('w')) {
                     copyRegion();
+                } else if (key.isMeta('x')) {
+                    beginExtendedCommandMinibuffer();
                 } else if (key.isMeta('g')) {
                     mode = InputMode.PREFIX_M_G;
                     message = EditorLocalization.t("M-g g Goto line");
@@ -992,14 +1002,7 @@ public final class EmacsSession {
             beginWriteFilePrompt();
         } else if (key.isCtrl('c')) {
             mode = InputMode.NORMAL;
-            if (selected.buffer.isModified()) {
-                beginMinibuffer(EditorLocalization.t("Modified buffer; really quit? (yes or no) "),
-                        MinibufferAction.CONFIRM_QUIT, "");
-            } else {
-                terminateActiveDebugSession(false);
-                quitRequested = true;
-                message = EditorLocalization.t("Quit");
-            }
+            requestQuit();
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             mode = InputMode.NORMAL;
             message = EditorLocalization.t("Quit");
@@ -1065,12 +1068,193 @@ public final class EmacsSession {
                 || key.isMeta('g');
         mode = InputMode.NORMAL;
         if (confirm) {
-            beginMinibuffer(EditorLocalization.t("Goto line: "), MinibufferAction.GOTO_LINE, "");
+            beginGotoLineMinibuffer();
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             message = EditorLocalization.t("Quit");
         } else {
             message = EditorLocalization.t("M-g %s is undefined", key.describe());
         }
+    }
+
+    private void beginGotoLineMinibuffer() {
+        beginMinibuffer(EditorLocalization.t("Goto line: "), MinibufferAction.GOTO_LINE, "");
+    }
+
+    private void beginExtendedCommandMinibuffer() {
+        beginMinibuffer("M-x ", MinibufferAction.EXTENDED_COMMAND, "");
+        extendedCommandHistoryIndex = -1;
+        extendedCommandHistoryDraft = "";
+    }
+
+    private List<ExtendedCommand> extendedCommands() {
+        return List.of(
+                new ExtendedCommand("find-file", this::beginFindFileMinibuffer),
+                new ExtendedCommand("save-buffer", this::saveCurrentBuffer),
+                new ExtendedCommand("write-file", this::beginWriteFilePrompt),
+                new ExtendedCommand("save-buffers-kill-terminal", this::requestQuit),
+                new ExtendedCommand("save-buffers-kill-emacs", this::requestQuit),
+                new ExtendedCommand("execute-extended-command", this::beginExtendedCommandMinibuffer),
+                new ExtendedCommand("goto-line", this::beginGotoLineMinibuffer),
+                new ExtendedCommand("set-mark-command", this::setMark),
+                new ExtendedCommand("kill-region", this::killRegion),
+                new ExtendedCommand("kill-ring-save", this::copyRegion),
+                new ExtendedCommand("copy-region-as-kill", this::copyRegion),
+                new ExtendedCommand("yank", this::yankClipboard),
+                new ExtendedCommand("mark-whole-buffer", this::markWholeBuffer),
+                new ExtendedCommand("recenter-top-bottom", this::recenter),
+                new ExtendedCommand("beginning-of-buffer", this::moveBufferStart),
+                new ExtendedCommand("end-of-buffer", this::moveBufferEnd),
+                new ExtendedCommand("forward-char", this::moveForwardChar),
+                new ExtendedCommand("backward-char", this::moveBackwardChar),
+                new ExtendedCommand("next-line", () -> moveVertical(1)),
+                new ExtendedCommand("previous-line", () -> moveVertical(-1)),
+                new ExtendedCommand("beginning-of-line", this::moveBeginningOfLine),
+                new ExtendedCommand("end-of-line", this::moveEndOfLine),
+                new ExtendedCommand("forward-word", this::moveWordForward),
+                new ExtendedCommand("backward-word", this::moveWordBackward),
+                new ExtendedCommand("scroll-up", () -> moveVertical(Math.max(1, selected.viewportRows))),
+                new ExtendedCommand("scroll-down", () -> moveVertical(-Math.max(1, selected.viewportRows))),
+                new ExtendedCommand("split-window-below", this::splitWindowBelow),
+                new ExtendedCommand("split-window-right", this::splitWindowRight),
+                new ExtendedCommand("other-window", this::otherWindow),
+                new ExtendedCommand("delete-window", this::deleteSelectedWindow),
+                new ExtendedCommand("delete-other-windows", this::deleteOtherWindows),
+                new ExtendedCommand("balance-windows", this::balanceWindows),
+                new ExtendedCommand("enlarge-window", this::enlargeWindowHeight),
+                new ExtendedCommand("shrink-window", this::shrinkWindowHeight),
+                new ExtendedCommand("enlarge-window-horizontally", this::enlargeWindowWidth),
+                new ExtendedCommand("shrink-window-horizontally", this::shrinkWindowWidth),
+                new ExtendedCommand("load-game-context", this::beginContextLoad),
+                new ExtendedCommand("save-game-context", this::beginContextSave),
+                new ExtendedCommand("redtrace-debug-mode", this::enterDebugMode),
+                new ExtendedCommand("redtrace-exit-debug-mode", this::exitDebugMode),
+                new ExtendedCommand("toggle-debug-mode", () -> {
+                    if (debugMode) exitDebugMode();
+                    else enterDebugMode();
+                }),
+                new ExtendedCommand("redtrace-run-current-function", () -> {
+                    if (debugMode) runDebugSimulationCommand();
+                    else runSimulationCommand();
+                }),
+                new ExtendedCommand("redtrace-step-over", this::debugStepNextCommand),
+                new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
+                new ExtendedCommand("redtrace-continue", this::debugContinueCommand),
+                new ExtendedCommand("redtrace-toggle-breakpoint", this::toggleBreakpointAtCurrentLine));
+    }
+
+    private List<String> extendedCommandNames() {
+        return extendedCommands().stream().map(ExtendedCommand::name).sorted().toList();
+    }
+
+    private void requestQuit() {
+        if (selected.buffer.isModified()) {
+            beginMinibuffer(EditorLocalization.t("Modified buffer; really quit? (yes or no) "),
+                    MinibufferAction.CONFIRM_QUIT, "");
+        } else {
+            terminateActiveDebugSession(false);
+            quitRequested = true;
+            message = EditorLocalization.t("Quit");
+        }
+    }
+
+    private void executeExtendedCommand(String input) {
+        String name = input.strip();
+        if (name.isEmpty()) {
+            if (lastExtendedCommand == null) {
+                message = EditorLocalization.t("No command specified");
+                return;
+            }
+            name = lastExtendedCommand;
+        }
+        String commandName = name;
+        ExtendedCommand command = extendedCommands().stream()
+                .filter(candidate -> candidate.name().equals(commandName))
+                .findFirst().orElse(null);
+        if (command == null) {
+            message = EditorLocalization.t("Undefined command: %s", name);
+            return;
+        }
+        lastExtendedCommand = name;
+        rememberExtendedCommandHistory(name);
+        command.action().run();
+    }
+
+    private void rememberExtendedCommandHistory(String name) {
+        extendedCommandHistory.remove(name);
+        extendedCommandHistory.addFirst(name);
+        if (extendedCommandHistory.size() > 100) extendedCommandHistory.removeLast();
+        extendedCommandHistoryIndex = -1;
+        extendedCommandHistoryDraft = "";
+    }
+
+    private void navigateExtendedCommandHistory(int direction) {
+        if (extendedCommandHistory.isEmpty()) return;
+        if (extendedCommandHistoryIndex == -1) {
+            if (direction > 0) return;
+            extendedCommandHistoryDraft = minibuffer.toString();
+        }
+        int step = -direction;
+        int candidate = (extendedCommandHistoryIndex == -1 ? -1 : extendedCommandHistoryIndex) + step;
+        if (candidate < -1 || candidate >= extendedCommandHistory.size()) return;
+        extendedCommandHistoryIndex = candidate;
+        String text = candidate == -1 ? extendedCommandHistoryDraft : extendedCommandHistory.get(candidate);
+        minibuffer.setLength(0);
+        minibuffer.append(text == null ? "" : text);
+        minibufferCursor = minibuffer.length();
+        resetCompletionState();
+    }
+
+    private void completeExtendedCommand() {
+        String beforeCursor = minibuffer.substring(0, minibufferCursor);
+        String suffix = minibuffer.substring(minibufferCursor);
+        List<String> candidates = extendedCommandNames().stream()
+                .filter(name -> name.startsWith(beforeCursor)).toList();
+        if (candidates.isEmpty()) {
+            resetCompletionState();
+            message = EditorLocalization.t("No match");
+            return;
+        }
+        if (candidates.size() == 1) {
+            minibuffer.setLength(0);
+            minibuffer.append(candidates.getFirst()).append(suffix);
+            minibufferCursor = candidates.getFirst().length();
+            resetCompletionState();
+            message = "";
+            return;
+        }
+        String commonPrefix = longestCommonPrefix(candidates);
+        if (commonPrefix.length() > beforeCursor.length()) {
+            minibuffer.setLength(0);
+            minibuffer.append(commonPrefix).append(suffix);
+            minibufferCursor = commonPrefix.length();
+            resetCompletionState();
+            message = "";
+            return;
+        }
+        List<String> pages = completionPages(candidates, selected.viewportColumns);
+        completionPageCount = pages.size();
+        boolean sameRequest = beforeCursor.equals(completionInput)
+                && minibufferCursor == completionCursor
+                && candidates.equals(completionCandidates);
+        if (!sameRequest) {
+            completionInput = beforeCursor;
+            completionCursor = minibufferCursor;
+            completionCandidates = List.copyOf(candidates);
+            completionPage = 0;
+            completionListShown = false;
+            message = EditorLocalization.t("Complete, but not unique");
+            return;
+        }
+        if (!completionListShown) {
+            completionListShown = true;
+            completionPage = 0;
+        } else {
+            completionPage = (completionPage + 1) % completionPageCount;
+        }
+        String header = pages.size() == 1
+                ? "Completions: "
+                : "Completions (" + (completionPage + 1) + "/" + pages.size() + "): ";
+        message = header + pages.get(completionPage);
     }
 
     private void gotoLine(String input) {
@@ -2347,6 +2531,8 @@ public final class EmacsSession {
             if (minibufferAction == MinibufferAction.FIND_FILE
                     || minibufferAction == MinibufferAction.WRITE_FILE) {
                 completeMinibufferFileName();
+            } else if (minibufferAction == MinibufferAction.EXTENDED_COMMAND) {
+                completeExtendedCommand();
             }
             return;
         }
@@ -2363,9 +2549,15 @@ public final class EmacsSession {
                     case 'f' -> moveMinibufferForward();
                     case 'p' -> {
                         if (minibufferAction == MinibufferAction.FIND_FILE) navigateFindFileHistory(-1);
+                        else if (minibufferAction == MinibufferAction.EXTENDED_COMMAND) {
+                            navigateExtendedCommandHistory(-1);
+                        }
                     }
                     case 'n' -> {
                         if (minibufferAction == MinibufferAction.FIND_FILE) navigateFindFileHistory(1);
+                        else if (minibufferAction == MinibufferAction.EXTENDED_COMMAND) {
+                            navigateExtendedCommandHistory(1);
+                        }
                     }
                     default -> {
                     }
@@ -2505,6 +2697,7 @@ public final class EmacsSession {
             case LOAD_CONTEXT -> loadContextFromInput(input);
             case SAVE_CONTEXT -> saveContextToInput(input);
             case GOTO_LINE -> gotoLine(input);
+            case EXTENDED_COMMAND -> executeExtendedCommand(input);
         }
     }
 
