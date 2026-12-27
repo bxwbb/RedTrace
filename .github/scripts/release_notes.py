@@ -2,6 +2,8 @@
 """Build user-facing GitHub Release notes from the README changelog."""
 
 from pathlib import Path
+import os
+import re
 import sys
 
 
@@ -27,6 +29,27 @@ def extract_section(path: Path, tag: str) -> str | None:
     while body and not body[-1].strip():
         body.pop()
     return "\n".join(body) if body else None
+
+
+def version_tags(path: Path) -> list[str]:
+    """Return ``v...`` changelog headings in README order (newest first)."""
+    if not path.is_file():
+        return []
+    result: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"###\s+(v\S+)", line.strip())
+        if match:
+            result.append(match.group(1))
+    return result
+
+
+def previous_tag(root: Path, tag: str) -> str | None:
+    tags = version_tags(root / "README.md") or version_tags(root / "README_EN.md")
+    try:
+        index = tags.index(tag)
+    except ValueError:
+        return None
+    return tags[index + 1] if index + 1 < len(tags) else None
 
 
 def main() -> int:
@@ -57,6 +80,13 @@ def main() -> int:
             "<details>\n<summary>English summary</summary>\n\n"
             + en
             + "\n\n</details>"
+        )
+    previous = previous_tag(root, tag)
+    if previous is not None:
+        repository = os.environ.get("GITHUB_REPOSITORY", "bxwbb/RedTrace")
+        parts.append(
+            f"**完整更新日志 / Full Changelog**: "
+            f"https://github.com/{repository}/compare/{previous}...{tag}"
         )
     sys.stdout.write("\n\n".join(parts) + "\n")
     return 0

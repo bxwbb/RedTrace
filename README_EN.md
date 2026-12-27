@@ -691,6 +691,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Restored a “完整更新日志 / Full Changelog” link at the end of GitHub Release summaries, pointing to the adjacent-version GitHub compare page (e.g. `v1.2.1...v1.2.2`). The release script infers the previous version from changelog heading order; the summary body still avoids commit/file lists.
 - Added the Minecraft server status indicator `▣` at the far right of the mode line: gray stopped, yellow starting, green running. Added `MinecraftServerStatus` (`STOPPED` / `STARTING` / `RUNNING`) and a setter; it currently stays `STOPPED` because actual server launch/state-transition code is not implemented yet.
 
 ### v1.2.2

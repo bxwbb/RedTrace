@@ -845,6 +845,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- GitHub Release 的更新摘要末尾恢复“完整更新日志 / Full Changelog”链接，指向相邻版本的 GitHub compare 页面（如 `v1.2.1...v1.2.2`）；发布脚本从更新日志版本顺序自动推断前一个版本，摘要正文仍不显示文件或提交列表。
 - mode line 最右端新增 Minecraft 服务器状态指示 `▣`：灰色未运行、黄色启动中、绿色运行；新增 `MinecraftServerStatus`（`STOPPED` / `STARTING` / `RUNNING`）及设置接口，当前默认始终为 `STOPPED`，实际启动服务器与状态切换代码尚未实现。
 
 ### v1.2.2
