@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Publish GitHub Release
@@ -26,7 +30,7 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           for attempt in $(seq 1 36); do
-            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
+            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --event push \
               --commit "$COMMIT" --limit 10 --json databaseId,status,conclusion)
             run_id=$(echo "$runs" | jq -r \
               'map(select(.status == "completed" and .conclusion == "success"))[0].databaseId // empty')
@@ -40,14 +44,15 @@ jobs:
               active=$(echo "$runs" | jq \
                 'any(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending" or .status == "requested")')
               if [ "$active" != "true" ]; then
-                echo "No successful or pending Build JAR run for $COMMIT; will build locally in this release job."
-                exit 0
+                echo "::error::No successful or pending Build JAR run for $COMMIT. Fix the branch build before releasing."
+                exit 1
               fi
             fi
             echo "Waiting for Build JAR for $COMMIT (attempt $attempt/36)..."
             sleep 5
           done
-          echo "No successful Build JAR run appeared; will build locally in this release job."
+          echo "::error::No successful Build JAR run appeared for $COMMIT within 3 minutes."
+          exit 1
 
       - name: Download editor JAR from branch build
         if: steps.find-build.outputs.run-id != ''
@@ -67,24 +72,11 @@ jobs:
           run-id: ${{ steps.find-build.outputs.run-id }}
           github-token: ${{ github.token }}
 
-      - name: Set up JDK 21 for fallback build
-        if: steps.find-build.outputs.run-id == ''
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
-
-      - name: Build JARs only when no reusable branch build exists
-        if: steps.find-build.outputs.run-id == ''
-        run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon shadowJar apiJar -x test --console=plain
-          mkdir -p release
-          cp build/libs/RedTrace-*-cli-all.jar build/libs/RedTrace-*-api.jar release/
-
       - name: Build release notes from CHANGELOG
         run: python3 -X utf8 .github/scripts/release_notes.py "${GITHUB_REF_NAME}" > release-notes.md
+
+      - name: Verify release tag, versions, changelog and artifacts
+        run: python3 -X utf8 .github/scripts/check_release.py "${GITHUB_REF_NAME}" release
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
