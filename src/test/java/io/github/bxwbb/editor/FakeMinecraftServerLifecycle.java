@@ -9,6 +9,7 @@ import io.github.bxwbb.server.MinecraftServerStatus;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** 编辑器测试用的 Minecraft 生命周期替身；不启动任何真实进程。 */
 final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
@@ -21,6 +22,8 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     String cleanupError = "";
     Path startedDirectory;
     MinecraftServerSettings startedSettings;
+    List<String> readyCommands = List.of();
+    final List<String> sentCommands = new CopyOnWriteArrayList<>();
     private volatile MinecraftServerStatus status = MinecraftServerStatus.STOPPED;
 
     @Override
@@ -64,6 +67,16 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     @Override
     public MinecraftServerCommandOutput execute(String command, long timeoutMillis) throws IOException {
         return new MinecraftServerCommandOutput(command, List.of(), false);
+    }
+
+    @Override
+    public void send(String command) throws IOException {
+        sentCommands.add(command);
+    }
+
+    @Override
+    public void setReadyCommands(List<String> commands) {
+        readyCommands = List.copyOf(commands);
     }
 
     void setStatus(MinecraftServerStatus value) {

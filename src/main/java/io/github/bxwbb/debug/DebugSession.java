@@ -10,6 +10,7 @@ import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.PredicateEvaluator;
 import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.simulate.ServerCommandMirror;
 import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SourceLocation;
@@ -75,10 +76,11 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         Objects.requireNonNull(builder.mainFile, "mainFile");
         this.config = new Config(builder.mainFile, builder.packRoot, builder.stopOnEntry,
                 builder.stopOnCommandError, builder.traceCommands, builder.pauseAfterCommand,
-                builder.listener, builder.eventExecutor, builder.context, builder.simulationOptions);
+                builder.listener, builder.eventExecutor, builder.context, builder.simulationOptions,
+                builder.serverCommandMirror);
         this.context = config.context();
         this.simulator = new FunctionSimulator(context, config.mainFile(), config.packRoot(), this,
-                config.simulationOptions());
+                config.simulationOptions(), config.serverCommandMirror());
         this.sources = new DebugSources(config.mainFile(), simulator.getPackRoot());
         this.entryPending = config.stopOnEntry();
     }
@@ -99,6 +101,7 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         private Executor eventExecutor;
         private MinecraftContext context = new MinecraftContext();
         private SimulationOptions simulationOptions = SimulationOptions.defaults();
+        private ServerCommandMirror serverCommandMirror = ServerCommandMirror.NOOP;
 
         private Builder(Path mainFile) {
             this.mainFile = Objects.requireNonNull(mainFile, "mainFile");
@@ -160,6 +163,15 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
 
         public Builder simulationOptions(SimulationOptions simulationOptions) {
             this.simulationOptions = Objects.requireNonNull(simulationOptions, "simulationOptions");
+            return this;
+        }
+
+        /**
+         * 模拟成功执行 {@code scoreboard}/{@code gamerule} 时，把命令同步给真实 Minecraft
+         * 服务端；默认不同步。回调抛出的异常会作为该命令的执行错误上报。
+         */
+        public Builder serverCommandMirror(ServerCommandMirror serverCommandMirror) {
+            this.serverCommandMirror = Objects.requireNonNull(serverCommandMirror, "serverCommandMirror");
             return this;
         }
 
@@ -1000,6 +1012,7 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
 
     private record Config(Path mainFile, Path packRoot, boolean stopOnEntry, boolean stopOnCommandError,
                           boolean traceCommands, boolean pauseAfterCommand, DebugListener listener,
-                          Executor eventExecutor, MinecraftContext context, SimulationOptions simulationOptions) {
+                          Executor eventExecutor, MinecraftContext context, SimulationOptions simulationOptions,
+                          ServerCommandMirror serverCommandMirror) {
     }
 }

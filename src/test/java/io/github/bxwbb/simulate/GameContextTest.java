@@ -82,7 +82,7 @@ class GameContextTest {
 
     @Test
     void gameRulesTableContainsJavaDefaultsAndRoundTripsInContextFile() throws IOException {
-        assertEquals(59, GameRules.definitions().size());
+        assertEquals(58, GameRules.definitions().size());
         GameContext defaults = GameContext.blank();
         assertEquals(false, defaults.gameRule("keep_inventory").asBoolean());
         assertEquals(true, defaults.gameRule("pvp").asBoolean());
@@ -104,7 +104,7 @@ class GameContextTest {
         GameContext loaded = GameContextFiles.load(file);
         assertEquals(true, loaded.gameRule("keep_inventory").asBoolean());
         assertEquals(5, loaded.gameRule("random_tick_speed").asInteger());
-        assertEquals(59, loaded.gameRules().size());
+        assertEquals(58, loaded.gameRules().size());
         assertThrows(IllegalArgumentException.class,
                 () -> defaults.withGameRule("random_tick_speed", GameRuleValue.of(true)));
     }

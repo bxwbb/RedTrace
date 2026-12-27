@@ -2,6 +2,7 @@ package io.github.bxwbb.server;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
 /** 调试会话使用的 Minecraft 服务器进程生命周期和控制台命令接口。 */
 public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole {
@@ -16,4 +17,10 @@ public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole 
 
     /** 当前可供 mode line 展示的服务器状态。 */
     MinecraftServerStatus status();
+
+    /**
+     * 设置服务器就绪后依次发送的控制台命令，全部发送并完成反馈收集后再进入
+     * {@code RUNNING} 状态。必须在 {@link #start(Path, MinecraftServerSettings)} 前调用。
+     */
+    void setReadyCommands(List<String> commands);
 }

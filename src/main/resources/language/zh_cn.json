@@ -141,6 +141,7 @@
     "Game rule %s expects a 32-bit integer value":  "游戏规则 %s 需要 32 位整数值",
     "Gamerule %s is currently set to: %s":  "游戏规则 %s 当前值为：%s",
     "Gamerule %s is now set to: %s":  "游戏规则 %s 现在设置为：%s",
+    "Failed to sync command to Minecraft server: %s":  "同步命令到 Minecraft 服务端失败：%s",
     "Entities":  "实体",
     "(empty)":  "(空文件)",
     "Mark set":  "已设置标记",

@@ -12,6 +12,7 @@ import java.util.Optional;
  * max_command_forks 在函数标签多目标调用与 execute as/at 分支中建模；其余规则当前均未实现。
  * 命令方块链未实现。
  * 名称使用 26.x 蛇形命名；不包含基岩版独有规则。
+ * 26.3 服务端命令规则表不再接受 max_minecart_speed，因此不登记该历史规则。
  */
 public final class GameRules {
     public record Definition(String name, String category, GameRuleType type, GameRuleValue defaultValue) {
@@ -46,7 +47,6 @@ public final class GameRules {
         integer(definitions, "Miscellaneous", "max_block_modifications", 32768); // 未实现（仅登记，不生效）
         integer(definitions, "Miscellaneous", "max_command_forks", 65536); // 仅实现函数标签多目标调用与 execute as/at 分支的命令上下文计数
         integer(definitions, "Miscellaneous", "max_command_sequence_length", 65536); // 仅实现函数执行链限制（命令方块链未实现）
-        integer(definitions, "Miscellaneous", "max_minecart_speed", 8); // 未实现（仅登记，不生效）
         bool(definitions, "Miscellaneous", "reduced_debug_info", false); // 未实现（仅登记，不生效）
         bool(definitions, "Miscellaneous", "tnt_explodes", true); // 未实现（仅登记，不生效）
         // Mobs

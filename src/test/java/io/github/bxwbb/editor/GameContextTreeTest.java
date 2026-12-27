@@ -48,7 +48,7 @@ class GameContextTreeTest {
         assertEquals("9", rows.stream().filter(row -> row.label().equals("Alice")).findFirst().orElseThrow().valueText());
         List<DebugStorageTree.Row> rules = rows.stream()
                 .filter(row -> row.path().startsWith(DebugStorageTree.GAME_RULES_PATH + "/")).toList();
-        assertEquals(59, rules.size());
+        assertEquals(58, rules.size());
         DebugStorageTree.Row keep = rules.stream().filter(row -> row.label().equals("keep_inventory"))
                 .findFirst().orElseThrow();
         assertEquals("true", keep.valueText());

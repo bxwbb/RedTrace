@@ -16,4 +16,13 @@ public interface MinecraftServerCommandConsole {
 
     /** 使用指定超时执行命令；超时必须大于 0。 */
     MinecraftServerCommandOutput execute(String command, long timeoutMillis) throws IOException;
+
+    /**
+     * 不等待命令反馈地发送一条命令，并与 {@link #execute(String)} 保持串行顺序。
+     *
+     * <p>如果服务端尚未就绪，会等待其进入 {@code RUNNING} 状态后再写入；服务端进程退出、
+     * 被停止或等待被中断时抛出 {@link IOException}。本方法只保证命令已按顺序写入控制台，
+     * 不收集该命令的文本反馈。</p>
+     */
+    void send(String command) throws IOException;
 }

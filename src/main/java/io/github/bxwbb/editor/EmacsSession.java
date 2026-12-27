@@ -18,6 +18,8 @@ import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameContextFiles;
+import io.github.bxwbb.simulate.GameRuleValue;
+import io.github.bxwbb.simulate.GameRules;
 import io.github.bxwbb.simulate.FunctionLinks;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.CommandInvocationPredictor;
@@ -976,11 +978,35 @@ public final class EmacsSession {
             throw new IOException(EditorLocalization.t("Minecraft server download is still in progress"));
         }
         Path applicationDir = EditorLocalization.applicationDirectory();
+        MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
-            minecraftServerLifecycle().start(applicationDir, MinecraftServerSettings.load(applicationDir));
+            lifecycle.setReadyCommands(debugServerReadyCommands());
+            lifecycle.start(applicationDir, MinecraftServerSettings.load(applicationDir));
         } catch (IOException | RuntimeException exception) {
             throw new IOException(localizedServerDetail(exception), exception);
         }
+    }
+
+    /** 服务器就绪后先冻结，再把当前游戏上下文的全部规则逐条同步到真实服务端。 */
+    private List<String> debugServerReadyCommands() {
+        List<String> commands = new ArrayList<>();
+        commands.add(DEBUG_SERVER_READY_COMMAND);
+        for (GameRules.Definition definition : GameRules.definitions()) {
+            GameRuleValue value = gameContext.gameRule(definition.name());
+            if (value != null) {
+                commands.add("gamerule " + definition.name() + " " + value);
+            }
+        }
+        return List.copyOf(commands);
+    }
+
+    /** 调试模拟成功执行 scoreboard/gamerule 后同步到真实服务端；服务端未就绪时 send 会等待。 */
+    private void mirrorDebugServerCommand(String command) throws IOException {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null) {
+            throw new IOException("Minecraft server is not running");
+        }
+        lifecycle.send(command);
     }
 
     /** 返回需要追加到 echo area 的错误；成功时返回空串。 */
@@ -1767,6 +1793,7 @@ public final class EmacsSession {
                     .pauseAfterCommand(true)
                     .context(gameContext)
                     .simulationOptions(simulationOptions())
+                    .serverCommandMirror(this::mirrorDebugServerCommand)
                     .listener(debugEvents::add)
                     .build();
         debugSession = session;

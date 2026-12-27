@@ -66,6 +66,7 @@ public final class FunctionSimulator {
     private final FunctionRepository repository;
     private final SimulationListener listener;
     private final SimulationOptions options;
+    private final ServerCommandMirror serverCommandMirror;
     private final Random worldRandom = new Random(0x5EED_2026L);
     private final Map<String, RandomSequence> randomSequences = new LinkedHashMap<>();
     private final Map<String, List<String>> entityTypeTagCache = new HashMap<>();
@@ -98,10 +99,17 @@ public final class FunctionSimulator {
 
     public FunctionSimulator(MinecraftContext context, Path mainFile, Path packRoot,
                              SimulationListener listener, SimulationOptions options) {
+        this(context, mainFile, packRoot, listener, options, ServerCommandMirror.NOOP);
+    }
+
+    public FunctionSimulator(MinecraftContext context, Path mainFile, Path packRoot,
+                             SimulationListener listener, SimulationOptions options,
+                             ServerCommandMirror serverCommandMirror) {
         this.context = Objects.requireNonNull(context, "context");
         this.repository = new FunctionRepository(Objects.requireNonNull(mainFile, "mainFile"), packRoot);
         this.listener = Objects.requireNonNull(listener, "listener");
         this.options = Objects.requireNonNull(options, "options");
+        this.serverCommandMirror = Objects.requireNonNull(serverCommandMirror, "serverCommandMirror");
     }
 
     /** 执行主函数。主文件语法错误直接抛出 FunctionParseException，危险递归则抛出 SimulationLimitException。 */
@@ -309,6 +317,20 @@ public final class FunctionSimulator {
     }
 
     private CommandResult executeCommand(McFunctionParser.CommandContext command, CommandCall call) {
+        CommandResult result = dispatchCommand(command, call);
+        if (result.success() && result.error() == null
+                && (command.com_scoreboard() != null || command.com_gamerule() != null)) {
+            try {
+                serverCommandMirror.mirror(originalCommandText(call.command(), command));
+            } catch (IOException exception) {
+                return CommandResult.failure(EditorLocalization.t(
+                        "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+            }
+        }
+        return result;
+    }
+
+    private CommandResult dispatchCommand(McFunctionParser.CommandContext command, CommandCall call) {
         if (command.com_say() != null) {
             return executeSay(command.com_say(), call);
         }

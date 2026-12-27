@@ -1515,6 +1515,68 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void mirrorsSuccessfulScoreboardAndGameruleCommandsIncludingFunctionsAndNestedExecute() throws IOException {
+        Path pack = tempDir.resolve("mirror-pack");
+        writeFunction(pack, "test:inner", """
+                scoreboard players   set Alice pts 10
+                gamerule keep_inventory true
+                return run scoreboard players get Alice pts
+                """);
+        Path main = writeFunction(pack, "test:main", """
+                say not mirrored
+                scoreboard objectives add pts dummy
+                function test:inner
+                execute if score Alice pts matches 10 run scoreboard players add Alice pts 2
+                execute if score Alice pts matches 0 run gamerule random_tick_speed 5
+                execute store result storage test:data n int 1 run gamerule random_tick_speed
+                gamerule keep_inventory maybe
+                scoreboard players get Alice pts
+                """);
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = new Recorder();
+        List<String> mirrored = new ArrayList<>();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, pack, recorder,
+                SimulationOptions.defaults(), mirrored::add);
+
+        simulator.run();
+
+        assertEquals(List.of(
+                "scoreboard objectives add pts dummy",
+                "scoreboard players   set Alice pts 10",
+                "gamerule keep_inventory true",
+                "scoreboard players get Alice pts",
+                "scoreboard players add Alice pts 2",
+                "gamerule random_tick_speed",
+                "scoreboard players get Alice pts"), mirrored);
+        assertEquals(1, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertTrue(recorder.errors.getFirst().contains("boolean"), recorder.errors.toString());
+        assertTrue(context.gameRule("keep_inventory").asBoolean());
+    }
+
+    @Test
+    void mirrorFailureIsReportedAsCommandErrorAfterLocalExecution() throws IOException {
+        Path directory = Files.createTempDirectory(tempDir, "mirror-error-");
+        Path file = directory.resolve("main.mcfunction");
+        Files.writeString(file, "gamerule keep_inventory true\n", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = new Recorder();
+        List<String> mirrored = new ArrayList<>();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder,
+                SimulationOptions.defaults(), command -> {
+                    mirrored.add(command);
+                    throw new IOException("server offline");
+                });
+
+        simulator.run();
+
+        assertEquals(List.of("gamerule keep_inventory true"), mirrored);
+        assertEquals(1, simulator.getFailedCommandCount());
+        assertTrue(recorder.errors.getFirst().contains("server offline"), recorder.errors.toString());
+        assertTrue(context.gameRule("keep_inventory").asBoolean(),
+                "the local rule is applied before mirroring fails");
+    }
+
+    @Test
     void skipUnparsableLinesSkipsWholeInvalidLineAndPreservesPhysicalLineNumbers() throws IOException {
         String source = "say before\nsetblock ~ ~ ~ stone\nsay after\n";
 

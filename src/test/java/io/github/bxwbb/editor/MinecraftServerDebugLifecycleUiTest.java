@@ -2,6 +2,9 @@ package io.github.bxwbb.editor;
 
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerStatus;
+import io.github.bxwbb.simulate.GameContext;
+import io.github.bxwbb.simulate.GameRuleValue;
+import io.github.bxwbb.simulate.GameRules;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -9,6 +12,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
@@ -56,6 +61,67 @@ class MinecraftServerDebugLifecycleUiTest {
             assertTrue(stopped.lines().get(22).contains(
                     EmacsRenderer.SERVER_STATUS_STOPPED_STYLE + EmacsRenderer.SERVER_STATUS_INDICATOR));
             assertTrue(session.message().startsWith("Returned to normal mode"), session.message());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugStartSendsFreezeThenEveryContextGameRuleToServer() throws IOException {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            Path file = write("rules.mcfunction", "say one\n");
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            EmacsSession session = session(file, server);
+            GameContext context = GameContext.blank()
+                    .withGameRule("keep_inventory", GameRuleValue.of(true))
+                    .withGameRule("random_tick_speed", GameRuleValue.of(7));
+            session.loadGameContext(context);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+
+            assertEquals(GameRules.definitions().size() + 1, server.readyCommands.size());
+            assertEquals("/tick freeze", server.readyCommands.getFirst());
+            List<String> expectedRules = new ArrayList<>();
+            for (GameRules.Definition definition : GameRules.definitions()) {
+                expectedRules.add("gamerule " + definition.name() + " "
+                        + context.gameRule(definition.name()));
+            }
+            assertEquals(expectedRules, server.readyCommands.subList(1, server.readyCommands.size()));
+            assertTrue(server.readyCommands.contains("gamerule keep_inventory true"));
+            assertTrue(server.readyCommands.contains("gamerule random_tick_speed 7"));
+
+            press(session, 'c', 'q');
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugSimulationMirrorsSuccessfulScoreboardAndGameruleCommands() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            Path file = write("mirror.mcfunction", """
+                    scoreboard objectives add pts dummy
+                    scoreboard players set Alice pts 10
+                    gamerule keep_inventory true
+                    say done
+                    """);
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertEquals(List.of(
+                    "scoreboard objectives add pts dummy",
+                    "scoreboard players set Alice pts 10",
+                    "gamerule keep_inventory true"), server.sentCommands);
         } finally {
             EditorLocalization.restore(snapshot);
         }

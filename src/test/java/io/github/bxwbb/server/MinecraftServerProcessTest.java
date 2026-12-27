@@ -19,6 +19,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -197,6 +200,69 @@ class MinecraftServerProcessTest {
         assertEquals(1, launcher.process.receivedCommands.stream()
                 .filter("tick freeze"::equals).count());
         server.stop();
+    }
+
+    @Test
+    void sendsAllReadyCommandsInOrderBeforeBecomingRunning() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 500, 200);
+        server.setReadyCommands(List.of(
+                "/tick freeze",
+                "gamerule keep_inventory true",
+                "gamerule random_tick_speed 5"));
+        server.start(tempDir, settings());
+        launcher.process.commandResponses.put("tick freeze", "The game is frozen");
+        launcher.process.commandResponses.put("gamerule keep_inventory true",
+                "Gamerule keep_inventory is now set to: true");
+        launcher.process.commandResponses.put("gamerule random_tick_speed 5",
+                "Gamerule random_tick_speed is now set to: 5");
+        awaitStatus(server, MinecraftServerStatus.STARTING);
+        assertTrue(launcher.process.receivedCommands.isEmpty());
+
+        launcher.process.sayReady();
+
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+        assertEquals(List.of(
+                        "tick freeze",
+                        "gamerule keep_inventory true",
+                        "gamerule random_tick_speed 5"),
+                launcher.process.receivedCommands);
+        server.stop();
+    }
+
+    @Test
+    void sendWaitsForReadinessAndDoesNotLeakFeedbackIntoLaterExecute() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 500, 200);
+        server.start(tempDir, settings());
+        launcher.process.commandResponses.put("scoreboard objectives add pts dummy", "Added new objective");
+        launcher.process.commandResponses.put("tick freeze", "The game is frozen");
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> sent = executor.submit(() -> {
+                server.send("scoreboard objectives add pts dummy");
+                return null;
+            });
+            Thread.sleep(50);
+            assertFalse(sent.isDone(), "send must wait until the server is running");
+            assertFalse(launcher.process.receivedCommands.contains("scoreboard objectives add pts dummy"));
+
+            launcher.process.sayReady();
+            awaitStatus(server, MinecraftServerStatus.RUNNING);
+            sent.get(2, TimeUnit.SECONDS);
+            awaitCondition(() -> launcher.process.receivedCommands.contains(
+                    "scoreboard objectives add pts dummy"));
+
+            MinecraftServerCommandOutput output = server.execute("tick freeze", 3_000);
+            assertEquals(List.of("The game is frozen"), output.lines());
+            assertFalse(output.timedOut());
+        } finally {
+            executor.shutdownNow();
+            server.stop();
+        }
     }
 
     @Test
