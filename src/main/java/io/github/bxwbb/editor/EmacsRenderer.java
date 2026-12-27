@@ -113,9 +113,11 @@ public final class EmacsRenderer {
                         placement.column(), placement.columns(), bodyRows.get(localRow)));
             }
             String modeLine = buildModeLine(session, window, placement.columns(), contentRows);
+            String modeBadgeKind = window.buffer.isDirectoryListing()
+                    ? "DIRED" : session.isDebugMode() ? "DEBUG" : "NORMAL";
             windowRows.get(placement.row() + contentRows).add(new RowSegment(
                     placement.column(), placement.columns(), styleModeLine(
-                    modeLine, session.modeBadge(window), window == session.selectedWindow())));
+                    modeLine, session.modeBadge(window), window == session.selectedWindow(), modeBadgeKind)));
         }
 
         boolean[][] verticalLines = new boolean[rows - 1][columns];
@@ -1012,13 +1014,13 @@ private static int lineNumberFieldWidth(EditorWindow window) {
     }
 
     /** mode line 最左端的 Vim 风格模式徽标单独着色；选中窗口其余部分反显，非选中窗口为暗灰。 */
-    private static String styleModeLine(String modeLine, String badge, boolean active) {
+    private static String styleModeLine(String modeLine, String badge, boolean active, String badgeKind) {
         int badgeLength = Math.min(badge.length(), modeLine.length());
         String displayedBadge = modeLine.substring(0, badgeLength);
         String rest = modeLine.substring(badgeLength);
-        String style = switch (badge) {
-            case "-- DEBUG --" -> DEBUG_MODE_STYLE;
-            case "-- DIRED --" -> DIRED_MODE_STYLE;
+        String style = switch (badgeKind) {
+            case "DEBUG" -> DEBUG_MODE_STYLE;
+            case "DIRED" -> DIRED_MODE_STYLE;
             default -> NORMAL_MODE_STYLE;
         };
         String restStyle = active ? REVERSE_VIDEO : INACTIVE_MODE_LINE_STYLE;

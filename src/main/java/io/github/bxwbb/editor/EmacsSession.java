@@ -2566,9 +2566,9 @@ public final class EmacsSession {
 
     String modeBadge(EditorWindow window) {
         if (window.buffer.isDirectoryListing()) {
-            return "-- DIRED --";
+            return EditorLocalization.t("-- DIRED --");
         }
-        return debugMode ? "-- DEBUG --" : "-- NORMAL --";
+        return debugMode ? EditorLocalization.t("-- DEBUG --") : EditorLocalization.t("-- NORMAL --");
     }
     /**
      * C-x space：仅在访问 .mcfunction 文件时，在当前行设置或清除断点。

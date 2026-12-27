@@ -214,5 +214,8 @@
     "Downloading Minecraft 26.3 server... %d MB":  "Downloading Minecraft 26.3 server... %d MB",
     "Minecraft 26.3 server downloaded and verified (SHA-1: %s)":  "Minecraft 26.3 server downloaded and verified (SHA-1: %s)",
     "Minecraft 26.3 server download failed: %s":  "Minecraft 26.3 server download failed: %s",
-    "auto (Java 25 not found)":  "auto (Java 25 not found)"
+    "auto (Java 25 not found)":  "auto (Java 25 not found)",
+    "-- NORMAL --":  "-- NORMAL --",
+    "-- DEBUG --":  "-- DEBUG --",
+    "-- DIRED --":  "-- DIRED --"
 }

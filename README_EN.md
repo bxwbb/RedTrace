@@ -47,7 +47,7 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 
 [ConsoleMain.java](src/main/java/io/github/bxwbb/cli/ConsoleMain.java) opens a multi-window editor in a single terminal. The mode line is at the bottom of each window and the globally shared echo area/minibuffer is the last terminal row.
 
-Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
+Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. These badge texts come from the language files; Chinese displays `-- 普通模式 --`, `-- 调试模式 --`, and `-- 目录模式 --` with the same colors. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
 java -jar build\libs\RedTrace-1.2.1-cli-all.jar examples\hello.mcfunction
@@ -691,6 +691,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Localized the mode line badges `-- NORMAL --` / `-- DEBUG --` / `-- DIRED --`: their text now comes from the language files (Chinese displays `-- 普通模式 --` / `-- 调试模式 --` / `-- 目录模式 --`), and badge colors are selected from buffer type and debug state rather than comparing English badge strings.
 - Fixed the leftmost terminal column shifting/going black when opening settings in legacy Windows conhost: ambiguous-width characters such as the `←` back arrow can render 2 columns wide in conhost/CJK fonts while JLine counts them as 1, making rows overflow by one column and triggering terminal wrapping. Built-in menu decorations now use ASCII-safe glyphs (`< Back`, `...`, `|`, `Up/Down`) with matching localization updates.
 - Added `Settings... → Minecraft server...` to the start menu: IP, port, Java 25 path (auto-detected when empty), unauthenticated HTTP/SOCKS5 download proxy, explicit EULA acceptance/decline (`minecraft-server/26.3/eula.txt`), and a background download of the official Mojang Minecraft 26.3 server with size and SHA-1 verification and partial-file cleanup on failure. Settings persist in `RedTrace.ini`; launching or connecting to the server is not implemented yet.
 - Implemented Emacs `M-x` command input in the bottom minibuffer: enter a command name and press Enter; `Tab` completion (unique match, common prefix, paginated candidates), `C-p`/`C-n` command history, and empty input repeats the last command. Added a command registry covering file, character/line/word movement, region/clipboard, window, game-context and RedTrace debugging commands.

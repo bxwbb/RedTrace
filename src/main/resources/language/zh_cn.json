@@ -214,5 +214,8 @@
     "Downloading Minecraft 26.3 server... %d MB":  "正在下载 Minecraft 26.3 服务端... %d MB",
     "Minecraft 26.3 server downloaded and verified (SHA-1: %s)":  "Minecraft 26.3 服务端已下载并通过 SHA-1 校验：%s",
     "Minecraft 26.3 server download failed: %s":  "Minecraft 26.3 服务端下载失败：%s",
-    "auto (Java 25 not found)":  "自动（未找到 Java 25）"
+    "auto (Java 25 not found)":  "自动（未找到 Java 25）",
+    "-- NORMAL --":  "-- 普通模式 --",
+    "-- DEBUG --":  "-- 调试模式 --",
+    "-- DIRED --":  "-- 目录模式 --"
 }
