@@ -60,7 +60,7 @@ say two
 Opened E:\...\demo.mcfunction
 ```
 
-上面第二条分隔线实际显示为反显的 **mode line**，最后一条是 **echo area / minibuffer**。借鉴 Vim，当前模式徽标放在上方白底 mode line 的最左端并单独着色：蓝色 `-- NORMAL --`、绿色 `-- DEBUG --`、淡紫 `-- DIRED --`；徽标右侧是选中窗口的反显白底内容（`-:**-` / `-:---`、文件名、位置 `Top/Bot/百分比 L行 C列` 和 `[RW]` / `[RO]`）。未选中窗口的 mode line 改为暗灰色，配色徽标仍保留以区分选中窗口。echo area 只显示消息、前缀按键提示或 minibuffer 输入，且全终端共享一行。普通文本文件和 `*scratch*` 可以编辑和保存；目录列表仍然只读。支持多窗口，但没有撤销或宏。
+上面第二条分隔线实际显示为反显的 **mode line**，最后一条是 **echo area / minibuffer**。借鉴 Vim，当前模式徽标放在上方白底 mode line 的最左端并单独着色：蓝色 `-- NORMAL --`、绿色 `-- DEBUG --`、淡紫 `-- DIRED --`；徽标右侧是选中窗口的反显白底内容（`-:**-` / `-:---`、文件名、位置 `Top/Bot/百分比 L行 C列` 和 `[RW]` / `[RO]`）。未选中窗口的 mode line 改为暗灰色，配色徽标仍保留以区分选中窗口。echo area 只显示消息、前缀按键提示或 minibuffer 输入，且全终端共享一行。普通文本文件和 `*scratch*` 可以编辑和保存；目录列表和输出缓冲区只读。支持多窗口，但没有撤销或宏。
 
 ```powershell
 # 在真实终端里直接打开文件；省略文件则显示 *RedTrace Menu* 启动菜单
@@ -71,6 +71,8 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 ```
 
 不指定文件启动时显示只读的 `*RedTrace Menu*` 启动菜单：终端足够高时顶部显示 [title.txt](src/main/resources/title.txt) 的字符拼 RedTrace 标志，否则回退为简洁的 `RedTrace` 文字标题；版本、分隔线和字符按钮成列居中显示，按钮为 `[ 打开文件... ]`、`[ 新建空白缓冲区 ]`、`[ 设置... ]`、`[ 退出 RedTrace ]`。用上下方向键或 `C-p`/`C-n` 循环选择，当前项反显并带 `>` 标记，`Enter` 确认，选项多时自动滚动保持选中项可见。进入“设置...”后可选“语言：…”，语言页提供 `简体中文`、`English` 和 `< 返回`；确认后立即重绘菜单并写回 `RedTrace.ini` 的 `language=`（其他配置行保留）。`C-x C-f` 也可以直接打开文件，`C-x C-c` 退出。菜单逻辑封装为可复用的 `ChoiceMenu`；之前的字符欢迎页 `WelcomeScreen` 保留但当前不再作为启动页。
+
+### 快捷键
 
 | 按键 | 功能 |
 | --- | --- |
@@ -93,7 +95,7 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 | `M-w` | 复制当前 region 到内部 kill ring 并同步到系统剪贴板（AWT 带 owner/重试/回读确认，失败时自动回退 Windows PowerShell `Set-Clipboard` 或 `pbcopy`/`wl-copy`/`xclip`/`xsel`）；复制的是缓冲区逻辑纯文本，不含 ANSI 颜色码或终端换行，只读输出窗口也可用 |
 | `C-w` | 剪切当前 region（仅可编辑缓冲区）；只读缓冲区只提示 `Buffer is read-only`，不会修改内容 |
 | `C-y` | 在光标处粘贴最近复制/剪切的文本，支持多行文本（内部 kill ring 为空时尝试读取系统剪贴板） |
-| `C-g` | 取消 mark，或退出当前前缀/minibuffer |
+| `C-g` | 取消 mark、当前前缀或 minibuffer 输入 |
 | `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
 | `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式为一次性同步运行，调试模式下带断点异步暂停 |
 | `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
@@ -111,7 +113,6 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 | `M-<` / `M->` | 缓冲区开头 / 结尾 |
 | `C-v` / `M-v` | 向下 / 向上翻一页 |
 | `C-l` | 将当前行滚动到窗口中间（recenter） |
-| `C-g` | 取消 `C-x` 前缀或退出 minibuffer 输入 |
 | 方向键、`Home` / `End`、`PageUp` / `PageDown` | 同等的光标 / 翻页移动 |
 | `^`（`Shift+6`） | 在目录列表中返回上级目录 |
 
@@ -218,7 +219,8 @@ System.out.println(output.text());   // The game is frozen
 
 - `.mcfunction` 中可跳转的函数名（直接 `function`、`execute ... run function`、`return run function`、`if/unless function` 等语法高亮标记的函数名/`#标签`）以亮青色加下划线显示；暂停行上的函数名同样加下划线
 - 将光标放在函数名上按 `C-c g`（先按 `Ctrl-C`，再按小写 `g`，g 表示 go to definition）：按当前文件位于数据包 `data/...` 下的位置推断数据包根，打开对应 `data/<ns>/function/<path>.mcfunction`（兼容旧 `functions` 目录），光标定位到文件首行
-- `#namespace:path` 函数标签会打开对应的 `data/<namespace>/tags/function/<path>.json`\n- 选择器里的实体类型标签（`type=#namespace:path` / `type=!#namespace:path`）也可用 `C-c g` 跳转，打开 `data/<namespace>/tags/entity_type/<path>.json`；悬停预览同样生效，并可往返恢复每文件光标位置
+- `#namespace:path` 函数标签会打开对应的 `data/<namespace>/tags/function/<path>.json`
+- 选择器里的实体类型标签（`type=#namespace:path` / `type=!#namespace:path`）也可用 `C-c g` 跳转，打开 `data/<namespace>/tags/entity_type/<path>.json`；悬停预览同样生效，并可往返恢复每文件光标位置
 - 跳转前会把来源路径与目标路径写入 Find file 历史（目标最新），随后可用 `C-x C-f` 的 `C-p`/`C-n` 在两个函数文件之间来回切换
 - 光标不在函数名上或目标不存在会在 echo area 提示；调试会话活动期间拒绝跳转
 - `C-c g` 不依赖 `Esc` 前缀或终端是否支持 Ctrl+Enter 扩展修饰键，也不会与普通 Enter、`C-g` 取消或 `C-c C-g` 冲突
@@ -248,25 +250,80 @@ System.out.println(output.text());   // The game is frozen
 
 ### 基本编辑与保存
 
-- 普通文本文件（包括 `.mcfunction`、`.txt` 等）和 `*scratch*` 都是可编辑缓冲区。输入可打印字符会插入到光标处，`Enter` 在当前光标位置拆行，`Backspace` / `Delete` / `C-d` 删除相邻字符并支持跨行合并；光标可以按前述 Emacs 按键自由移动。目录列表（Dired）保持只读。
-- mode line 最左端显示 Vim 风格模式徽标：普通文本为蓝底 `-- NORMAL --`、调试模式为绿底 `-- DEBUG --`、只读目录列表为淡紫底 `-- DIRED --`；这三个徽标文本走语言文件，中文分别显示 `-- 普通模式 --`、`-- 调试模式 --`、`-- 目录模式 --`，颜色不受翻译影响。mode line 最右端显示 `▣` 表示 Minecraft 服务器状态：灰色=未运行、黄色=启动中、绿色=运行；状态由调试服务器的进程生命周期实时更新，且窄窗口中也优先保留该指示灯。选中窗口徽标之后的 mode line 保持原来的反显白底，未选中窗口为暗灰色。`-:**-` 表示缓冲区自打开/上次保存后已修改，`-:---` 表示未修改；右侧 `[RW]` 表示可编辑，`[RO]` 仅用于只读目录列表。echo area 只显示消息或前缀提示。语法高亮会随编辑后的文本立即重新计算。
+- 普通文本文件（包括 `.mcfunction`、`.txt` 等）和 `*scratch*` 都是可编辑缓冲区。输入可打印字符会插入到光标处，`Enter` 在当前光标位置拆行，`Backspace` / `Delete` / `C-d` 删除相邻字符并支持跨行合并；光标可以按前述 Emacs 按键自由移动。目录列表（Dired）和输出缓冲区保持只读。
+- mode line 最左端显示 Vim 风格模式徽标：普通文本为蓝底 `-- NORMAL --`、调试模式为绿底 `-- DEBUG --`、只读目录列表为淡紫底 `-- DIRED --`；这三个徽标文本走语言文件，中文分别显示 `-- 普通模式 --`、`-- 调试模式 --`、`-- 目录模式 --`，颜色不受翻译影响。mode line 最右端显示 `▣` 表示 Minecraft 服务器状态：灰色=未运行、黄色=启动中、绿色=运行；状态由调试服务器的进程生命周期实时更新，且窄窗口中也优先保留该指示灯。选中窗口徽标之后的 mode line 保持原来的反显白底，未选中窗口为暗灰色。`-:**-` 表示缓冲区自打开/上次保存后已修改，`-:---` 表示未修改；右侧 `[RW]` 表示可编辑，`[RO]` 用于只读缓冲区（目录列表、输出窗口等）。echo area 只显示消息或前缀提示。语法高亮会随编辑后的文本立即重新计算。
 - `C-x C-s` 保存当前缓冲区：有文件名时写回当前路径并清除已修改标记，echo area 显示 `Wrote <路径>`；未修改时显示 `(No changes need to be saved)`；`*scratch*` 没有文件名时会转入 `Write file: ` 提示。保存使用 UTF-8，尽量保留打开文件时的 BOM 以及换行风格（LF、CRLF 或 CR）并把内存中的行按原风格写回；保存失败（例如目标是目录或无写权限）时保留修改状态并显示 `Save failed: ...`。
 - `C-x C-w` 打开 `Write file: ` minibuffer，已有路径会预填为当前文件路径，和 `C-x C-f` 一样支持 `Tab` 补全。目标不存在时直接写入并把缓冲区绑定到新路径，原文件保持不变；目标已存在且不是当前路径时，会在 minibuffer 询问 `File exists; overwrite? (yes or no) `，只有输入 `yes`（或 `y`）才覆盖。另存为成功后，当前文件的断点会迁移到新路径。
 - 有未保存修改时，`C-x C-f` / `openFile` 打开其他文件会被拒绝并提示 `Unsaved changes; save with C-x C-s or C-x C-w first`，防止当前单缓冲区模型悄悄丢掉修改；`C-x C-c` 会询问 `Modified buffer; really quit? (yes or no) `，回答 `yes` / `y` 才退出。
 - 单独 `C-s` **不是保存**：按 Emacs 原版它是增量搜索的前缀，本实现暂未提供搜索，因此提示 `C-s is undefined; save with C-x C-s`。**Windows Terminal 的限制**：实测 Windows Terminal 1.25 会在终端层把 `Ctrl+S` 当作 XOFF 吞掉；即使 raw 模式里 `ISIG=false`、`IXON=false`，`Ctrl+S` 也不会作为字节进入 JLine，反而会暂停输出，`Ctrl+Q` 只恢复输出、不会补发这个按键。因此在 Windows Terminal 中保存必须使用不带 Ctrl 的 `C-x s`，或者使用不经过 `Ctrl+S` 的 `C-x C-w` 另存为。`C-c C-d`、`C-c C-q`、`C-x C-c`、`C-x C-w` 不经过 `Ctrl+S`。
-- 目前是最基本的纯文本编辑：没有撤销/重做、区域选择、剪切/复制/粘贴、增量搜索、自动换行或持久化断点；`Delete` 与 `C-d` 作用相同，都是向后删除。
+- echo area 还显示 `Opened ...`、`Wrote ...`、`Save failed: ...`、`(No changes need to be saved)`、`End of buffer` 等消息。在目录列表中按普通字符、`Backspace`、`Delete` 等只读键会提示 `Buffer is read-only`；在文本缓冲区它们执行正常的编辑/删除操作。
+- 整个终端最底行始终是全局 echo area；每个 Emacs 窗口有自己的 mode line，其最左端显示彩色模式徽标。各窗口长行独立水平滚动，制表符按 8 列展开，wide 字符按两列处理，控制字符（包括 ESC）会显示成 `^X` 形式而不会发给终端。目录列表也可以与普通文件并排/上下显示在不同窗口中。
+- 打开 `.mcfunction` 文件时会启用简单的语法高亮，采用柔和的 Catppuccin Mocha 风格配色：命令名（`say`、`tellraw`、`data`、`function`、`execute`、`return`、`random`、`gamerule`）为粗体柔和蓝 `#89B4FA`，常用子命令/操作符/类型/布尔关键字为淡紫 `#CBA6F7`，字符串（含 `say`/`tellraw` 的整段消息）为柔和绿 `#A6E3A1`，数字（带 `b/s/L/f/d` 等后缀）为桃色 `#FAB387`，仅行首第一个字符为 `#` 的注释为灰紫 `#7F849C`，`$(宏参数)` 为淡黄 `#F9E2AF`，`@e[...]` 目标选择器整个 token（含 `type=!#...`、`tag=!...`、`nbt=!{...}`）为青绿 `#94E2D5`，其中 `type=#...`/`type=!#...` 引用的实体类型标签 `#namespace:path` 额外使用亮青下划线（与函数超链接相同）；`execute as/at/positioned/entity` 关键字为淡紫。数据包 `data/<namespace>/tags/...` 下的函数标签/实体类型标签 `.json` 文件启用只读 JSON 语法高亮：对象键为粗体蓝、字符串值为柔和绿、数字为桃色、`true/false/null` 为淡紫、注释为灰紫，不改变文本、宽度、光标或滚动。**`function` 后面的完整函数 id（包括 `execute ... run function id`、`return run function id`、`execute if/unless function id` 里的 id）用粗体亮青 `#74C7EC` 单独高亮**；字符串消息里的 `function` 不会误判。暂停行的整行淡蓝背景会覆盖普通语法配色，但函数 id 改用同背景上的粗体深青 `#00698C`，因此暂停在函数调用行时仍能清楚看到被调函数名。颜色使用 24-bit ANSI SGR，由 JLine 按终端能力降级；其他类型的文件和目录列表不着色。高亮只改变颜色，不改变文本、显示宽度、光标位置、水平滚动、补全或 Dired 行为。
+- 当前仍未实现撤销/重做、增量搜索或可配置的窗口布局持久化；区域选择、剪切/复制/粘贴、软换行和断点持久化已在上文实现。`Delete` 与 `C-d` 作用相同，都是向后删除。
+
+### 终端与退出码
+
+- `ConsoleMain` 需要真实的交互式终端（TTY）。在重定向输出、CI 等非交互环境会提示并返回退出码 `2`。Gradle 的 `run` 任务或 IDE 运行窗口若没有分配真正终端，请在 Windows Terminal / PowerShell 里直接运行 `java -cp ...` 或 `java -jar ...`。
+- 退出码：`0` 正常退出或显示帮助/版本；`1` 终端读写错误；`2` 参数错误或不是交互式终端。
+
+### 普通模式模拟运行结果窗口（`C-c C-r`）
+
+- 普通模式下的 `C-c C-r`：要求当前选中窗口是已保存的普通 `.mcfunction`。有未保存修改时拒绝并提示 `Save buffer before simulation (C-x s)`；`.txt`、`*scratch*`、Dired、输出缓冲区会提示 `Simulation is only supported in .mcfunction files`。
+- 模拟用 [FunctionSimulator](src/main/java/io/github/bxwbb/simulate/FunctionSimulator.java) 和 `SimulationOptions.defaults()` 同步执行一次当前文件（默认最多 100000 条命令）。每次运行使用新的 `MinecraftContext` 和空 storage，不沿用上一次模拟的 storage；数据包根目录和批处理 CLI 一样默认从文件路径推断。它不设置断点、不暂停等待输入，也不写回 `.mcfunction` 文件。
+- 普通模式下 `C-c C-r` 仍是一次性同步模拟运行，不读取断点、不暂停、不高亮；`C-c s` / `C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西。
+- 第一次运行会在源窗口右侧拆出结果窗口，但**选中窗口、光标和焦点仍留在源窗口**。结果窗口不是选中窗口，只是显示只读的 `*RedTrace Output*`；可用 `C-x o` 切过去滚动查看，再 `C-x o` 回来。
+- 重复运行会复用同一个结果窗口并刷新它的内容，不会继续多拆窗口；刷新会新建一个只读报告缓冲区并重置结果窗口的滚动位置。若结果窗口已被关闭（`C-x 0` / `C-x 1`）或已经被换成别的缓冲区，下一次运行会重新在源窗口右侧拆一个新结果窗口。右侧空间不足时提示 `Window is too small to open simulation output on the right`，不会运行也不会拆窗。
+- `*RedTrace Output*` 是不绑定文件的虚拟只读 `EditorBuffer`：没有路径、没有修改标记，mode line 显示 `[RO]`，不能编辑、保存或另存为（只提示 `Buffer is read-only`）；退出编辑器后不保留。可以像普通只读窗口一样用光标/翻页/滚动键阅读，也可以用 `C-x C-f` 替换该窗口的缓冲区。
+- 报告开头显示 `RedTrace simulation run`、`File:`、`Status:`（`OK` / `completed with errors` / `aborted: ...`）和 `Commands: <执行数>  Failed: <失败数>`。其后按模拟顺序列出：
+  - 直接显示聊天可见文本（无 `[聊天]` 前缀）：`say` 消息以及 `tellraw` 文本组件的可见文本，颜色/粗体/斜体等以 ANSI 样式显示
+  - `[数据] <path> = <SNBT>`：`data get` 产生的结果
+  - `[错误] <位置> | <原因>`：命令错误；普通命令出错后仍继续执行后续行，与模拟器一致
+  - `[中止] ...` 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
+  - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
+- 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令，也不会把 `say`/`tellraw` 发到任何真实客户端。
+- `tellraw` 文本组件的详细支持范围见下方 `tellraw` 与“Java 版格式化代码”小节；颜色、粗体和斜体的 ANSI 样式会在可显示样式的输出窗口中渲染，非法 JSON 组件作为该条命令错误报告。
+
+### 目录列表（简易 Dired）
+
+当 `C-x C-f` 最终选中的是一个目录时——无论是直接在 minibuffer 里输入目录路径后按 `Enter`，还是用 `Tab` 补全目录再按 `Enter`，或者在命令行把目录作为启动参数——查看器会在选中窗口中显示只读的目录列表，该窗口 mode line 左端徽标变成淡紫底 `-- DIRED --`：
+
+```text
+  E:\QianQueYunTing\RedTrace\examples
+
+  ../
+  pack/
+  hello.mcfunction
+```
+
+- 用平时相同的 `C-n` / `C-p`、方向键或 `C-v` / `M-v` 在当前目录列表里移动光标。
+- 在文件行按 `Enter`：打开该文件，回到普通文本查看。
+- 在目录行按 `Enter`：进入该目录并显示它的列表。
+- 在 `../` 行按 `Enter`，或在目录列表中按 `^`：返回上级目录。
+- 列表固定先显示 `../`，然后按“目录在前、文件在后”排序（同类内按名称忽略大小写排序）。列表会显示隐藏文件；标题路径行和空行不是可打开项，按 `Enter` 只显示 `No file on this line`。
+- 这是简化的 Dired：不包含标记、重命名、删除、复制、搜索等原版 Dired 操作，只实现浏览目录以及用光标和 `Enter` 选择。
+- 打开失败会保留当前缓冲区，并把错误显示在 echo area；启动参数里的文件不存在时以 `*scratch*` 启动并显示同样错误。
+
+## 调试
+
+### 断点
+
+- 在 `.mcfunction` 行上按 `C-x space` 设置/清除当前行断点；已设置断点的行在最左侧显示柔和红色 `●`，echo area 显示 `Breakpoint set at 文件名:行号` 或 `Breakpoint cleared at ...`。断点圆点占用独立断点栏，不改变文本内容、光标列、水平滚动和 mode line 的 `C` 列。
+- 设置断点只允许在普通 `.mcfunction` 文件缓冲区中进行：`.txt`、`*scratch*`、目录列表等会拒绝 `C-x space` 并显示 `Breakpoints are only supported in .mcfunction files`，不会添加圆点。
+- 开始在调试模式运行时会把当前会话所有断点快照同步给 `DebugSession`；暂停或运行期间也可以增删断点，会同步到活动会话。
+- 断点按文件的规范化绝对路径和 1 起始行号持久化到用户配置目录（Windows 为 `%APPDATA%\RedTrace\breakpoints.properties`，其他系统为 `~/.redtrace/RedTrace/breakpoints.properties`）；增删、换行/删除行、另存为迁移和清空都会立即写回，重启编辑器后自动恢复。可用 JVM 属性 `-Dredtrace.breakpoints.file=...` 指定其他持久化文件。
 
 ### 调试模式
 
 主控制台现在提供最基本的交互式断点调试：
 
 - `C-c C-d`：进入调试模式。mode line 左端徽标从蓝色 `-- NORMAL --` 变成绿色 `-- DEBUG --`，echo area 显示 `Entered debug mode`。已经在调试模式时再按显示 `Already in debug mode`。
-- `C-c C-r`（调试模式中）：以当前已保存的 `.mcfunction` 为主函数异步启动 `DebugSession`，输出仍进入右侧只读的 `*RedTrace Output*`，焦点留在源窗口。启动 `DebugSession` 前会同步启动 Minecraft 26.3 服务器；服务器会强制写入 `online-mode=false`、`white-list=false` 和 `enforce-whitelist=false`，并在日志出现 `Done ...! For help` 后自动执行 `tick freeze`（等价 `/tick freeze`），随后按当前游戏上下文逐条发送 `gamerule <规则> <值>` 同步全部规则，再执行 `execute as @e run data get entity @s` 把服务端当前已加载实体的 NBT 填入游戏上下文；调试会话在实体快照写入后才开始，同步完成后状态灯才变绿。调试模拟中每条在本地成功执行的 `scoreboard` / `gamerule` 命令（包括函数体内、`execute ... run` 和 `return run` 中的命令）都会按执行顺序同步发送到服务端。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始。与普通模式 `C-c C-r` 的区别是：它会读取 `C-x space` 设置的断点，并在断点处暂停。停止在入口或把命令错误当作暂停点都已关闭：`stopOnEntry=false`、`stopOnCommandError=false`，普通命令错误仍记录但继续运行。主控制台的调试会话使用 `pauseAfterCommand=true`：普通断点行先执行完成，再停在这一行，所以暂停行下方显示的就是这条指令刚才产生的摘要。**含函数调用的行是例外**：如果断点正好命中 `function` 或 `execute ... run function` 调用行，会先停在该行**执行前**（此时还没有执行被调函数，函数名已高亮，之后可按 `C-c i` 步入或 `C-c s` 执行整个函数）。
+- `C-c C-r`（调试模式中）：以当前已保存的 `.mcfunction` 为主函数异步启动 `DebugSession`，输出仍进入右侧只读的 `*RedTrace Output*`，焦点留在源窗口。启动 `DebugSession` 前会启动 Minecraft 26.3 服务器；启动、自动冻结、gamerule 同步和实体快照流程见“Minecraft 服务器设置”小节，实体快照写入后调试会话才开始。调试模拟中每条在本地成功执行的 `scoreboard` / `gamerule` 命令（包括函数体内、`execute ... run` 和 `return run` 中的命令）都会按执行顺序同步发送到服务端。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始。与普通模式 `C-c C-r` 的区别是：它会读取 `C-x space` 设置的断点，并在断点处暂停。停止在入口或把命令错误当作暂停点都已关闭：`stopOnEntry=false`、`stopOnCommandError=false`，普通命令错误仍记录但继续运行。主控制台的调试会话使用 `pauseAfterCommand=true`：普通断点行先执行完成，再停在这一行，所以暂停行下方显示的就是这条指令刚才产生的摘要。**含函数调用的行是例外**：如果断点正好命中 `function` 或 `execute ... run function` 调用行，会先停在该行**执行前**（此时还没有执行被调函数，函数名已高亮，之后可按 `C-c i` 步入或 `C-c s` 执行整个函数）。
 - `C-c s`（先按 `Ctrl+C`，再按不带 Ctrl 的小写 `s`）：调试暂停时的“下一步”（step over）。从当前暂停行继续，执行下一行完成后停在该行；如果下一行是 `function` 调用，会**完整执行被调函数**（函数内部所有命令都会执行，聊天输出和 storage 变化都会保留），只是不进入被调函数内部逐行调试，执行完整个函数后停在调用者这一行。如果当前正停在尚未执行的函数调用行（断点命中或步入遇到），`C-c s` 也会完整执行该函数，并在调用行完成后暂停（此时摘要和 storage 变化会显示在这条调用行上）。没有暂停的会话时显示 `No active debug session`；运行中显示 `Program is running`。原来的 `C-c C-s` 需要使用 `Ctrl+S`，已被 Windows Terminal 在终端层吞掉，因此不再是正式快捷键；代码仅在会传递 Ctrl-S 的其他终端保留兼容。
 - `C-c i`（先按 `Ctrl+C`，再按不带 Ctrl 的小写 `i`）：调试暂停时的“步入”（step into）。从当前暂停行继续：如果下一行是 `function` 调用，会进入被调函数并打开它的 `.mcfunction`，在该函数第一行执行完成后暂停；`execute ... run function ...` 以及 `return run function ...` 嵌套调用同样会进入。**进入函数后可以继续步入更深层调用**：如果函数第一行（或步入过程中遇到的下一条目标命令）又是 `function` / `execute ... run function`，会先停在该调用行执行前，再按 `C-c i` 就继续进入下一层；按 `C-c s` 则整体执行该层函数并在该调用行完成后暂停。进入后 `C-c s` 在函数内部逐行执行，`C-c C-n` 继续到下一断点或结束；函数逐行执行完最后一行后回到调用者继续调试，整个调试结束后源窗口仍恢复原主函数缓冲区、光标和滚动位置。下一行不是函数调用时，步入执行它并在完成后停在该行。没有暂停的会话或运行中分别提示 `No active debug session` / `Program is running`。
 - `C-c C-n`（或 `C-c n`）：调试暂停时继续执行到下一个断点行完成后暂停，或继续到程序结束。按下后当前行高亮、黄色箭头和摘要立即消失（此时没有暂停行）；若又命中下一个断点，只在新暂停行显示它的箭头、高亮和这条新暂停行的摘要。
 - `C-c C-q`：退出调试模式并取消仍活动的调试会话；高亮消失，源窗口恢复运行前的主函数缓冲区和光标，mode line 徽标恢复 `-- NORMAL --`；同时停止 Minecraft 服务器并清理运行文件。如果本来不在调试模式，显示 `Not in debug mode`。
-- `C-x space`：在 `.mcfunction` 行上设置/清除断点。开始在调试模式运行时会把当前会话所有断点快照同步给 `DebugSession`；暂停或运行期间也可以增删断点，会同步到活动会话。断点会按文件的规范化绝对路径和 1 起始行号持久化到用户配置目录（Windows 为 `%APPDATA%\RedTrace\breakpoints.properties`，其他系统为 `~/.redtrace/RedTrace/breakpoints.properties`）；增删、换行/删除行、另存为迁移和清空都会立即写回，重启编辑器后自动恢复。可用 JVM 属性 `-Dredtrace.breakpoints.file=...` 指定其他持久化文件。
+
+#### 暂停与内联摘要
 
 调试暂停与高亮：
 
@@ -301,51 +358,10 @@ System.out.println(output.text());   // The game is frozen
 - 删除节点时，被删标签已不在执行后的树中，因此仍存在的父复合标签或父列表会标红并显示父容器的 `旧列表/旧复合标签 → 新列表/新复合标签`（例如删除列表最后一项后父列表行显示 `[1,2] → [1]`）；子元素列表里只剩实际存在的标签。整行宽度不足时，普通节点的当前值会截短并保留开头、带 `…`；变化节点优先完整保留 `(不存在)` / `(已删除)` 占位，修改的旧值和新值会分别截短并带 `…`，两侧都保留，不会被挤掉新值。
 - 暂停不会把焦点从你当前选中的窗口抢走；高亮属于 `debugSourceWindow` 所在的那个源窗口，即使你切到右侧输出窗口阅读，停止行背景仍保留在源窗口。焦点默认始终留在启动调试时的源窗口。
 - 调试会话活动期间（运行或暂停）会拒绝编辑源文本、用 `C-x C-f`/Dired 打开文件、`C-x C-w` 另存为、删除/替换窗口，避免磁盘文件、断点和行号失配；`C-c C-n` 运行到结束、`C-c C-r` 重新开始或 `C-c C-q` 退出后恢复这些普通操作。`C-x C-s` 在没有改动时只显示无需保存。
+#### 调试输出与限制
+
 - 调试模式的输出报告开头是 `RedTrace debug simulation`，状态为 `running` / `paused` / `finished` / `finished with errors` / `cancelled` / `failed: ...`；结束时给出 `Commands: N  Failed: M`。正文只收集实际的聊天可见文本（`say`/`tellraw`，不加 `[聊天]` 前缀，保留颜色/格式样式）、`[数据]`（`data get`）和 `[错误]`，**不会输出 `[暂停]` 之类的暂停日志**；当前停止位置只由源窗口的淡蓝高亮、摘要块、黄色箭头和 echo area 提示表示。由于断点行和单步行都是执行完成后才暂停，报告里已经包含当前暂停行产生的输出/错误。结果窗口的复用、右侧拆分、只读属性和空间不足报错与普通 `C-c C-r` 相同。
-- 普通模式（`-- NORMAL --`）下 `C-c C-r` 仍是一次性同步模拟运行，不读取断点、不暂停、不高亮；`C-c s` / `C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西。当前已实现 `C-c i` 步入和 `C-c s` step over：`C-c s` 会执行整个被调函数，只是不进入其内部逐行调试；没有 step out、变量/栈检查、条件断点或 GUD 命令缓冲区；已删除的 `C-c C-c` 和 `C-c C-p` 仍然 undefined。
-
-### 普通模式模拟运行结果窗口（`C-c C-r`）
-
-- 普通模式下的 `C-c C-r`：要求当前选中窗口是已保存的普通 `.mcfunction`。有未保存修改时拒绝并提示 `Save buffer before simulation (C-x s)`；`.txt`、`*scratch*`、Dired、输出缓冲区会提示 `Simulation is only supported in .mcfunction files`。
-- 模拟用 [FunctionSimulator](src/main/java/io/github/bxwbb/simulate/FunctionSimulator.java) 和 `SimulationOptions.defaults()` 同步执行一次当前文件（默认最多 100000 条命令）。每次运行使用新的 `MinecraftContext` 和空 storage，不沿用上一次模拟的 storage；数据包根目录和批处理 CLI 一样默认从文件路径推断。它不设置断点、不暂停等待输入，也不写回 `.mcfunction` 文件。
-- 第一次运行会在源窗口右侧拆出结果窗口，但**选中窗口、光标和焦点仍留在源窗口**。结果窗口不是选中窗口，只是显示只读的 `*RedTrace Output*`；可用 `C-x o` 切过去滚动查看，再 `C-x o` 回来。
-- 重复运行会复用同一个结果窗口并刷新它的内容，不会继续多拆窗口；刷新会新建一个只读报告缓冲区并重置结果窗口的滚动位置。若结果窗口已被关闭（`C-x 0` / `C-x 1`）或已经被换成别的缓冲区，下一次运行会重新在源窗口右侧拆一个新结果窗口。右侧空间不足时提示 `Window is too small to open simulation output on the right`，不会运行也不会拆窗。
-- `*RedTrace Output*` 是不绑定文件的虚拟只读 `EditorBuffer`：没有路径、没有修改标记，mode line 显示 `[RO]`，不能编辑、保存或另存为（只提示 `Buffer is read-only`）；退出编辑器后不保留。可以像普通只读窗口一样用光标/翻页/滚动键阅读，也可以用 `C-x C-f` 替换该窗口的缓冲区。
-- 报告开头显示 `RedTrace simulation run`、`File:`、`Status:`（`OK` / `completed with errors` / `aborted: ...`）和 `Commands: <执行数>  Failed: <失败数>`。其后按模拟顺序列出：
-  - 直接显示聊天可见文本（无 `[聊天]` 前缀）：`say` 消息以及 `tellraw` 文本组件的可见文本，颜色/粗体/斜体等以 ANSI 样式显示
-  - `[数据] <path> = <SNBT>`：`data get` 产生的结果
-  - `[错误] <位置> | <原因>`：命令错误；普通命令出错后仍继续执行后续行，与模拟器一致
-  - `[中止] ...` 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
-  - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
-- 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令，也不会把 `say`/`tellraw` 发到任何真实客户端。
-- `tellraw` 文本组件的详细支持范围见下方 `tellraw` 与“Java 版格式化代码”小节；颜色、粗体和斜体的 ANSI 样式会在可显示样式的输出窗口中渲染，非法 JSON 组件作为该条命令错误报告。
-
-### 目录列表（简易 Dired）
-
-当 `C-x C-f` 最终选中的是一个目录时——无论是直接在 minibuffer 里输入目录路径后按 `Enter`，还是用 `Tab` 补全目录再按 `Enter`，或者在命令行把目录作为启动参数——查看器会在选中窗口中显示只读的目录列表，该窗口 mode line 左端徽标变成淡紫底 `-- DIRED --`：
-
-```text
-  E:\QianQueYunTing\RedTrace\examples
-
-  ../
-  pack/
-  hello.mcfunction
-```
-
-- 用平时相同的 `C-n` / `C-p`、方向键或 `C-v` / `M-v` 在当前目录列表里移动光标。
-- 在文件行按 `Enter`：打开该文件，回到普通文本查看。
-- 在目录行按 `Enter`：进入该目录并显示它的列表。
-- 在 `../` 行按 `Enter`，或在目录列表中按 `^`：返回上级目录。
-- 列表固定先显示 `../`，然后按“目录在前、文件在后”排序（同类内按名称忽略大小写排序）。列表会显示隐藏文件；标题路径行和空行不是可打开项，按 `Enter` 只显示 `No file on this line`。
-- 这是简化的 Dired：不包含标记、重命名、删除、复制、搜索等原版 Dired 操作，只实现浏览目录以及用光标和 `Enter` 选择。
-- 打开失败会保留当前缓冲区，并把错误显示在 echo area；启动参数里的文件不存在时以 `*scratch*` 启动并显示同样错误。
-- echo area 还显示 `Opened ...`、`Wrote ...`、`Save failed: ...`、`(No changes need to be saved)`、`End of buffer` 等消息。在目录列表中按普通字符、`Backspace`、`Delete` 等只读键会提示 `Buffer is read-only`；在文本缓冲区它们执行正常的编辑/删除操作。
-- 整个终端最底行始终是全局 echo area；每个 Emacs 窗口有自己的 mode line，其最左端显示彩色模式徽标。各窗口长行独立水平滚动，制表符按 8 列展开，wide 字符按两列处理，控制字符（包括 ESC）会显示成 `^X` 形式而不会发给终端。目录列表也可以与普通文件并排/上下显示在不同窗口中。
-- 打开 `.mcfunction` 文件时会启用简单的语法高亮，采用柔和的 Catppuccin Mocha 风格配色：命令名（`say`、`tellraw`、`data`、`function`、`execute`、`return`、`random`、`gamerule`）为粗体柔和蓝 `#89B4FA`，常用子命令/操作符/类型/布尔关键字为淡紫 `#CBA6F7`，字符串（含 `say`/`tellraw` 的整段消息）为柔和绿 `#A6E3A1`，数字（带 `b/s/L/f/d` 等后缀）为桃色 `#FAB387`，仅行首第一个字符为 `#` 的注释为灰紫 `#7F849C`，`$(宏参数)` 为淡黄 `#F9E2AF`，`@e[...]` 目标选择器整个 token（含 `type=!#...`、`tag=!...`、`nbt=!{...}`）为青绿 `#94E2D5`，其中 `type=#...`/`type=!#...` 引用的实体类型标签 `#namespace:path` 额外使用亮青下划线（与函数超链接相同）；`execute as/at/positioned/entity` 关键字为淡紫。数据包 `data/<namespace>/tags/...` 下的函数标签/实体类型标签 `.json` 文件启用只读 JSON 语法高亮：对象键为粗体蓝、字符串值为柔和绿、数字为桃色、`true/false/null` 为淡紫、注释为灰紫，不改变文本、宽度、光标或滚动。**`function` 后面的完整函数 id（包括 `execute ... run function id`、`return run function id`、`execute if/unless function id` 里的 id）用粗体亮青 `#74C7EC` 单独高亮**；字符串消息里的 `function` 不会误判。暂停行的整行淡蓝背景会覆盖普通语法配色，但函数 id 改用同背景上的粗体深青 `#00698C`，因此暂停在函数调用行时仍能清楚看到被调函数名。颜色使用 24-bit ANSI SGR，由 JLine 按终端能力降级；其他类型的文件和目录列表不着色。高亮只改变颜色，不改变文本、显示宽度、光标位置、水平滚动、补全或 Dired 行为。
-- 断点：在访问 `.mcfunction` 文件时，把光标移到目标行并按 `C-x space`（先 `C-x`，再空格）即可切换该行的断点。已设置断点的行在最左侧显示一个柔和红色 `●`，echo area 显示 `Breakpoint set at 文件名:行号` 或 `Breakpoint cleared at ...`。红色圆点占用独立的左侧断点栏，不改变文本内容；光标列、水平滚动和 mode line 的 `C` 列仍按文本列计算。断点按规范化绝对路径和 1 起始的行号保存在查看器会话中，用 `C-x C-f` 切换文件/目录后再回来仍然存在；并立即写入断点持久化文件，重启编辑器后自动恢复。
-- 设置断点只允许在普通 `.mcfunction` 文件缓冲区中进行：`.txt`、`*scratch*`、目录列表等会拒绝 `C-x space` 并显示 `Breakpoints are only supported in .mcfunction files`，不会添加圆点。调试模式中的 `C-c C-r` 会使用这些断点暂停，`C-c s`（下一步）和 `C-c C-n`（继续）已接入；详细的暂停/高亮行为见“调试模式”，普通模式的一次性运行见“普通模式模拟运行结果窗口”。
-- `ConsoleMain` 需要真实的交互式终端（TTY）。在重定向输出、CI 等非交互环境会提示并返回退出码 `2`。Gradle 的 `run` 任务或 IDE 运行窗口若没有分配真正终端，请在 Windows Terminal / PowerShell 里直接运行 `java -cp ...` 或 `java -jar ...`。
-- 退出码：`0` 正常退出或显示帮助/版本；`1` 终端读写错误；`2` 参数错误或不是交互式终端。
+- 控制台编辑器当前已实现 `C-c i` 步入和 `C-c s` step over：`C-c s` 会执行整个被调函数，只是不进入其内部逐行调试；尚未提供 step out 快捷键、变量/栈检查面板、条件断点编辑框或 GUD 命令缓冲区。已删除的 `C-c C-c` 和 `C-c C-p` 仍然是 undefined。
 
 ## 嵌入编辑器的调试器 API
 
@@ -448,7 +464,8 @@ io.github.bxwbb.cli.BatchMain [选项] <function-file>
 - `type=<实体ID>` / `type=!<实体ID>`：按实体 `id` 匹配，可省略 `minecraft:` 命名空间；`type=!#namespace:path` / `type=#namespace:path` 读取 `data/<namespace>/tags/entity_type/<path>.json`（兼容 `entity_types`）并递归展开嵌套标签、支持 `required:false`
 - `nbt=<SNBT复合标签>` / `nbt=!<SNBT>`：按 NBT 子集匹配（复用 `NbtMatcher`：复合标签要求模式键都存在并递归匹配；列表/数组长度与顺序一致；标量类型和值严格相等）
 - `limit=<正整数>` 与 `sort=nearest|furthest|random|arbitrary`；`@p/@r` 默认 `limit=1`，`@p` 默认最近排序，`@r` 默认随机
-- `tag=<标签>` / `tag=!<标签>`：匹配实体 NBT `Tags` 字符串列表中的记分板标签（可同时与 type/nbt/距离等组合）；暂不支持 `team`、`scores`、`name`、`level`、`gamemode`、`advancements`、`predicate`、`x_rotation`、`y_rotation`、`haspermission` 等参数，会输出明确的“尚未实现”命令错误\n- 示例：`execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn` 会选所有不在 `no_hostil` 类型标签中、没有 `spawn_afijo_setup` 标签且不满足 `Invulnerable:1b` 的实体，并各执行一次目标函数
+- `tag=<标签>` / `tag=!<标签>`：匹配实体 NBT `Tags` 字符串列表中的记分板标签（可同时与 type/nbt/距离等组合）；暂不支持 `team`、`scores`、`name`、`level`、`gamemode`、`advancements`、`predicate`、`x_rotation`、`y_rotation`、`haspermission` 等参数，会输出明确的“尚未实现”命令错误
+- 示例：`execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn` 会选所有不在 `no_hostil` 类型标签中、没有 `spawn_afijo_setup` 标签且不满足 `Invulnerable:1b` 的实体，并各执行一次目标函数
 - 顶层没有显式执行者时，默认执行者是实体列表中第一个玩家（位置取其 `Pos`）；列表里没有玩家时使用世界原点、无执行实体。`execute as/at/positioned` 可以派生执行来源
 - 目标选择器当前接入 `tellraw`、`title`、`scoreboard players`、`execute as/at/if entity/unless entity`；`say` 仍是固定 `[Unknow]` 发送者
 - 实体记分板持有者键为 UUID 的字符串形式；没有 `UUID` 时使用 `@e[实体列表下标]`。真实玩家名（不以 `@` 开头）仍作为记分板虚拟持有者/玩家名文本使用

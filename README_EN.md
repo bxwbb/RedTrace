@@ -65,6 +65,50 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 
 Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a tall enough terminal the top shows the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt), otherwise it falls back to a concise `RedTrace` text title. The version, divider and character buttons are centered in a column with `[ Open file... ]`, `[ New empty *scratch* buffer ]`, `[ Settings... ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. “Settings...” contains “Language: …”; the language page offers `简体中文`, `English` and `< Back`, and confirming immediately rebuilds the menu and writes `language=` into `RedTrace.ini` while preserving other config lines. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
 
+### Key bindings
+
+| Key | Action |
+| --- | --- |
+| `C-x C-f` | Find file/directory: prefilled with the current file path (current directory for scratch); `Tab` completes, `C-p`/`C-n` browse session path history and skip consecutive duplicates |
+| `C-x C-s` / `C-x s` | Save the current file (plain `C-s` is not save) |
+| `C-x C-w` | Write to another file |
+| `C-x C-c` | Quit; asks `yes` / `no` if there are unsaved changes |
+| `C-x space` | Toggle a breakpoint on the current `.mcfunction` line |
+| `C-x 2` / `C-x 3` | Split the selected window below / to the right |
+| `C-x o` | Select the next window |
+| `C-x 0` / `C-x 1` | Delete the selected window / keep only the selected window |
+| `C-x ^` / `C-x -` | Grow / shrink the selected window vertically |
+| `C-x }` / `C-x {` | Widen / narrow the selected window |
+| `C-x +` | Balance all windows |
+| `C-SPC` | Set the mark at point; moving the cursor forms an Emacs region highlighted with a dark slate background on the actual text (multi-line, soft-wrapped continuation rows and read-only output included, syntax foreground colors preserved), plus `[MARK]` in the mode line |
+| `M-g g` / `M-g M-g` | `goto-line`: enter a 1-based line number in the minibuffer and press Enter; point moves to that line start and scrolls it into view. Empty input uses the current line; invalid/non-positive input reports an error, out-of-range lines clamp to the last buffer line, and `C-g`/`Esc` cancels |
+| `C-x h` | Put mark at buffer start and point at buffer end, marking the whole buffer |
+| `M-w` | Copy the region to the internal kill ring and the system clipboard (AWT with a retained owner, retries and read-back confirmation; if AWT fails, falls back to Windows PowerShell `Set-Clipboard`, or `pbcopy`/`wl-copy`/`xclip`/`xsel`); copies logical plain buffer text without ANSI colors or terminal wrapping, and works in read-only output buffers |
+| `C-w` | Kill the region (editable buffers only); read-only buffers report `Buffer is read-only` and stay unchanged |
+| `C-y` | Yank the most recently copied/killed text at point, including multi-line text (falls back to system clipboard when the kill ring is empty) |
+| `C-g` | Cancel the mark, the current prefix or a minibuffer prompt |
+| `M-x` | Open the bottom `M-x ` command minibuffer: enter an Emacs command name and press `Enter`; `Tab` completes command names (unique match, common prefix, paginated candidates), `C-p`/`C-n` browse this session's command history, and empty input repeats the last command |
+| `C-c C-r` | Run the saved `.mcfunction` and show output on the right; debug mode runs with breakpoints and starts the Minecraft server |
+| `C-c s` | Step over while paused |
+| `C-c i` | Step into while paused |
+| `C-c C-n` / `C-c n` | Continue to the next breakpoint or completion |
+| `C-c C-d` | Enter debug mode (`-- DEBUG --`) |
+| `C-c C-q` | Leave debug mode, cancel the active debug session, then stop and clean up the Minecraft server |
+| `C-f` / `C-b` | Move forward / backward one character |
+| `C-n` / `C-p` | Move down / up a line |
+| `C-a` / `C-e` | Beginning / end of line |
+| `M-f` / `M-b` | Move forward / backward one word |
+| `M-<` / `M->` | Beginning / end of buffer |
+| `C-v` / `M-v` | Page down / up |
+| `C-l` | Recenter the current line |
+| Arrow keys, `Home` / `End`, `PageUp` / `PageDown` | Equivalent cursor and page movement |
+| `Enter` | Newline in text buffers; open a file/directory in Dired; toggle tree nodes while debugging |
+| `Backspace` / `Delete` / `C-d` | Delete adjacent text or join lines |
+
+`M-` means `Esc` followed by the key. `C-c` is a command prefix and is not an exit or SIGINT key in the editor. The echo area lists available second keys after `C-x` or `C-c`.
+
+`M-x` is backed by an extensible command registry and currently includes `find-file`, `save-buffer`, `write-file`, `save-buffers-kill-terminal`, `goto-line`, `set-mark-command`, `kill-region`, `kill-ring-save`, `copy-region-as-kill`, `yank`, `mark-whole-buffer`, `recenter-top-bottom`, `beginning-of-buffer`, `end-of-buffer`, character/line/word/page movement, `split-window-below`, `split-window-right`, `other-window`, `delete-window`, `delete-other-windows`, `balance-windows`, window height/width adjustments, `load-game-context`, `save-game-context`, and `redtrace-debug-mode`, `redtrace-exit-debug-mode`, `toggle-debug-mode`, `redtrace-run-current-function`, `redtrace-step-over`, `redtrace-step-into`, `redtrace-continue`, `redtrace-toggle-breakpoint`. Unknown commands report `Undefined command: ...` in the echo area.
+
 ### Game context
 
 The editor uses a `GameContext` record for the game state while functions run:
@@ -159,58 +203,14 @@ System.out.println(output.text());   // The game is frozen
 
 - Jumpable function names in `.mcfunction` files (direct `function`, `execute ... run function`, `return run function`, `if/unless function`, and `#tags`) are bright cyan and underlined; function names on paused debug lines are underlined too.
 - Put the cursor on a function name and press `C-c g` (`Ctrl-C`, then lowercase `g` for go to definition): RedTrace infers the data-pack root from the current file's `data/...` location and opens `data/<ns>/function/<path>.mcfunction` (legacy `functions` directories are also supported) with the cursor at the first line.
-- A `#namespace:path` function tag opens `data/<namespace>/tags/function/<path>.json`.\n- Entity type tag references in selectors (`type=#namespace:path` / `type=!#namespace:path`) are also `C-c g` hyperlinks opening `data/<namespace>/tags/entity_type/<path>.json`; hover preview works for them too and per-file cursor restoration applies.
+- A `#namespace:path` function tag opens `data/<namespace>/tags/function/<path>.json`.
+- Entity type tag references in selectors (`type=#namespace:path` / `type=!#namespace:path`) are also `C-c g` hyperlinks opening `data/<namespace>/tags/entity_type/<path>.json`; hover preview works for them too and per-file cursor restoration applies.
 - Successful jumps add both source and target paths to Find file history (target newest), so `C-p`/`C-n` in `C-x C-f` can switch back and forth between the files.
 - A missing target or a cursor outside a function name reports in the echo area; jumps are refused while a debug session is active.
 - `C-c g` does not depend on the `Esc` prefix or terminal Ctrl+Enter modifier-key support and does not conflict with plain Enter, `C-g` cancel or `C-c C-g`.
 - Hover preview: when the cursor rests on a resolvable function name/tag for about `650ms`, a character-bordered popup is drawn below the current line. Its title shows the function ID and its body shows target file lines. There is no fixed row/column cap: width grows naturally from the title and content, height shows as many content lines as fit below the current line, restricted only by the whole terminal boundary. Preview lines are syntax-highlighted by target type (`.mcfunction` commands/keywords/strings/numbers/macros/function links and tag JSON keys/strings/numbers/booleans/null), with syntax ANSI resets preserving the popup background. The overlay never changes buffer text, wrapping, the real cursor or window layout.
 - The preview hides or is suppressed when the cursor leaves the link, a key is pressed, or the mode switches to minibuffer/prefix/debug; unresolvable targets, read failures or insufficient space below also show nothing. The terminal loop polls every ~`100ms` to drive the dwell timer.
 - Each file keeps its own last cursor and scroll state (`lineIndex`, `charOffset`, `topLine`, `leftColumn`, `goalColumn`): leaving via `C-c g`, `C-x C-f`, Dired or window-buffer replacement and returning restores that position; a file opened for the first time still starts at its default position.
-
-### Key bindings
-
-| Key | Action |
-| --- | --- |
-| `C-x C-f` | Find file/directory: prefilled with the current file path (current directory for scratch); `Tab` completes, `C-p`/`C-n` browse session path history and skip consecutive duplicates |
-| `C-x C-s` / `C-x s` | Save the current file (plain `C-s` is not save) |
-| `C-x C-w` | Write to another file |
-| `C-x C-c` | Quit; asks `yes` / `no` if there are unsaved changes |
-| `C-x space` | Toggle a breakpoint on the current `.mcfunction` line |
-| `C-x 2` / `C-x 3` | Split the selected window below / to the right |
-| `C-x o` | Select the next window |
-| `C-x 0` / `C-x 1` | Delete the selected window / keep only the selected window |
-| `C-x ^` / `C-x -` | Grow / shrink the selected window vertically |
-| `C-x }` / `C-x {` | Widen / narrow the selected window |
-| `C-x +` | Balance all windows |
-| `C-SPC` | Set the mark at point; moving the cursor forms an Emacs region highlighted with a dark slate background on the actual text (multi-line, soft-wrapped continuation rows and read-only output included, syntax foreground colors preserved), plus `[MARK]` in the mode line |
-| `M-g g` / `M-g M-g` | `goto-line`: enter a 1-based line number in the minibuffer and press Enter; point moves to that line start and scrolls it into view. Empty input uses the current line; invalid/non-positive input reports an error, out-of-range lines clamp to the last buffer line, and `C-g`/`Esc` cancels |
-| `C-x h` | Put mark at buffer start and point at buffer end, marking the whole buffer |
-| `M-w` | Copy the region to the internal kill ring and the system clipboard (AWT with a retained owner, retries and read-back confirmation; if AWT fails, falls back to Windows PowerShell `Set-Clipboard`, or `pbcopy`/`wl-copy`/`xclip`/`xsel`); copies logical plain buffer text without ANSI colors or terminal wrapping, and works in read-only output buffers |
-| `C-w` | Kill the region (editable buffers only); read-only buffers report `Buffer is read-only` and stay unchanged |
-| `C-y` | Yank the most recently copied/killed text at point, including multi-line text (falls back to system clipboard when the kill ring is empty) |
-| `C-g` | Cancel the mark or leave the current prefix/minibuffer |
-| `M-x` | Open the bottom `M-x ` command minibuffer: enter an Emacs command name and press `Enter`; `Tab` completes command names (unique match, common prefix, paginated candidates), `C-p`/`C-n` browse this session's command history, and empty input repeats the last command |
-| `C-c C-r` | Run the saved `.mcfunction` and show output on the right; debug mode runs with breakpoints and starts the Minecraft server |
-| `C-c s` | Step over while paused |
-| `C-c i` | Step into while paused |
-| `C-c C-n` / `C-c n` | Continue to the next breakpoint or completion |
-| `C-c C-d` | Enter debug mode (`-- DEBUG --`) |
-| `C-c C-q` | Leave debug mode, cancel the active debug session, then stop and clean up the Minecraft server |
-| `C-f` / `C-b` | Move forward / backward one character |
-| `C-n` / `C-p` | Move down / up a line |
-| `C-a` / `C-e` | Beginning / end of line |
-| `M-f` / `M-b` | Move forward / backward one word |
-| `M-<` / `M->` | Beginning / end of buffer |
-| `C-v` / `M-v` | Page down / up |
-| `C-l` | Recenter the current line |
-| `C-g` | Cancel a prefix or minibuffer prompt |
-| Arrow keys, `Home` / `End`, `PageUp` / `PageDown` | Equivalent cursor and page movement |
-| `Enter` | Newline in text buffers; open a file/directory in Dired; toggle tree nodes while debugging |
-| `Backspace` / `Delete` / `C-d` | Delete adjacent text or join lines |
-
-`M-` means `Esc` followed by the key. `C-c` is a command prefix and is not an exit or SIGINT key in the editor. The echo area lists available second keys after `C-x` or `C-c`.
-
-`M-x` is backed by an extensible command registry and currently includes `find-file`, `save-buffer`, `write-file`, `save-buffers-kill-terminal`, `goto-line`, `set-mark-command`, `kill-region`, `kill-ring-save`, `copy-region-as-kill`, `yank`, `mark-whole-buffer`, `recenter-top-bottom`, `beginning-of-buffer`, `end-of-buffer`, character/line/word/page movement, `split-window-below`, `split-window-right`, `other-window`, `delete-window`, `delete-other-windows`, `balance-windows`, window height/width adjustments, `load-game-context`, `save-game-context`, and `redtrace-debug-mode`, `redtrace-exit-debug-mode`, `toggle-debug-mode`, `redtrace-run-current-function`, `redtrace-step-over`, `redtrace-step-into`, `redtrace-continue`, `redtrace-toggle-breakpoint`. Unknown commands report `Undefined command: ...` in the echo area.
 
 ### Windows
 
@@ -235,7 +235,12 @@ An Emacs **window** here is a viewport inside the terminal, not an operating-sys
 - Every `.mcfunction` line that actually contains a function invocation has a green **`ƒ`** marker in the left gutter. This covers direct `function`, `execute ... run function`, `execute if/unless function`, and `return run function`. The marker is separate from breakpoint dots and the yellow pause arrow, and does not disappear when the command is horizontally scrolled or cropped.
 - Directories use a simplified Dired: `../` appears first, directories sort before files, `Enter` opens a file/enters a directory, and `^` goes to the parent. Marking, renaming, deleting and searching are not implemented.
 
-The main editor currently has no undo/redo, region selection, clipboard operations, incremental search or configurable window-layout persistence.
+The main editor currently has no undo/redo, incremental search or configurable window-layout persistence; region selection, clipboard operations, soft wrapping and persistent breakpoints are implemented.
+
+### Terminal and exit codes
+
+- `ConsoleMain` requires a real interactive terminal (TTY). Redirected output, CI and other non-interactive environments report the problem and return exit code `2`. Gradle `run` or IDE run windows without a real terminal should instead run `java -cp ...` or `java -jar ...` directly in Windows Terminal / PowerShell.
+- Exit codes: `0` normal exit or help/version; `1` terminal read/write error; `2` argument error or not an interactive terminal.
 
 ## Debugging
 
@@ -252,7 +257,7 @@ The main editor currently has no undo/redo, region selection, clipboard operatio
 
 ### Running and stepping
 
-- `C-c C-d` enters debug mode; `C-c C-r` starts the saved `.mcfunction` asynchronously with breakpoints and leaves focus in the source window. Output goes to the read-only `*RedTrace Output*` window on the right. It also starts the Minecraft 26.3 server before starting `DebugSession`; `online-mode=false`, `white-list=false` and `enforce-whitelist=false` are forced, and after the log reports `Done ...! For help`, `tick freeze` (equivalent to `/tick freeze`) is executed automatically, followed by one `gamerule <rule> <value>` command per rule from the current game context; RedTrace then runs `execute as @e run data get entity @s` and fills the game-context entity list with the currently loaded server entities. The debug session starts only after this snapshot is written, and the indicator turns green after the startup batch completes. During the debug simulation, every locally successful `scoreboard` / `gamerule` command (including commands inside functions, `execute ... run` and `return run`) is synchronized to the server in execution order. If the server is not installed, the EULA is not accepted, Java is unavailable or the server process cannot be created, the debug run does not start. Normal completion, cancellation, restarting, leaving debug mode or quitting stops the server and removes its generated runtime files while preserving `server.jar`, `eula.txt`, `server.properties` and `server.jar.sha1`; the configured IP and port are written into `server-ip` / `server-port` in `server.properties` before each launch, online-mode, white-list and enforce-whitelist are forced to false, and other properties are kept.
+- `C-c C-d` enters debug mode; `C-c C-r` starts the saved `.mcfunction` asynchronously with breakpoints and leaves focus in the source window. Output goes to the read-only `*RedTrace Output*` window on the right. `DebugSession` is started only after the Minecraft 26.3 server is ready and its startup sequence has completed; see “Minecraft server settings” for server startup, freeze, gamerule synchronization, entity snapshot and cleanup behavior. During the debug simulation, every locally successful `scoreboard` / `gamerule` command (including commands inside functions, `execute ... run` and `return run`) is synchronized to the server in execution order. If the server is not installed, the EULA is not accepted, Java is unavailable or the server process cannot be created, the debug run does not start.
 - `C-c C-n` continues to the next breakpoint/completion. The yellow pause arrow, blue highlight and inline summary disappear while running.
 - Ordinary breakpoint/step pauses happen **after** the command executes, so the inline summary describes the command just executed.
 - A breakpoint on a function-invoking line pauses **before** the call, so you can decide whether to enter it.
