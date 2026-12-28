@@ -47,3 +47,7 @@ bin/
 
 ### Local debugging data packs (downloaded separately, not part of the source tree)
 /debug-packs/
+
+### Local Minecraft client runtime data (official client files are downloaded into the user's .minecraft)
+/minecraft-client/
+/.minecraft/
