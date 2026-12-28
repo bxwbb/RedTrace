@@ -2,6 +2,7 @@ package io.github.bxwbb.debug;
 
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.simulate.CommandResult;
+import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.SimulationLimitException;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.storage.NbtCompound;
@@ -277,6 +278,140 @@ class DebugSessionTest {
                     log.ofType(DebugEvent.Resumed.class).stream().map(DebugEvent.Resumed::mode).toList());
             assertEquals(List.of("two-1", "two-2", "main-end"),
                     log.ofType(DebugEvent.Chat.class).stream().map(DebugSessionTest::chatText).toList());
+        }
+    }
+
+    @Test
+    void stepThroughExecuteFunctionBranchesOneByOne() throws Exception {
+        Path pack = tempDir.resolve("branch-step-pack");
+        writeFunction(pack, "demo:foo", "say branch\n");
+        Path main = writeFunction(pack, "demo:main",
+                "execute as @a run function demo:foo\n");
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}")));
+        EventLog log = new EventLog();
+        try (DebugSession session = DebugSession.builder(main)
+                .context(context)
+                .listener(log)
+                .stopOnEntry(true)
+                .pauseAfterCommand(true)
+                .build()) {
+            session.start();
+            StopInfo entry = awaitStop(session);
+            assertEquals(1, entry.location().line());
+
+            session.beginFunctionBranchStep(entry.location());
+            StopInfo first = awaitStop(session);
+            assertTrue(first.atBranchCall());
+            assertEquals(Set.of(StopReason.BRANCH_CALL), first.reasons());
+            assertEquals(1, first.branchCall().index());
+            assertEquals(2, first.branchCall().total());
+            assertEquals("00000001-0000-0002-0000-000300000004",
+                    first.branchCall().callerLabel());
+
+            session.stepInto();
+            StopInfo insideFirst = awaitStop(session);
+            assertEquals("say branch", insideFirst.command());
+            assertEquals(1, insideFirst.depth());
+            assertEquals(1, log.ofType(DebugEvent.Chat.class).size());
+
+            session.stepOver();
+            StopInfo second = awaitStop(session);
+            assertTrue(second.atBranchCall(), "完成第一个分支后应继续询问第二个分支");
+            assertEquals(2, second.branchCall().index());
+            assertEquals(2, second.branchCall().total());
+            assertEquals("00000005-0000-0006-0000-000700000008",
+                    second.branchCall().callerLabel());
+            assertEquals(1, log.ofType(DebugEvent.Chat.class).size(),
+                    "第二个分支在做出选择前不应执行函数");
+
+            session.stepOver();
+            StopInfo finished = awaitStop(session);
+            assertFalse(finished.atBranchCall());
+            assertEquals(1, finished.location().line());
+            assertTrue(finished.reasons().contains(StopReason.STEP));
+            assertEquals(0, finished.depth());
+            assertEquals(2, log.ofType(DebugEvent.Chat.class).size());
+
+            session.resume();
+            awaitEnd(session);
+        }
+    }
+
+    @Test
+    void continueInsideFirstBranchSkipsRemainingBranchPrompts() throws Exception {
+        Path pack = tempDir.resolve("branch-continue-pack");
+        writeFunction(pack, "demo:foo", "say branch\n");
+        Path main = writeFunction(pack, "demo:main",
+                "execute as @a run function demo:foo\n");
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}")));
+        EventLog log = new EventLog();
+        try (DebugSession session = DebugSession.builder(main)
+                .context(context)
+                .listener(log)
+                .stopOnEntry(true)
+                .pauseAfterCommand(true)
+                .build()) {
+            session.start();
+            StopInfo entry = awaitStop(session);
+            session.beginFunctionBranchStep(entry.location());
+            StopInfo first = awaitStop(session);
+            assertTrue(first.atBranchCall());
+
+            session.stepInto();
+            StopInfo insideFirst = awaitStop(session);
+            assertEquals("say branch", insideFirst.command());
+
+            session.resume();
+            awaitEnd(session);
+            assertEquals(2, log.ofType(DebugEvent.Chat.class).size(),
+                    "继续运行后剩余分支仍应执行，但不应再次暂停询问");
+        }
+    }
+
+    @Test
+    void overFirstExecuteBranchStillPromptsSecond() throws Exception {
+        Path pack = tempDir.resolve("branch-over-pack");
+        writeFunction(pack, "demo:foo", "say branch\n");
+        Path main = writeFunction(pack, "demo:main",
+                "execute as @a run function demo:foo\n");
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}")));
+        EventLog log = new EventLog();
+        try (DebugSession session = DebugSession.builder(main)
+                .context(context)
+                .listener(log)
+                .stopOnEntry(true)
+                .pauseAfterCommand(true)
+                .build()) {
+            session.start();
+            StopInfo entry = awaitStop(session);
+            session.beginFunctionBranchStep(entry.location());
+            StopInfo first = awaitStop(session);
+            assertTrue(first.atBranchCall());
+
+            session.stepOver();
+            StopInfo second = awaitStop(session);
+            assertTrue(second.atBranchCall());
+            assertEquals(2, second.branchCall().index());
+            assertEquals(1, log.ofType(DebugEvent.Chat.class).size());
+
+            session.resume();
+            awaitEnd(session);
+            assertEquals(2, log.ofType(DebugEvent.Chat.class).size());
         }
     }
 

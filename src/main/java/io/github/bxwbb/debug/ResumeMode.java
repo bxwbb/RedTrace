@@ -5,5 +5,6 @@ public enum ResumeMode {
     CONTINUE,
     STEP_OVER,
     STEP_INTO,
+    STEP_BRANCHES,
     STEP_OUT
 }

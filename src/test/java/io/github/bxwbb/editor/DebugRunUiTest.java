@@ -1671,6 +1671,140 @@ class DebugRunUiTest {
     }
 
     @Test
+    void stepThroughExecuteFunctionBranchesOneByOneInUi() throws Exception {
+        Path main = write("pack/data/demo/function/branch-step-ui.mcfunction",
+                "execute as @a run function demo:branch/foo\n");
+        write("pack/data/demo/function/branch/foo.mcfunction", "say AlphaBranchOutput\n");
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.readyOutputLines = List.of(
+                "player has the following entity data: "
+                        + "{Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}",
+                "player has the following entity data: "
+                        + "{Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}",
+                "player has the following entity data: [I;1,2,3,4]",
+                "player has the following entity data: [I;5,6,7,8]");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(main));
+        session.setMinecraftServerLifecycle(server);
+        session.resize(24, 80);
+        press(session, 'c', 'd');
+        ctrlXSpace(session);
+        session.handleKey(KeyEvent.meta('<'));
+        try {
+            press(session, 'c', 'r');
+            pumpForPauseAt(session, 0);
+            press(session, 'c');
+            type(session, "i");
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.message().contains("Function call branch 1/2"),
+                    "first function branch prompt");
+            assertTrue(session.message().contains("00000001"), session.message());
+            assertEquals("branch-step-ui.mcfunction", session.buffer().displayName());
+            assertEquals(0, session.lineIndex());
+
+            type(session, "i");
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.buffer().displayName().equals("foo.mcfunction"),
+                    "enter first branch function");
+            assertEquals(0, session.lineIndex());
+            assertTrue(text(session.windows().get(1).buffer()).contains("AlphaBranchOutput"),
+                    text(session.windows().get(1).buffer()));
+
+            press(session, 'c');
+            type(session, "s");
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.message().contains("Function call branch 2/2"),
+                    "second function branch prompt");
+            assertTrue(session.message().contains("00000005"), session.message());
+            assertEquals("branch-step-ui.mcfunction", session.buffer().displayName());
+            assertEquals(0, session.lineIndex());
+
+            type(session, "s");
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.message().startsWith("Paused")
+                    && session.buffer().displayName().equals("branch-step-ui.mcfunction"),
+                    "finish execute after last branch");
+            assertEquals(0, session.lineIndex());
+            String report = text(session.windows().get(1).buffer());
+            assertEquals(2,
+                    report.lines().filter(line -> line.contains("AlphaBranchOutput")).count(),
+                    report);
+
+            press(session, 'c');
+            type(session, "n");
+            pumpForFinish(session);
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+        }
+    }
+
+    @Test
+    void steppingFromPreviousLineStartsExecuteBranchPrompts() throws Exception {
+        Path main = write("pack/data/demo/function/branch-step-from-previous.mcfunction",
+                """
+                say start
+                execute as @a run function demo:branch/foo
+                """);
+        write("pack/data/demo/function/branch/foo.mcfunction", "say AlphaBranchOutput\n");
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.readyOutputLines = List.of(
+                "player has the following entity data: "
+                        + "{Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}",
+                "player has the following entity data: "
+                        + "{Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}",
+                "player has the following entity data: [I;1,2,3,4]",
+                "player has the following entity data: [I;5,6,7,8]");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(main));
+        session.setMinecraftServerLifecycle(server);
+        session.resize(24, 80);
+        press(session, 'c', 'd');
+        ctrlXSpace(session);
+        session.handleKey(KeyEvent.meta('<'));
+        try {
+            press(session, 'c', 'r');
+            pumpForPauseAt(session, 0);
+            press(session, 'c');
+            type(session, "s");
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.message().contains("Function call branch 1/2"),
+                    "first function branch prompt after stepping from previous line");
+            assertEquals("branch-step-from-previous.mcfunction", session.buffer().displayName());
+            assertEquals(1, session.lineIndex());
+
+            type(session, "s");
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.message().contains("Function call branch 2/2"),
+                    "second function branch prompt after stepping over first branch");
+            assertEquals("branch-step-from-previous.mcfunction", session.buffer().displayName());
+            assertEquals(1, session.lineIndex());
+
+            type(session, "s");
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.message().startsWith("Paused")
+                    && session.buffer().displayName().equals(
+                    "branch-step-from-previous.mcfunction"),
+                    "finish execute after stepping over both branches");
+            press(session, 'c');
+            type(session, "n");
+            pumpForFinish(session);
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+        }
+    }
+
+    @Test
     void breakpointOnFunctionCallPausesBeforeCallAndStepOverThenExecutesWholeFunction() throws Exception {
         Path main = write("pack/data/demo/function/break-on-call.mcfunction", """
                 say start

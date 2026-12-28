@@ -2273,6 +2273,17 @@ public final class FunctionSimulator {
         List<CommandResult> results = new ArrayList<>();
         ReturnSignal returned = null;
         try {
+            boolean directFunctionCall = execute.command() != null
+                    && execute.command().com_function() != null;
+            int functionBranchTotal = 0;
+            if (directFunctionCall) {
+                for (ExecutePlan plan : plans) {
+                    if (plan.immediateResult() == null) {
+                        functionBranchTotal++;
+                    }
+                }
+            }
+            int functionBranchIndex = 0;
             for (ExecutePlan plan : plans) {
                 if (plan.immediateResult() != null) {
                     results.add(plan.immediateResult());
@@ -2287,6 +2298,12 @@ public final class FunctionSimulator {
                 List<ExecuteTrace> innerTrace = new ArrayList<>();
                 activeTraceNodes = innerTrace;
                 try {
+                    if (directFunctionCall) {
+                        functionBranchIndex++;
+                        listener.beforeExecuteBranch(new ExecuteBranchCall(call,
+                                functionBranchIndex, functionBranchTotal,
+                                executeBranchCallerLabel(source)));
+                    }
                     inner = executeCommand(execute.command(), call);
                 } catch (ReturnSignal signal) {
                     // execute store ... run return ...：先按 return 自身的 success/result 完成外层存储，
@@ -2319,6 +2336,22 @@ public final class FunctionSimulator {
         }
         if (returned != null) throw returned;
         return aggregateResults(results);
+    }
+
+    private String executeBranchCallerLabel(TargetSelector.Source source) {
+        int index = source.executorIndex();
+        if (index < 0 || index >= context.entityData().size()) {
+            return "@s";
+        }
+        NbtCompound entity = context.entityData().get(index);
+        UUID uuid = entityUuid(entity);
+        if (uuid != null) {
+            return uuid.toString();
+        }
+        if (entity.get("id") instanceof NbtString id) {
+            return id.value();
+        }
+        return "[" + index + "]";
     }
 
     private record ExecutePlan(TargetSelector.Source source, List<StoreOperation> stores,

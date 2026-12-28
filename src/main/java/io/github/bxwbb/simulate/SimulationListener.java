@@ -21,6 +21,13 @@ public interface SimulationListener {
         afterCommand(call, result);
     }
 
+    /**
+     * execute ... run function 的每个目标分支在真正调用函数前触发。
+     * 调试器可以在这里暂停，按分支询问步入还是步进；普通模拟监听器无需处理。
+     */
+    default void beforeExecuteBranch(ExecuteBranchCall call) {
+    }
+
     default void onSay(String message, SourceLocation location) {
     }
 

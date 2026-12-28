@@ -1360,6 +1360,29 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void invocationPredictorCountsExecuteFunctionCallBranches() {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}")));
+        var preview = CommandInvocationPredictor.preview(
+                "execute as @a run function demo:foo",
+                context.storage(), context.scoreboard(), context.entities(),
+                TargetSelector.Source.ORIGIN, tag -> List.of());
+
+        assertEquals(2, preview.functionCallBranches());
+        assertTrue(preview.invokesFunction());
+
+        var limited = CommandInvocationPredictor.preview(
+                "execute as @a[limit=1] run function demo:foo",
+                context.storage(), context.scoreboard(), context.entities(),
+                TargetSelector.Source.ORIGIN, tag -> List.of());
+        assertEquals(1, limited.functionCallBranches());
+    }
+
+    @Test
     void invocationPredictorReportsInterruptedAsBranchWhenNoCallersMatch() {
         MinecraftContext context = new MinecraftContext();
         var storage = context.storage();

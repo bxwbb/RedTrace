@@ -19,6 +19,7 @@ import io.github.bxwbb.debug.DebugEvent;
 import io.github.bxwbb.debug.DebugSession;
 import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.debug.StopInfo;
+import io.github.bxwbb.simulate.ExecuteBranchCall;
 import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.GameContext;
@@ -269,6 +270,7 @@ public final class EmacsSession {
     private EditorWindow debugHighlightWindow;
     private int debugHighlightLine = -1;
     private boolean debugCallStepPromptActive;
+    private boolean debugBranchCallPromptActive;
     private EditorWindow debugPreviewPreviousWindow;
     private int debugPreviewPreviousLine = -1;
     private static final String DEBUG_CALL_STEP_PROMPT_MESSAGE =
@@ -2667,6 +2669,7 @@ public final class EmacsSession {
     private void handlePrefixCtrlCKey(KeyEvent key) {
         mode = InputMode.NORMAL;
         debugCallStepPromptActive = false;
+        debugBranchCallPromptActive = false;
         debugPreviewPreviousWindow = null;
         debugPreviewPreviousLine = -1;
         if (key.isCtrl('d')) {
@@ -3473,6 +3476,27 @@ public final class EmacsSession {
         message = info.atBreakpoint()
                 ? EditorLocalization.t("Paused at breakpoint: %s | %s", info.location(), info.command())
                 : EditorLocalization.t("Paused: %s | %s", info.location(), info.command());
+        if (info.branchCall() != null) {
+            debugCallStepPromptActive = true;
+            debugBranchCallPromptActive = true;
+            message = branchCallPromptMessage(info.branchCall());
+        }
+    }
+
+    private String branchCallPromptMessage(ExecuteBranchCall call) {
+        return EditorLocalization.t(
+                "Function call branch %d/%d (%s): i Into  s Over  (C-g Skip remaining)",
+                call.index(), call.total(), shortBranchCaller(call.callerLabel()));
+    }
+
+    private static String shortBranchCaller(String caller) {
+        if (caller == null || caller.isBlank()) {
+            return "@s";
+        }
+        if (caller.matches("[0-9a-fA-F-]{36}")) {
+            return caller.substring(0, 8) + "…";
+        }
+        return caller;
     }
 
     /** 不累计历史摘要：每次暂停只保留当前暂停行刚执行产生的摘要。 */
@@ -3734,6 +3758,7 @@ public final class EmacsSession {
         debugHighlightWindow = null;
         debugHighlightLine = -1;
         debugCallStepPromptActive = false;
+        debugBranchCallPromptActive = false;
     }
 
     /** 只有真正停在暂停点时，才显示当前暂停行及其内联摘要。 */
@@ -3896,23 +3921,25 @@ public final class EmacsSession {
                     ? "Program is running" : "No active debug session";
             return;
         }
+        if (debugSession.getStopInfo().map(StopInfo::atBranchCall).orElse(false)) {
+            performDebugStep(false);
+            return;
+        }
+        NextInlineCommandPreview nextPreview = nextInlineCommandPreview();
+        if (nextPreview != null && !debugSession.isFunctionBranchStepping()
+                && isMultiBranchFunctionCallPreview(nextPreview.preview())) {
+            performFunctionBranchStep(nextPreview.location());
+            return;
+        }
         boolean nextInvokesFunction = nextExecutedLineInvokesFunction();
-        int nextLine = nextExecutableLineIndexInCurrentBuffer();
-        if (nextLine >= 0 && debugHighlightWindow != null && debugHighlightWindow.buffer.isMcFunction()) {
-            GameContext predictionContext = debugSession.getGameContext();
-            var preview = CommandInvocationPredictor.preview(
-                    debugHighlightWindow.buffer.line(nextLine),
-                    predictionContext.storage(), predictionContext.scoreboard(),
-                    predictionContext.entities(), debugSession.getSourceSnapshot(),
-                    debugSession::resolveEntityTypeTag, predictionContext.blocks(),
-                    debugSession::resolveBlockTag);
-            if (preview.invokesFunction() && !preview.containsFunctionCondition()
-                    && !preview.traces().isEmpty()) {
-                showDebugPreview(nextLine, preview.traces());
-            }
+        if (nextPreview != null && nextPreview.preview().invokesFunction()
+                && !nextPreview.preview().containsFunctionCondition()
+                && !nextPreview.preview().traces().isEmpty()) {
+            showDebugPreview(nextPreview.lineIndex(), nextPreview.preview().traces());
         }
         if (nextInvokesFunction) {
             debugCallStepPromptActive = true;
+            debugBranchCallPromptActive = false;
             message = EditorLocalization.t(DEBUG_CALL_STEP_PROMPT_MESSAGE);
             return;
         }
@@ -3936,15 +3963,68 @@ public final class EmacsSession {
         }
     }
 
+    private void performFunctionBranchStep(SourceLocation target) {
+        if (debugPreviewPreviousWindow != null) {
+            restoreDebugPreview();
+        }
+        try {
+            debugSession.beginFunctionBranchStep(target);
+            debugPhase = "running";
+            clearDebugHighlight();
+            clearDebugSummaries();
+            message = EditorLocalization.t("Stepping through function call branches...");
+            refreshDebugReport();
+        } catch (RuntimeException exception) {
+            message = EditorLocalization.t("Debug error: %s", detailOf(exception));
+        }
+    }
+
+    private NextInlineCommandPreview nextInlineCommandPreview() {
+        if (debugSession == null || debugSession.getStopInfo().isEmpty()
+                || debugHighlightWindow == null || !debugHighlightWindow.buffer.isMcFunction()) {
+            return null;
+        }
+        int nextLine = nextExecutableLineIndexInCurrentBuffer();
+        if (nextLine < 0) {
+            return null;
+        }
+        GameContext context = debugSession.getGameContext();
+        CommandInvocationPredictor.Preview preview = CommandInvocationPredictor.preview(
+                debugHighlightWindow.buffer.line(nextLine),
+                context.storage(), context.scoreboard(), context.entities(),
+                debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
+                context.blocks(), debugSession::resolveBlockTag);
+        StopInfo stop = debugSession.getStopInfo().orElseThrow();
+        return new NextInlineCommandPreview(nextLine,
+                new SourceLocation(stop.location().source(), nextLine + 1), preview);
+    }
+
+    private static boolean isMultiBranchFunctionCallPreview(
+            CommandInvocationPredictor.Preview preview) {
+        return preview.invokesFunction() && !preview.containsFunctionCondition()
+                && preview.functionCallBranches() > 1;
+    }
+
+    private record NextInlineCommandPreview(int lineIndex, SourceLocation location,
+                                            CommandInvocationPredictor.Preview preview) {
+    }
+
     private void handleDebugCallStepPrompt(KeyEvent key) {
+        boolean branchPrompt = debugBranchCallPromptActive;
         if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             debugCallStepPromptActive = false;
+            debugBranchCallPromptActive = false;
             restoreDebugPreview();
+            if (branchPrompt) {
+                debugContinueCommand();
+                return;
+            }
             message = EditorLocalization.t("Cancelled");
             return;
         }
         if (key.isCtrl('c')) {
             debugCallStepPromptActive = false;
+            debugBranchCallPromptActive = false;
             restoreDebugPreview();
             mode = InputMode.PREFIX_C_C;
             message = "";
@@ -3952,22 +4032,38 @@ public final class EmacsSession {
         }
         if (isPlainCharacter(key, 'i') || key.isCtrl('i') || isPlainCharacter(key, '\t')) {
             debugCallStepPromptActive = false;
-            debugStepIntoCommand();
+            debugBranchCallPromptActive = false;
+            if (branchPrompt) {
+                performDebugStep(true);
+            } else {
+                debugStepIntoCommand();
+            }
             return;
         }
         if (isPlainCharacter(key, 's') || key.isCtrl('s')) {
             debugCallStepPromptActive = false;
+            debugBranchCallPromptActive = false;
             performDebugStep(false);
             return;
         }
         if (isDebugStepPromptNavigationKey(key)) {
             handleNormalKey(key);
             if (debugCallStepPromptActive && mode == InputMode.NORMAL) {
-                message = EditorLocalization.t(DEBUG_CALL_STEP_PROMPT_MESSAGE);
+                message = currentDebugCallStepPromptMessage();
             }
             return;
         }
-        message = EditorLocalization.t(DEBUG_CALL_STEP_PROMPT_MESSAGE);
+        message = currentDebugCallStepPromptMessage();
+    }
+
+    private String currentDebugCallStepPromptMessage() {
+        if (debugBranchCallPromptActive && debugSession != null) {
+            StopInfo stop = debugSession.getStopInfo().orElse(null);
+            if (stop != null && stop.branchCall() != null) {
+                return branchCallPromptMessage(stop.branchCall());
+            }
+        }
+        return EditorLocalization.t(DEBUG_CALL_STEP_PROMPT_MESSAGE);
     }
 
     private static boolean isDebugStepPromptNavigationKey(KeyEvent key) {
@@ -4085,6 +4181,16 @@ public final class EmacsSession {
         if (debugSession.getState() != DebugState.PAUSED) {
             message = debugSession.getState() == DebugState.RUNNING
                     ? "Program is running" : "No active debug session";
+            return;
+        }
+        if (debugSession.getStopInfo().map(StopInfo::atBranchCall).orElse(false)) {
+            performDebugStep(true);
+            return;
+        }
+        NextInlineCommandPreview nextPreview = nextInlineCommandPreview();
+        if (nextPreview != null && !debugSession.isFunctionBranchStepping()
+                && isMultiBranchFunctionCallPreview(nextPreview.preview())) {
+            performFunctionBranchStep(nextPreview.location());
             return;
         }
         performDebugStep(true);

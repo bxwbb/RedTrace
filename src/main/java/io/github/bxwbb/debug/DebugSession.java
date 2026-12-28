@@ -3,6 +3,7 @@ package io.github.bxwbb.debug;
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
+import io.github.bxwbb.simulate.ExecuteBranchCall;
 import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.GameContext;
@@ -65,6 +66,9 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
     private boolean pauseRequested;
     private StepMode stepMode = StepMode.NONE;
     private int stepDepth;
+    private SourceLocation branchStepTarget;
+    private CommandCall branchStepRoot;
+    private boolean branchStepFinishPending;
     private boolean entryPending;
     private StopInfo currentStop;
     private final Deque<PendingStop> pendingPostStops = new ArrayDeque<>();
@@ -215,7 +219,9 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
             state = DebugState.TERMINATED;
             currentStop = null;
             pauseRequested = false;
+            cancelBranchStepLocked();
             stepMode = StepMode.NONE;
+            pausedBeforeCommand = false;
             frames.clear();
             finalResult = info.result();
             failure = info.error();
@@ -244,15 +250,63 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         resume(ResumeMode.STEP_INTO, StepMode.INTO);
     }
 
+    /**
+     * 以分支步进模式继续：下一条 {@code execute ... run function} 的每个目标分支在调用函数前
+     * 都会单独暂停并等待选择步入或步进；返回调用者后继续询问下一个分支。
+     */
+    public void beginFunctionBranchStep(SourceLocation target) {
+        Objects.requireNonNull(target, "target");
+        synchronized (lock) {
+            if (state != DebugState.PAUSED || currentStop == null) {
+                throw new IllegalStateException("只有暂停状态下才能开始分支步进，当前状态为 " + state);
+            }
+            if (currentStop.branchCall() != null) {
+                throw new IllegalStateException("当前已经停在函数调用分支上");
+            }
+            if (branchStepRoot != null || branchStepTarget != null) {
+                throw new IllegalStateException("当前已经在函数分支步进中");
+            }
+            if (!config.pauseAfterCommand()) {
+                throw new IllegalStateException("分支步进需要 pauseAfterCommand 模式");
+            }
+            SourceLocation from = currentStop.location();
+            branchStepTarget = target;
+            branchStepRoot = null;
+            branchStepFinishPending = false;
+            stepMode = StepMode.NONE;
+            stepDepth = currentStop.depth();
+            pauseRequested = false;
+            entryPending = false;
+            state = DebugState.RUNNING;
+            currentStop = null;
+            publishLocked(new DebugEvent.Resumed(this, ResumeMode.STEP_BRANCHES, from));
+            lock.notifyAll();
+        }
+    }
+
     /** 继续到当前调用者的下一行。已经在主文件（深度 0）时相当于继续运行到结束或断点。 */
     public void stepOut() {
         resume(ResumeMode.STEP_OUT, StepMode.OUT);
+    }
+
+    /** 当前是否处于函数分支步进过程中（包括等待下一次 execute 调用分支）。 */
+    public boolean isFunctionBranchStepping() {
+        synchronized (lock) {
+            return branchStepRoot != null || branchStepTarget != null;
+        }
     }
 
     private void resume(ResumeMode mode, StepMode nextStepMode) {
         synchronized (lock) {
             if (state != DebugState.PAUSED || currentStop == null) {
                 throw new IllegalStateException("只有暂停状态下才能继续或单步，当前状态为 " + state);
+            }
+            if (currentStop.branchCall() != null) {
+                resolveBranchCallResume(mode);
+                return;
+            }
+            if (mode == ResumeMode.CONTINUE) {
+                cancelBranchStepLocked();
             }
             SourceLocation from = currentStop.location();
             stepMode = nextStepMode;
@@ -263,6 +317,34 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
             publishLocked(new DebugEvent.Resumed(this, mode, from));
             lock.notifyAll();
         }
+    }
+
+    private void resolveBranchCallResume(ResumeMode mode) {
+        ExecuteBranchCall prompt = currentStop.branchCall();
+        SourceLocation from = currentStop.location();
+        if (mode == ResumeMode.STEP_INTO) {
+            stepMode = StepMode.INTO;
+            stepDepth = prompt.parentCall().depth();
+            branchStepFinishPending = prompt.last();
+        } else if (mode == ResumeMode.STEP_OVER) {
+            stepMode = StepMode.NONE;
+            branchStepFinishPending = prompt.last();
+        } else {
+            cancelBranchStepLocked();
+            stepMode = StepMode.NONE;
+        }
+        entryPending = false;
+        pauseRequested = false;
+        state = DebugState.RUNNING;
+        currentStop = null;
+        publishLocked(new DebugEvent.Resumed(this, mode, from));
+        lock.notifyAll();
+    }
+
+    private void cancelBranchStepLocked() {
+        branchStepTarget = null;
+        branchStepRoot = null;
+        branchStepFinishPending = false;
     }
 
     /** 请求在下一行命令执行前暂停。已经暂停时调用无效果。 */
@@ -287,6 +369,7 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
             }
             abortRequested = true;
             pauseRequested = false;
+            cancelBranchStepLocked();
             stepMode = StepMode.NONE;
             currentStop = null;
             if (state == DebugState.NEW) {
@@ -856,6 +939,15 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
             if (abortRequested) {
                 throw DebugAbortException.INSTANCE;
             }
+            boolean branchRootFinished = branchStepRoot != null && branchStepRoot == call;
+            boolean finishBranchStep = branchRootFinished && branchStepFinishPending;
+            if (branchRootFinished) {
+                updateFramesLocked(call);
+                cancelBranchStepLocked();
+                if (finishBranchStep) {
+                    stepMode = StepMode.NONE;
+                }
+            }
             if (config.traceCommands()) {
                 NbtStorage beforeStorage = traceBeforeStorage.isEmpty() ? null : traceBeforeStorage.pop();
                 List<String> changes = beforeStorage == null ? List.of()
@@ -877,6 +969,9 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
                         ? EnumSet.noneOf(StopReason.class) : pending.reasons();
                 List<Long> hitIds = !ownsPending ? List.of() : pending.hitBreakpointIds();
                 String error = null;
+                if (finishBranchStep) {
+                    reasons.add(StopReason.STEP);
+                }
                 if (stepMode == StepMode.OVER && call.depth() == stepDepth && call.invokesFunction()) {
                     // 用户在一个已预先停下的函数调用行上按了下一步：整段执行函数后，在调用行自身完成后暂停。
                     reasons.add(StopReason.STEP);
@@ -914,6 +1009,35 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
                     call.depth(), buildStackTraceLocked(), List.of(), result.error());
             state = DebugState.PAUSED;
             lock.notifyAll();
+            publishLocked(new DebugEvent.Stopped(this, currentStop));
+            waitWhilePausedLocked();
+        }
+    }
+
+    @Override
+    public void beforeExecuteBranch(ExecuteBranchCall branchCall) {
+        synchronized (lock) {
+            if (abortRequested) {
+                throw DebugAbortException.INSTANCE;
+            }
+            if (branchStepRoot == null && branchStepTarget != null
+                    && branchCall.parentCall().location().equals(branchStepTarget)) {
+                branchStepRoot = branchCall.parentCall();
+                branchStepTarget = null;
+            }
+            if (branchStepRoot == null || branchCall.parentCall() != branchStepRoot) {
+                return;
+            }
+            updateFramesLocked(branchCall.parentCall());
+            branchStepFinishPending = branchCall.last();
+            entryPending = false;
+            pauseRequested = false;
+            pausedBeforeCommand = false;
+            currentStop = new StopInfo(EnumSet.of(StopReason.BRANCH_CALL),
+                    branchCall.parentCall().location(), branchCall.parentCall().command(),
+                    branchCall.parentCall().depth(), buildStackTraceLocked(), List.of(), null,
+                    branchCall);
+            state = DebugState.PAUSED;
             publishLocked(new DebugEvent.Stopped(this, currentStop));
             waitWhilePausedLocked();
         }

@@ -36,6 +36,8 @@
     "Breakpoint set at %s:%d":  "已设置断点：%s:%d",
     "Deleted other windows":  "已删除其他窗口",
     "Next line calls a function: i Into  s Over  (C-g Cancel)":  "下一行会调用函数：i 步入  s 步进  (C-g Cancel)",
+    "Stepping through function call branches...":  "正在逐个询问函数调用分支...",
+    "Function call branch %d/%d (%s): i Into  s Over  (C-g Skip remaining)":  "函数调用分支 %d/%d（%s）：i 步入  s 步进  (C-g 跳过剩余)",
     "Cannot replace window buffers while debugging; finish or press C-c C-q":  "调试期间不能替换窗口缓冲区；请先结束或按 C-c C-q",
     "Complete, but not unique":  "补全不唯一",
     "RedTrace Emacs-like editor %s":  "RedTrace Emacs-like editor %s",

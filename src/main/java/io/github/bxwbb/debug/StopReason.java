@@ -10,6 +10,8 @@ public enum StopReason {
     STEP,
     /** 外部调用了 pause()。 */
     PAUSE,
+    /** execute 的某个函数调用分支正在等待选择步入还是步进。 */
+    BRANCH_CALL,
     /** 一条命令执行失败，且启用了 stopOnCommandError。 */
     EXCEPTION
 }

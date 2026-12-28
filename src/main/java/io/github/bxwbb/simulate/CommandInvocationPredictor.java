@@ -29,7 +29,12 @@ public final class CommandInvocationPredictor {
         NOT_INVOKED, CONDITION_FAILED, NO_CALLERS, INVOKED, UNCERTAIN
     }
 
-    public record Preview(boolean invokesFunction, boolean containsFunctionCondition, List<ExecuteTrace> traces) {
+    public record Preview(boolean invokesFunction, boolean containsFunctionCondition,
+                          List<ExecuteTrace> traces, int functionCallBranches) {
+        public Preview(boolean invokesFunction, boolean containsFunctionCondition,
+                       List<ExecuteTrace> traces) {
+            this(invokesFunction, containsFunctionCondition, traces, 0);
+        }
     }
 
     private CommandInvocationPredictor() {
@@ -95,27 +100,29 @@ public final class CommandInvocationPredictor {
                                   List<ReferencedBlock> blocks,
                                   Function<String, List<String>> blockTagResolver) {
         if (line == null || line.strip().isEmpty() || line.stripLeading().startsWith("#")) {
-            return new Preview(false, false, List.of());
+            return new Preview(false, false, List.of(), 0);
         }
         try {
             var parsed = FunctionParser.parse("predict", line + "\n");
-            if (parsed.lines().isEmpty()) return new Preview(false, false, List.of());
+            if (parsed.lines().isEmpty()) return new Preview(false, false, List.of(), 0);
             McFunctionParser.CommandContext command = parsed.lines().getFirst().command();
             if (command.com_execute() == null) {
                 Outcome outcome = invocationOutcome(command, storage, scoreboard, entities, source,
                         entityTypeTagResolver, blocks, blockTagResolver);
                 if (outcome == Outcome.UNCERTAIN) {
-                    return new Preview(true, true, List.of());
+                    return new Preview(true, true, List.of(), 0);
                 }
                 boolean direct = outcome == Outcome.INVOKED;
                 String label = direct ? "即将执行函数调用" : "命令不调用函数";
-                return new Preview(direct, false, List.of(ExecuteTrace.leaf(label)));
+                return new Preview(direct, false, List.of(ExecuteTrace.leaf(label)), 0);
             }
             List<ExecuteTrace> children = new ArrayList<>();
+            int[] functionCallBranches = new int[1];
             Outcome outcome = planExecuteParts(command.com_execute(), 0, storage, scoreboard,
-                    entities, source, entityTypeTagResolver, blocks, blockTagResolver, line, children);
+                    entities, source, entityTypeTagResolver, blocks, blockTagResolver, line, children,
+                    functionCallBranches);
             if (outcome == Outcome.UNCERTAIN) {
-                return new Preview(true, true, List.of());
+                return new Preview(true, true, List.of(), 0);
             }
             String label = switch (outcome) {
                 case CONDITION_FAILED -> "execute 执行结果：条件不通过，执行预演";
@@ -123,9 +130,9 @@ public final class CommandInvocationPredictor {
                 default -> "execute 执行结果：条件预演（尚未执行 run）";
             };
             return new Preview(outcome == Outcome.INVOKED, false,
-                    List.of(new ExecuteTrace(label, children)));
+                    List.of(new ExecuteTrace(label, children)), functionCallBranches[0]);
         } catch (RuntimeException exception) {
-            return new Preview(false, false, List.of());
+            return new Preview(false, false, List.of(), 0);
         }
     }
 
@@ -135,15 +142,27 @@ public final class CommandInvocationPredictor {
                                              Function<String, List<String>> entityTypeTagResolver,
                                              List<ReferencedBlock> blocks,
                                              Function<String, List<String>> blockTagResolver) {
+        return invocationOutcome(command, storage, scoreboard, entities, source,
+                entityTypeTagResolver, blocks, blockTagResolver, null);
+    }
+
+    private static Outcome invocationOutcome(McFunctionParser.CommandContext command,
+                                             NbtStorage storage, Scoreboard scoreboard,
+                                             List<NbtCompound> entities, TargetSelector.Source source,
+                                             Function<String, List<String>> entityTypeTagResolver,
+                                             List<ReferencedBlock> blocks,
+                                             Function<String, List<String>> blockTagResolver,
+                                             int[] functionCallBranches) {
         if (command == null) return Outcome.NOT_INVOKED;
         if (command.com_function() != null) return Outcome.INVOKED;
         if (command.com_return() != null && command.com_return().KW_RUN() != null) {
             return invocationOutcome(command.com_return().command(), storage, scoreboard, entities,
-                    source, entityTypeTagResolver, blocks, blockTagResolver);
+                    source, entityTypeTagResolver, blocks, blockTagResolver, functionCallBranches);
         }
         if (command.com_execute() != null) {
             return planExecuteParts(command.com_execute(), 0, storage, scoreboard, entities, source,
-                    entityTypeTagResolver, blocks, blockTagResolver, "", new ArrayList<>());
+                    entityTypeTagResolver, blocks, blockTagResolver, "", new ArrayList<>(),
+                    functionCallBranches);
         }
         return Outcome.NOT_INVOKED;
     }
@@ -154,7 +173,8 @@ public final class CommandInvocationPredictor {
                                              Function<String, List<String>> entityTypeTagResolver,
                                              List<ReferencedBlock> blocks,
                                              Function<String, List<String>> blockTagResolver,
-                                             String sourceLine, List<ExecuteTrace> out) {
+                                             String sourceLine, List<ExecuteTrace> out,
+                                             int[] functionCallBranches) {
         List<McFunctionParser.ExecPartContext> parts = execute.execPart();
         for (int i = start; i < parts.size(); i++) {
             McFunctionParser.ExecPartContext part = parts.get(i);
@@ -204,7 +224,8 @@ public final class CommandInvocationPredictor {
                         double[] position = TargetSelector.position(target.entity());
                         Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard,
                                 entities, source.withPosition(position[0], position[1], position[2]),
-                                entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out);
+                                entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out,
+                                functionCallBranches);
                         if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                         combined = combineOutcomes(combined, branch);
                     }
@@ -216,7 +237,7 @@ public final class CommandInvocationPredictor {
                     List<ExecuteTrace> branchTrace = new ArrayList<>();
                     Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard, entities,
                             source.withExecutor(target.index()), entityTypeTagResolver, blocks,
-                            blockTagResolver, sourceLine, branchTrace);
+                            blockTagResolver, sourceLine, branchTrace, functionCallBranches);
                     if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                     String uuid = callerUuid(target);
                     callers.add(new ExecuteTrace(callerLabel(target, uuid), branchTrace, uuid));
@@ -252,7 +273,8 @@ public final class CommandInvocationPredictor {
                         Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard,
                                 entities,
                                 source.withPosition(position[0], position[1], position[2]),
-                                entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out);
+                                entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out,
+                                functionCallBranches);
                         if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                         combined = combineOutcomes(combined, branch);
                     }
@@ -266,9 +288,12 @@ public final class CommandInvocationPredictor {
         }
         if (execute.command() != null) {
             Outcome inner = invocationOutcome(execute.command(), storage, scoreboard, entities, source,
-                    entityTypeTagResolver, blocks, blockTagResolver);
+                    entityTypeTagResolver, blocks, blockTagResolver, functionCallBranches);
             if (inner == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
             if (inner == Outcome.INVOKED) {
+                if (execute.command().com_function() != null && functionCallBranches != null) {
+                    functionCallBranches[0]++;
+                }
                 out.add(new ExecuteTrace("run 子命令", List.of(
                         ExecuteTrace.leaf("待执行命令："
                                 + FunctionSimulator.originalCommandText(sourceLine, execute.command())),
