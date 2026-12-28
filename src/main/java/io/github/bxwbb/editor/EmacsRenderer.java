@@ -37,6 +37,25 @@ public final class EmacsRenderer {
     /** 淡蓝暂停行里的函数名：同背景上用更深的青色，保证在浅底上仍清晰可辨。 */
     static final String DEBUG_FUNCTION_NAME_STYLE =
             "\u001b[1;4;48;2;173;216;255m\u001b[38;2;0;105;140m";
+    /** 暂停行的其余语法高亮：保留类别，但使用浅蓝背景上更易读的深色配色。 */
+    static final String DEBUG_COMMAND_STYLE =
+            "\u001b[1;48;2;173;216;255m\u001b[38;2;30;64;175m";
+    static final String DEBUG_KEYWORD_STYLE =
+            "\u001b[48;2;173;216;255m\u001b[38;2;91;33;182m";
+    private static final String DEBUG_STRING_STYLE =
+            "\u001b[48;2;173;216;255m\u001b[38;2;22;101;52m";
+    static final String DEBUG_NUMBER_STYLE =
+            "\u001b[48;2;173;216;255m\u001b[38;2;154;52;18m";
+    private static final String DEBUG_COMMENT_STYLE =
+            "\u001b[48;2;173;216;255m\u001b[38;2;71;85;105m";
+    private static final String DEBUG_MACRO_STYLE =
+            "\u001b[48;2;173;216;255m\u001b[38;2;133;77;14m";
+    private static final String DEBUG_SELECTOR_STYLE =
+            "\u001b[48;2;173;216;255m\u001b[38;2;15;118;110m";
+    private static final String DEBUG_OBJECTIVE_STYLE =
+            "\u001b[1;48;2;173;216;255m\u001b[38;2;12;74;110m";
+    private static final String DEBUG_ENTITY_ID_STYLE =
+            "\u001b[48;2;173;216;255m\u001b[38;2;157;23;77m";
     /** 存储树中当前选中节点的白色整行背景。 */
     static final String DEBUG_TREE_SELECTED_STYLE = "\u001b[48;2;255;255;255m\u001b[38;2;24;34;51m";
     /** 当前命令改变了该节点：未选中时整行红底白字，选中时保持白底但改为红字。 */
@@ -966,11 +985,11 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         return DisplayWidth.renderRange(text, window.leftColumn, totalColumns);
     }
 
-    /** 暂停行仍保留淡蓝底和深色普通文字，但把 function 后面的函数名用深青色加粗显示。 */
+    /** 暂停行保留淡蓝底，并按 token 类型保留语法高亮；函数名继续显示为可跳转的深青色下划线。 */
     private static String renderDebugHighlightedText(String text, int leftColumn, int width, int[] styles) {
         StringBuilder out = new StringBuilder();
         out.append(RESET).append(DEBUG_LINE_HIGHLIGHT_STYLE);
-        boolean functionStyle = false;
+        int activeStyle = McFunctionHighlighter.PLAIN;
         int used = 0;
         int column = 0;
         for (DisplayWidth.Glyph glyph : DisplayWidth.layout(text)) {
@@ -982,9 +1001,9 @@ private static int lineNumberFieldWidth(EditorWindow window) {
                 int remaining = glyph.width() - (leftColumn - column);
                 int take = Math.min(remaining, width - used);
                 if (take > 0) {
-                    if (functionStyle) {
-                        out.append(RESET).append(DEBUG_LINE_HIGHLIGHT_STYLE);
-                        functionStyle = false;
+                    if (activeStyle != McFunctionHighlighter.PLAIN) {
+                        out.append(debugHighlightStyle(McFunctionHighlighter.PLAIN));
+                        activeStyle = McFunctionHighlighter.PLAIN;
                     }
                     out.append(" ".repeat(take));
                     used += take;
@@ -995,25 +1014,46 @@ private static int lineNumberFieldWidth(EditorWindow window) {
             if (column >= leftColumn + width || used + glyph.width() > width) {
                 break;
             }
-            boolean functionName = styles != null && glyph.sourceOffset() < styles.length
-                    && styles[glyph.sourceOffset()] == McFunctionHighlighter.FUNCTION_NAME;
-            if (functionName != functionStyle) {
-                out.append(RESET)
-                        .append(functionName ? DEBUG_FUNCTION_NAME_STYLE : DEBUG_LINE_HIGHLIGHT_STYLE);
-                functionStyle = functionName;
+            int style = styles != null && glyph.sourceOffset() < styles.length
+                    ? styles[glyph.sourceOffset()] : McFunctionHighlighter.PLAIN;
+            if (style != activeStyle) {
+                out.append(debugHighlightStyle(style));
+                activeStyle = style;
             }
             out.append(glyph.text());
             used += glyph.width();
             column += glyph.width();
         }
         if (used < width) {
-            if (functionStyle) {
-                out.append(RESET).append(DEBUG_LINE_HIGHLIGHT_STYLE);
+            if (activeStyle != McFunctionHighlighter.PLAIN) {
+                out.append(debugHighlightStyle(McFunctionHighlighter.PLAIN));
             }
             out.append(" ".repeat(width - used));
         }
         out.append(RESET);
         return out.toString();
+    }
+
+    private static String debugHighlightStyle(int style) {
+        String tokenStyle = switch (style) {
+            case McFunctionHighlighter.COMMAND -> DEBUG_COMMAND_STYLE;
+            case McFunctionHighlighter.KEYWORD -> DEBUG_KEYWORD_STYLE;
+            case McFunctionHighlighter.STRING -> DEBUG_STRING_STYLE;
+            case McFunctionHighlighter.NUMBER -> DEBUG_NUMBER_STYLE;
+            case McFunctionHighlighter.COMMENT -> DEBUG_COMMENT_STYLE;
+            case McFunctionHighlighter.MACRO -> DEBUG_MACRO_STYLE;
+            case McFunctionHighlighter.FUNCTION_NAME -> DEBUG_FUNCTION_NAME_STYLE;
+            case McFunctionHighlighter.SELECTOR -> DEBUG_SELECTOR_STYLE;
+            case McFunctionHighlighter.OBJECTIVE -> DEBUG_OBJECTIVE_STYLE;
+            case McFunctionHighlighter.CRITERIA -> DEBUG_NUMBER_STYLE;
+            case McFunctionHighlighter.GAME_RULE -> DEBUG_OBJECTIVE_STYLE;
+            case McFunctionHighlighter.TAG_NAME -> DEBUG_OBJECTIVE_STYLE;
+            case McFunctionHighlighter.BLOCK_ID -> DEBUG_SELECTOR_STYLE;
+            case McFunctionHighlighter.BLOCK_STATE -> DEBUG_OBJECTIVE_STYLE;
+            case McFunctionHighlighter.ENTITY_ID -> DEBUG_ENTITY_ID_STYLE;
+            default -> DEBUG_LINE_HIGHLIGHT_STYLE;
+        };
+        return RESET + tokenStyle;
     }
 
     /** 当前暂停行在断点栏最左侧显示黄色箭头；断点圆点仍然保留。 */

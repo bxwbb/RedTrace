@@ -1661,6 +1661,15 @@ class DebugRunUiTest {
                             EmacsRenderer.DEBUG_FUNCTION_NAME_STYLE + "__redscript_tool__:new_class"),
                     "淡蓝暂停行上的函数名应使用深青色高亮：" + paused.lines().get(row));
             assertTrue(paused.plainLine(row).contains("execute store result storage minecraft:__memory__"));
+            assertTrue(paused.lines().get(row).contains(
+                            EmacsRenderer.DEBUG_COMMAND_STYLE + "execute"),
+                    "暂停行应保留命令名高亮：" + paused.lines().get(row));
+            assertTrue(paused.lines().get(row).contains(
+                            EmacsRenderer.DEBUG_KEYWORD_STYLE + "store"),
+                    "暂停行应保留关键字高亮：" + paused.lines().get(row));
+            assertTrue(paused.lines().get(row).contains(
+                            EmacsRenderer.DEBUG_NUMBER_STYLE + "1"),
+                    "暂停行应保留数字高亮：" + paused.lines().get(row));
             press(pausedCall, 'c', 'n');
             pumpForFinish(pausedCall);
         } finally {

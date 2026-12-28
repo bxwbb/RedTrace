@@ -211,6 +211,8 @@ class MinecraftServerCommandUiTest {
         }
         assertTrue(row >= 0, "应渲染暂停的函数调用行");
         String rawRow = screen.lines().get(row);
+        assertTrue(rawRow.contains(EmacsRenderer.DEBUG_COMMAND_STYLE + "function"),
+                "暂停行仍应保留命令名语法高亮：" + rawRow);
         String functionSegment = EmacsRenderer.DEBUG_FUNCTION_NAME_STYLE + "demo:lib/helper";
         int segment = rawRow.indexOf(functionSegment);
         assertTrue(segment >= 0, rawRow);
