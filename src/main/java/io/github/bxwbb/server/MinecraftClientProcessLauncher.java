@@ -34,7 +34,7 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
     }
 
     @Override
-    public MinecraftClientLaunch launch(String playerName, MinecraftServerSettings settings)
+    public MinecraftClientLaunch launch(String playerName, MinecraftServerSettings settings, String language)
             throws IOException {
         Objects.requireNonNull(settings, "settings");
         String name = playerName == null ? "" : playerName.strip();
@@ -53,6 +53,7 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
         for (String directory : List.of("java", "jna", "lwjgl", "netty")) {
             Files.createDirectories(nativesDir.resolve(directory));
         }
+        ensureClientOptions(gameDir, language);
         String javaExecutable = MinecraftServerJava.configuredOrDetected(settings.javaPath());
         if (javaExecutable == null || javaExecutable.isBlank()) {
             throw new IOException("Java 25 executable not found; configure it in Minecraft server settings");
@@ -159,6 +160,53 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
     static String offlineUuid(String playerName) {
         return UUID.nameUUIDFromBytes(("OfflinePlayer:" + playerName)
                 .getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    /**
+     * 预写入客户端 options.txt：语言跟随 RedTrace 界面语言，首次启动关闭语言/辅助引导和多玩家警告，
+     * 避免停留在首次启动设置页面；已有其他客户端选项保留。
+     */
+    static void ensureClientOptions(Path gameDir, String language) throws IOException {
+        String selectedLanguage = normalizeClientLanguage(language);
+        Path options = gameDir.resolve("options.txt");
+        if (!Files.exists(options)) {
+            Files.createDirectories(gameDir);
+            Files.writeString(options, "lang:" + selectedLanguage + "\n"
+                    + "onboardAccessibility:false\n"
+                    + "skipMultiplayerWarning:true\n", StandardCharsets.UTF_8);
+            return;
+        }
+        List<String> lines = Files.readAllLines(options, StandardCharsets.UTF_8);
+        List<String> updated = new ArrayList<>(lines.size() + 3);
+        boolean languageFound = false;
+        boolean onboardFound = false;
+        boolean multiplayerWarningFound = false;
+        for (String line : lines) {
+            if (line.startsWith("lang:")) {
+                updated.add("lang:" + selectedLanguage);
+                languageFound = true;
+            } else {
+                updated.add(line);
+                if (line.startsWith("onboardAccessibility:")) onboardFound = true;
+                if (line.startsWith("skipMultiplayerWarning:")) multiplayerWarningFound = true;
+            }
+        }
+        if (!languageFound) updated.add("lang:" + selectedLanguage);
+        if (!onboardFound) updated.add("onboardAccessibility:false");
+        if (!multiplayerWarningFound) updated.add("skipMultiplayerWarning:true");
+        Files.write(options, updated, StandardCharsets.UTF_8);
+    }
+
+    static String normalizeClientLanguage(String language) {
+        String value = language == null ? "" : language.strip().toLowerCase(java.util.Locale.ROOT);
+        if (value.matches("[a-z]{2,3}_[a-z]{2}")) return value;
+        java.util.Locale locale = java.util.Locale.getDefault();
+        String localeLanguage = locale.getLanguage().toLowerCase(java.util.Locale.ROOT);
+        String localeCountry = locale.getCountry().toLowerCase(java.util.Locale.ROOT);
+        if (!localeLanguage.isBlank() && !localeCountry.isBlank()) {
+            return localeLanguage + "_" + localeCountry;
+        }
+        return "en_us";
     }
 
     private static ProxyConfig downloadProxy(MinecraftServerSettings settings) throws IOException {

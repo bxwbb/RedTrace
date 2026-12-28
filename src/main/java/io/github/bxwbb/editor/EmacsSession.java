@@ -1661,7 +1661,8 @@ public final class EmacsSession {
         try {
             minecraftClientExecutor().submit(() -> {
                 try {
-                    MinecraftClientLaunch launch = minecraftClientLauncher().launch(playerName, settings);
+                    MinecraftClientLaunch launch = minecraftClientLauncher().launch(
+                            playerName, settings, EditorLocalization.currentLanguage());
                     minecraftClientOutcomes.add(new MinecraftClientOutcome(playerName, launch, null));
                 } catch (IOException | RuntimeException exception) {
                     minecraftClientOutcomes.add(

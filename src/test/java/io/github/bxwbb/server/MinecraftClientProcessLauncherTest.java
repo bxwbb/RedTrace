@@ -7,6 +7,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -163,6 +165,38 @@ class MinecraftClientProcessLauncherTest {
         Path external = tempDir.resolve("other-drive").resolve("mc-client");
         assertEquals(external.toAbsolutePath().normalize(),
                 MinecraftClientInstaller.clientDirectory(application, external.toString()));
+    }
+
+    @Test
+    void writesClientLanguageAndSkipsFirstRunScreensWhilePreservingExistingOptions()
+            throws IOException {
+        Path freshGame = tempDir.resolve("fresh-game");
+        MinecraftClientProcessLauncher.ensureClientOptions(freshGame, "zh_cn");
+        assertEquals("lang:zh_cn\nonboardAccessibility:false\nskipMultiplayerWarning:true\n",
+                Files.readString(freshGame.resolve("options.txt"), StandardCharsets.UTF_8));
+
+        Path existingGame = tempDir.resolve("existing-game");
+        Files.createDirectories(existingGame);
+        Files.writeString(existingGame.resolve("options.txt"),
+                "lang:en_us\nonboardAccessibility:true\nskipMultiplayerWarning:false\nfov:0.5\n",
+                StandardCharsets.UTF_8);
+        MinecraftClientProcessLauncher.ensureClientOptions(existingGame, "zh_cn");
+        String existing = Files.readString(existingGame.resolve("options.txt"), StandardCharsets.UTF_8);
+        assertTrue(existing.contains("lang:zh_cn"), existing);
+        assertTrue(existing.contains("onboardAccessibility:true"), existing);
+        assertTrue(existing.contains("skipMultiplayerWarning:false"), existing);
+        assertTrue(existing.contains("fov:0.5"), existing);
+
+        Path partialGame = tempDir.resolve("partial-game");
+        Files.createDirectories(partialGame);
+        Files.writeString(partialGame.resolve("options.txt"), "fov:0.5\n", StandardCharsets.UTF_8);
+        MinecraftClientProcessLauncher.ensureClientOptions(partialGame, "ZH_CN");
+        String partial = Files.readString(partialGame.resolve("options.txt"), StandardCharsets.UTF_8);
+        assertTrue(partial.contains("fov:0.5"), partial);
+        assertTrue(partial.contains("lang:zh_cn"), partial);
+        assertTrue(partial.contains("onboardAccessibility:false"), partial);
+        assertTrue(partial.contains("skipMultiplayerWarning:true"), partial);
+        assertEquals("zh_cn", MinecraftClientProcessLauncher.normalizeClientLanguage("ZH_CN"));
     }
 
     private static String argumentAfter(List<String> command, String option) {

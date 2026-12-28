@@ -739,9 +739,11 @@ class MinecraftServerCommandUiTest {
         session = session(write("join-client.mcfunction", "say first\n"), server);
         startDebugAndPauseAtFirstBreakpoint();
         List<String> names = new ArrayList<>();
+        List<String> languages = new ArrayList<>();
         List<MinecraftServerSettings> settingsSeen = new ArrayList<>();
-        session.setMinecraftClientLauncher((name, settings) -> {
+        session.setMinecraftClientLauncher((name, settings, language) -> {
             names.add(name);
+            languages.add(language);
             settingsSeen.add(settings);
             return new MinecraftClientLaunch(name, 4242L, "127.0.0.1:25565",
                     tempDir.resolve("client.log"));
@@ -754,6 +756,7 @@ class MinecraftServerCommandUiTest {
         assertEquals(List.of("BXWBB"), names);
         assertEquals("127.0.0.1", settingsSeen.getFirst().ip());
         assertEquals(25565, settingsSeen.getFirst().port());
+        assertEquals("en_us", languages.getFirst());
         assertTrue(outputText().contains(
                 "Started Minecraft client BXWBB (pid=4242), joining 127.0.0.1:25565"));
         assertTrue(outputText().contains("log: " + tempDir.resolve("client.log")));
@@ -763,6 +766,7 @@ class MinecraftServerCommandUiTest {
         invokeExtendedCommand("minecraft_test_server -j \"Alex_2\"");
         pumpUntil(() -> names.size() == 2);
         assertEquals(List.of("BXWBB", "Alex_2"), names);
+        assertEquals(List.of("en_us", "en_us"), languages);
         assertEquals("client-cache", settingsSeen.get(1).clientDirectory(),
                 "启动客户端时应使用当前保存的客户端目录设置");
     }
@@ -773,7 +777,7 @@ class MinecraftServerCommandUiTest {
         server.readyOnStart = true;
         session = session(write("join-client-failure.mcfunction", "say first\n"), server);
         startDebugAndPauseAtFirstBreakpoint();
-        session.setMinecraftClientLauncher((name, settings) -> {
+        session.setMinecraftClientLauncher((name, settings, language) -> {
             throw new IOException("client offline");
         });
 
