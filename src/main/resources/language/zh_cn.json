@@ -255,6 +255,7 @@
     "Invalid client directory: %s":  "客户端目录无效：%s",
     "Starting Minecraft client %s...":  "正在启动 Minecraft 客户端 %s...",
     "Started Minecraft client %s (pid=%d), joining %s":  "已启动 Minecraft 客户端 %s（进程 %d），正在加入 %s",
+    "Imported Minecraft client options from version %s":  "已从版本 %s 导入 Minecraft 客户端配置",
     "Minecraft client launch failed: %s":  "Minecraft 客户端启动失败：%s",
     "Minecraft client launch cannot be started: %s":  "无法启动 Minecraft 客户端：%s",
     "Refreshing Minecraft server entities...":  "正在刷新 Minecraft 服务端实体...",

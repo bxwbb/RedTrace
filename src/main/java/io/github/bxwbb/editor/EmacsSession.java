@@ -2093,6 +2093,12 @@ public final class EmacsSession {
                 launch.playerName(), launch.pid(), launch.address());
         addDebugOutputLine(FormattedText.plain(notice + " | log: " + launch.logFile())
                 .withTimestamp(debugClock.current()));
+        if (launch.importedOptionsVersion() != null
+                && !launch.importedOptionsVersion().isBlank()) {
+            addDebugOutputLine(FormattedText.plain(EditorLocalization.t(
+                    "Imported Minecraft client options from version %s",
+                    launch.importedOptionsVersion())).withTimestamp(debugClock.current()));
+        }
         refreshDebugReport();
         setMinecraftServerCommandMessage(notice);
     }

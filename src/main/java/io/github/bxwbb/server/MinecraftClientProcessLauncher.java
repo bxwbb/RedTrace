@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -55,7 +56,8 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
         for (String directory : List.of("java", "jna", "lwjgl", "netty")) {
             Files.createDirectories(nativesDir.resolve(directory));
         }
-        ensureClientOptions(gameDir, language);
+        Optional<MinecraftOptionsImporter.ImportedOptions> importedOptions =
+                prepareClientOptions(gameDir, language);
         String javaExecutable = MinecraftServerJava.configuredOrDetected(settings.javaPath());
         if (javaExecutable == null || javaExecutable.isBlank()) {
             throw new IOException("Java 25 executable not found; configure it in Minecraft server settings");
@@ -71,8 +73,8 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
         builder.redirectErrorStream(true);
         builder.redirectOutput(logFile.toFile());
         Process process = builder.start();
-        MinecraftClientLaunch launch =
-                new MinecraftClientLaunch(name, process.pid(), address, logFile);
+        MinecraftClientLaunch launch = new MinecraftClientLaunch(name, process.pid(), address, logFile,
+                importedOptions.map(MinecraftOptionsImporter.ImportedOptions::versionId).orElse(""));
         launchedProcesses.put(launch.pid(), process);
         return launch;
     }
@@ -188,10 +190,33 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
     }
 
     /**
-     * 预写入客户端 options.txt：语言跟随 RedTrace 界面语言，首次启动关闭语言/辅助引导和多玩家警告，
-     * 避免停留在首次启动设置页面；已有其他客户端选项保留。
+     * 首次导入本机最接近原版版本的 options.txt，再预写入 RedTrace 的语言与引导设置。
+     * 导入来源只读取配置，不会修改原 Minecraft 安装。
      */
+    static Optional<MinecraftOptionsImporter.ImportedOptions> prepareClientOptions(
+            Path gameDir, String language) throws IOException {
+        return prepareClientOptions(gameDir, language,
+                MinecraftOptionsImporter.defaultInstallationRoots());
+    }
+
+    static Optional<MinecraftOptionsImporter.ImportedOptions> prepareClientOptions(
+            Path gameDir, String language, List<Path> installationRoots) throws IOException {
+        Optional<MinecraftOptionsImporter.ImportedOptions> imported =
+                MinecraftOptionsImporter.importNearest(gameDir, installationRoots);
+        ensureClientOptions(gameDir, language, imported.isPresent());
+        return imported;
+    }
+
     static void ensureClientOptions(Path gameDir, String language) throws IOException {
+        ensureClientOptions(gameDir, language, false);
+    }
+
+    /**
+     * 预写入客户端 options.txt：语言跟随 RedTrace 界面语言，首次启动关闭语言/辅助引导和多玩家警告，
+     * 避免停留在首次启动设置页面；已有其他客户端选项保留。导入其他版本的配置时重置引导标记。
+     */
+    private static void ensureClientOptions(Path gameDir, String language, boolean resetOnboarding)
+            throws IOException {
         String selectedLanguage = normalizeClientLanguage(language);
         Path options = gameDir.resolve("options.txt");
         if (!Files.exists(options)) {
@@ -210,10 +235,14 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
             if (line.startsWith("lang:")) {
                 updated.add("lang:" + selectedLanguage);
                 languageFound = true;
+            } else if (line.startsWith("onboardAccessibility:")) {
+                updated.add(resetOnboarding ? "onboardAccessibility:false" : line);
+                onboardFound = true;
+            } else if (line.startsWith("skipMultiplayerWarning:")) {
+                updated.add(resetOnboarding ? "skipMultiplayerWarning:true" : line);
+                multiplayerWarningFound = true;
             } else {
                 updated.add(line);
-                if (line.startsWith("onboardAccessibility:")) onboardFound = true;
-                if (line.startsWith("skipMultiplayerWarning:")) multiplayerWarningFound = true;
             }
         }
         if (!languageFound) updated.add("lang:" + selectedLanguage);

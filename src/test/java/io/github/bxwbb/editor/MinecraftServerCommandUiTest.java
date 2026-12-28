@@ -776,7 +776,7 @@ class MinecraftServerCommandUiTest {
             languages.add(language);
             settingsSeen.add(settings);
             return new MinecraftClientLaunch(name, 4242L, "127.0.0.1:25565",
-                    tempDir.resolve("client.log"));
+                    tempDir.resolve("client.log"), "26.2-snapshot-5");
         });
 
         invokeExtendedCommand("mts -j \"BXWBB\"");
@@ -790,6 +790,8 @@ class MinecraftServerCommandUiTest {
         assertTrue(outputText().contains(
                 "Started Minecraft client BXWBB (pid=4242), joining 127.0.0.1:25565"));
         assertTrue(outputText().contains("log: " + tempDir.resolve("client.log")));
+        assertTrue(outputText().contains(
+                "Imported Minecraft client options from version 26.2-snapshot-5"));
         assertEquals(DebugState.PAUSED, session.debugSession().getState());
 
         MinecraftServerSettings.load(tempDir).withClientDirectory("client-cache").save(tempDir);

@@ -255,6 +255,7 @@
     "Invalid client directory: %s":  "Invalid client directory: %s",
     "Starting Minecraft client %s...":  "Starting Minecraft client %s...",
     "Started Minecraft client %s (pid=%d), joining %s":  "Started Minecraft client %s (pid=%d), joining %s",
+    "Imported Minecraft client options from version %s":  "Imported Minecraft client options from version %s",
     "Minecraft client launch failed: %s":  "Minecraft client launch failed: %s",
     "Minecraft client launch cannot be started: %s":  "Minecraft client launch cannot be started: %s",
     "Refreshing Minecraft server entities...":  "Refreshing Minecraft server entities...",
