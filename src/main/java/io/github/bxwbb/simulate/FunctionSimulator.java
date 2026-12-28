@@ -1706,7 +1706,7 @@ public final class FunctionSimulator {
                 throw new CommandExecutionException(
                         "无法删除 storage " + storageId + " 的路径 " + path.describe() + "：目标不存在");
             }
-            return CommandResult.success(removed);
+            return CommandResult.success(1);
         }
 
         if (data.CH_MODIFY() != null) {

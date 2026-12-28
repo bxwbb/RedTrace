@@ -237,6 +237,11 @@ class FunctionSimulatorTest {
                 execute store result storage t:o barr int 1 run data get storage t:d barr
                 execute store result storage t:o larr int 1 run data get storage t:d larr
                 execute store result storage t:o whole int 1 run data get storage t:d
+                execute store success storage t:o successString byte 1 run data get storage t:d s
+                execute store success storage t:o successList byte 1 run data get storage t:d l
+                execute store success storage t:o successCompound byte 1 run data get storage t:d c
+                execute store success storage t:o successScaled byte 1 run data get storage t:d n 2.5
+                execute store success storage t:o successWhole byte 1 run data get storage t:d
                 """);
 
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
@@ -254,6 +259,11 @@ class FunctionSimulatorTest {
         assertEquals("2", out.require("barr").toSnbt());
         assertEquals("4", out.require("larr").toSnbt());
         assertEquals("1", out.require("whole").toSnbt(), "未指定 path 时 data get 返回 1");
+        for (String name : List.of("successString", "successList", "successCompound",
+                "successScaled", "successWhole")) {
+            assertEquals("1b", out.require(name).toSnbt(),
+                    "成功的 data get 的 execute store success 必须写入 1：" + name);
+        }
     }
 
     @Test
@@ -266,9 +276,11 @@ class FunctionSimulatorTest {
                 data get storage t:d l[] 2.5
                 execute store result storage t:o stringResult int 1 run data get storage t:d s 2.5
                 execute store result storage t:o multiResult int 1 run data get storage t:d l[] 2.5
+                execute store success storage t:o stringSuccess byte 1 run data get storage t:d s 2.5
+                execute store success storage t:o multiSuccess byte 1 run data get storage t:d l[] 2.5
                 """);
 
-        assertEquals(5, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals(7, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
         assertTrue(run.recorder().errors.get(0).contains("scale 只能用于单个数值标签"),
                 run.recorder().errors.get(0));
         assertTrue(run.recorder().errors.get(1).contains("必须恰好选中一个标签"),
@@ -280,6 +292,49 @@ class FunctionSimulatorTest {
                 "非数值加 scale 的失败结果应作为 0 写入 execute store result");
         assertEquals("0", root(run, "t:o").require("multiResult").toSnbt(),
                 "路径多选的失败结果应作为 0 写入 execute store result");
+        assertEquals("0b", root(run, "t:o").require("stringSuccess").toSnbt(),
+                "失败的 data get 的 execute store success 必须写入 0");
+        assertEquals("0b", root(run, "t:o").require("multiSuccess").toSnbt(),
+                "多选失败的 data get 的 execute store success 必须写入 0");
+    }
+
+    @Test
+    void dataCommandStoreOutputsFollowVanillaTable() throws IOException {
+        Run run = run("""
+                data modify storage t:d removeMe set value 7
+                data modify storage t:d removeMe2 set value 8
+                execute store result storage t:o removeResult int 1 run data remove storage t:d removeMe
+                execute store success storage t:o removeSuccess byte 1 run data remove storage t:d removeMe2
+                execute store result storage t:o mergeResult int 1 run data merge storage t:d {merged:1}
+                execute store success storage t:o mergeSuccess byte 1 run data merge storage t:d {merged2:2}
+                data modify storage t:d lists set value [[],[],[]]
+                execute store result storage t:o appendResult int 1 run data modify storage t:d lists[] append value 1
+                execute store success storage t:o appendSuccess byte 1 run data modify storage t:d lists[] append value 2
+                execute store result storage t:o prependResult int 1 run data modify storage t:d lists[] prepend value 0
+                execute store result storage t:o insertResult int 1 run data modify storage t:d lists[] insert 0 value 9
+                data modify storage t:d nums set value [1,2,3]
+                execute store result storage t:o setResult int 1 run data modify storage t:d nums[] set value 9
+                execute store success storage t:o setSuccess byte 1 run data modify storage t:d nums[] set value 8
+                data modify storage t:d compounds set value {a:{x:1},b:{y:1}}
+                execute store result storage t:o mergeModifyResult int 1 run data modify storage t:d compounds[] merge value {z:1}
+                execute store success storage t:o mergeModifySuccess byte 1 run data modify storage t:d compounds[] merge value {w:1}
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        NbtCompound out = root(run, "t:o");
+        assertEquals("1", out.require("removeResult").toSnbt(),
+                "data remove 成功时 execute store result 应为 1，而不是删除的标签数量");
+        assertEquals("1b", out.require("removeSuccess").toSnbt());
+        assertEquals("1", out.require("mergeResult").toSnbt());
+        assertEquals("1b", out.require("mergeSuccess").toSnbt());
+        assertEquals("3", out.require("appendResult").toSnbt());
+        assertEquals("1b", out.require("appendSuccess").toSnbt());
+        assertEquals("3", out.require("prependResult").toSnbt());
+        assertEquals("3", out.require("insertResult").toSnbt());
+        assertEquals("3", out.require("setResult").toSnbt());
+        assertEquals("1b", out.require("setSuccess").toSnbt());
+        assertEquals("2", out.require("mergeModifyResult").toSnbt());
+        assertEquals("1b", out.require("mergeModifySuccess").toSnbt());
     }
 
     @Test
