@@ -132,21 +132,22 @@ java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
 ```java
 public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTicks,
                           Map<String, GameRuleValue> gameRules, List<NbtCompound> entities,
-                          List<DimensionDefinition> dimensions)
+                          List<DimensionDefinition> dimensions, List<ReferencedBlock> blocks)
 ```
 
-- 每次打开编辑器都会持有一个全新的空白上下文（storage、计分板、实体列表为空，tick 为 0，维度为原版默认的三个维度）
+- 每次打开编辑器都会持有一个全新的空白上下文（storage、计分板、实体列表和引用方块列表为空，tick 为 0，维度为原版默认的三个维度）
 - 普通模拟与调试模拟共用当前编辑器游戏上下文；运行产生的 storage/记分板变化会保留在当前上下文中
 - `C-c C-l`：通过 minibuffer 文件选择和 `Tab` 路径补全加载游戏上下文文件
 - `C-c C-w`：把当前上下文保存到文件；若调试处于暂停状态，会保存到当前暂停点为止的 storage、记分板和运行时间
-- 调试暂停时，下方树控件顶层显示 `游戏上下文`，其子节点为 `存储`、`计分板`、`游戏规则`（58 条规则及当前值）、`实体`（每个实体的 NBT 字段层级）和 `维度`（每个维度 ID 及其定义字段层级）；后续游戏上下文内容会继续加入该根节点。该树就是原来的存储树控件，所在窗口/展开/选中/滚动行为不变
+- 调试暂停时，下方树控件顶层显示 `游戏上下文`，其子节点为 `存储`、`计分板`、`游戏规则`（58 条规则及当前值）、`实体`（每个实体的 NBT 字段层级）、`维度`（每个维度 ID 及其定义字段层级）和 `引用方块`（每个引用方块的坐标、维度、已确定的类型、谓词检查缓存、方块实体三态和 NBT 字段层级）；后续游戏上下文内容会继续加入该根节点。该树就是原来的存储树控件，所在窗口/展开/选中/滚动行为不变
 - 调试运行中不能读取或保存上下文；普通文件读取/写入失败会在 echo area 显示原因
-- 保存格式为带 `format` / `version` 的 JSON 文件（默认建议文件名 `game_context.json`）；storage 的每个根以 SNBT 字符串保存以保留 NBT 类型，计分板保存 objectives 与每个持有者的分数，`gameTicks` 保存模拟时间，`entities` 保存实体数据列表，`dimensions` 保存维度 ID 和维度定义
+- 保存格式为带 `format` / `version` 的 JSON 文件（默认建议文件名 `game_context.json`，当前 `version` 为 2，仍可读取旧的 version 1 文件）；storage 的每个根以 SNBT 字符串保存以保留 NBT 类型，计分板保存 objectives 与每个持有者的分数，`gameTicks` 保存模拟时间，`entities` 保存实体数据列表，`dimensions` 保存维度 ID 和维度定义，`blocks` 保存引用方块列表
 - API 可通过 `MinecraftContext.snapshot()` / `load(GameContext)`、`DebugSession.getGameContext()` / `loadGameContext(GameContext)` 以及 `GameContextFiles.save/load` 使用同一上下文文件
 - 实体列表是纯数据 `List<NbtCompound>`：每个元素是一个 unnamed NBT 复合标签，字段遵循 Minecraft Java 版实体数据格式（`id` 命名空间 ID，`Pos` 为 3 个 double 的位置，`Motion` 为 3 个 double 的速度，`Rotation` 为 2 个 float 的 yaw/pitch，`UUID` 为 4 个 int 的整型数组；还可包含 `OnGround`、`Tags`、`Passengers`、`data` 等原版字段）。NBT 类型完整保留，`Passengers` 等嵌套复合标签/列表也按原结构递归保存
 - 上下文 JSON 中 `entities` 是 SNBT 字符串数组（每项对应一个实体复合标签），使用 `GameContext.entities()` 读取、`GameContext.withEntities(List<NbtCompound>)` 或 `MinecraftContext.entities(List<NbtCompound>)` 替换；实体作为纯数据可被目标选择器和相关命令读取/匹配；仍不模拟移动、碰撞、AI、物理等行为
 - 调试启动时会在服务端就绪后执行 `execute as @e run data get entity @s`，把返回的实体 NBT 填入/替换游戏上下文的 `entities`；调试树中的实体节点名称优先使用规范 UUID，缺少 UUID 时使用 `id` 类型名，再缺少时使用下标。由于启动前会清理 `world`，刚启动时通常没有实体，快照只包含查询时服务端已加载的实体；服务端 `/data get entity` 输出不含 `id` 字段，因此启动快照还会执行 `execute as @a run data get entity @s UUID`，仅按 UUID 给对应玩家补上 `id:"minecraft:player"`，其余 NBT 按原样保存
 - 维度列表是 `List<DimensionDefinition>`，每项保存资源位置 ID 和原始维度定义 NBT（`type`、`generator` 等字段按数据包 JSON 解析后保存，不模拟维度生成）。默认包含 `minecraft:overworld`、`minecraft:the_nether`、`minecraft:the_end`。每次模拟运行或调试开始时，会递归加载当前数据包的 `data/<namespace>/dimension/**.json`，并与上下文已有维度按 ID 合并：数据包可以覆盖原版或已有同名维度，也可以添加自定义维度；无法解析的维度文件会作为读取错误报告。上下文 JSON 的 `dimensions` 会保存/恢复该列表，调试树按维度 ID 展示定义字段层级
+- 引用方块列表是 `List<ReferencedBlock>`，只保存命令实际引用到的方块，不保存整个世界。每个条目由 `dimension`、`x`、`y`、`z` 定位，包含可选的精确 `type`、`typeChecks`（`#minecraft:beds`、`minecraft:chest` 等方块谓词探测结果的真假缓存）、`hasBlockEntity` 三态（`UNKNOWN`/`ABSENT`/`PRESENT`）以及方块实体 `nbt`。`type` 缺失表示类型未知而不是不匹配；`typeChecks` 未命中的谓词保持未知；`nbt` 只保存方块实体数据，不作为类型权威来源。调试树“游戏上下文 → 引用方块”按坐标显示每个方块，并展开 `dimension`、`x`、`y`、`z`、`type`、`typeChecks`、`hasBlockEntity`、`nbt` 字段。API 可通过 `GameContext.withBlocks(...)` / `block(...)` 和 `MinecraftContext.blocks(...)` / `putBlock(...)` / `block(...)` 读写，按维度与坐标去重。
 - 内置 `GameRules` 默认表：按 Minecraft Java 版 26.3 收录 58 条游戏规则（名称、分类、Bool/Int 类型、默认值），初始化上下文时填入全部默认值；上下文文件中的 `gameRules` 会一并保存/恢复，使用 `gameRule(name)` 和 `withGameRule(name, GameRuleValue)` 读取或生成修改后的上下文。**已接入行为的规则只有 `max_command_sequence_length`（函数执行链限制，默认 65536；命令方块链未实现）和 `max_command_forks`（函数标签多目标调用及 `execute as/at` 分支的命令上下文计数）**；其余 56 条规则仍未实现，源码注释逐条标明状态
 - `max_command_sequence_length` 限制同一轮运行中主函数及所有嵌套调用函数累计执行的命令数；实际生效上限还受 `SimulationOptions.maxCommands` 限制（取较小值）。超过时抛出 `SimulationLimitException` 并中止，错误信息会明确说明“仅实现函数执行链；命令方块链未实现”
 - `max_command_forks` 在每个 `function #tag` 目标函数以及每个 `execute as/at` 分支生成时扣减一个命令上下文预算，超过时抛出 `SimulationLimitException`；其余依赖真实实体/世界上下文的分叉尚未实现
@@ -954,6 +955,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 游戏上下文新增“引用方块”列表（`List<ReferencedBlock>`），只保存命令引用到的方块；`GameContext` 新增 `blocks` 字段、`withBlocks` / `block` 访问方法，`MinecraftContext` 同步支持读取、替换、按维度和坐标查找与去重写入。`ReferencedBlock` 保存 `dimension`、`x`/`y`/`z`、可选精确 `type`、`typeChecks` 谓词真假缓存、`hasBlockEntity` 三态与方块实体 `nbt`；没有精确类型或没有缓存的谓词保持未知，不误判为不匹配。上下文 JSON 升级为 `version: 2` 并新增 `blocks` 数组，仍兼容读取 `version: 1`；调试树“游戏上下文”新增 `引用方块` 分支，按坐标显示并展开全部非空字段。
 - `mts -us` 的计分板刷新改为同步全部计分项（包括 dummy 和原版统计准则），不再只刷新非 dummy 项；同时新增 `mts -u`（`update_all`）一次执行全部更新类别（当前为实体 + 全部计分项），并通过有序更新类别枚举让后续新增类别纳入同一全量更新流程。新增 `mts -u` 用法提示、全量刷新成功/失败消息及对应中英文文案。
 - 检测到玩家加入时自动执行一次 `-u` 全量更新：服务端进程新增原始输出行监听接口 `MinecraftServerLifecycle.setOutputListener(...)`，`EmacsSession` 从 `joined the game` 日志识别玩家加入；模拟线程运行时通过 `ServerCommandMirror.syncAtCommandBoundary(...)` 在下一条命令前安全刷新，暂停时走后台刷新并在 UI 线程写回，普通聊天或 `[Server]` 同名文本不会被误判。
 - 服务端镜像中的 `execute ... run` 叶子命令改为携带最终执行上下文发送：每个最终到达 `run` 的实体分支各发送一条 `execute as <执行者UUID> [at <坐标实体UUID>] [positioned <最终坐标>] run <叶子命令>`；`at` 保留坐标实体，`positioned` 保留最终绝对坐标。函数体内和 `if/unless function` 条件中的叶子命令同样继承所属 execute 上下文；普通顶层命令与非 execute 上下文中的函数命令仍原样发送。

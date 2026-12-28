@@ -12,9 +12,14 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -165,6 +170,107 @@ class GameContextTest {
     }
 
     @Test
+    void referencedBlocksRoundTripInContextFileWithPartialKnowledge() throws IOException {
+        Map<String, Boolean> chestChecks = new LinkedHashMap<>();
+        chestChecks.put("#minecraft:beds", false);
+        chestChecks.put("minecraft:chest", true);
+        NbtCompound chestNbt = (NbtCompound) SnbtParser.parse("""
+                {id:"minecraft:chest",Items:[],LootTable:"minecraft:chests/simple_dungeon"}
+                """);
+        ReferencedBlock chest = new ReferencedBlock("minecraft:overworld", 27, 12, -20,
+                "minecraft:chest", chestChecks, ReferencedBlock.BlockEntityState.PRESENT,
+                chestNbt);
+        Map<String, Boolean> unknownChecks = new LinkedHashMap<>();
+        unknownChecks.put("#minecraft:beds", true);
+        unknownChecks.put("minecraft:red_bed", false);
+        ReferencedBlock unknownType = new ReferencedBlock("overworld", 0, 64, 0, null,
+                unknownChecks, ReferencedBlock.BlockEntityState.UNKNOWN, null);
+        ReferencedBlock noEntity = new ReferencedBlock("minecraft:the_nether", -1, 70, 3,
+                null, Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null);
+        GameContext context = GameContext.blank().withBlocks(List.of(chest, unknownType, noEntity));
+        assertTrue(GameContext.blank().blocks().isEmpty());
+        assertEquals("minecraft:overworld", unknownType.dimension());
+        assertNull(unknownType.type());
+        assertEquals(3, context.blocks().size());
+        assertEquals("minecraft:chest", context.block("overworld", 27, 12, -20).type());
+
+        Path file = tempDir.resolve("blocks.json");
+        GameContextFiles.save(file, context);
+        String json = Files.readString(file);
+        assertTrue(json.contains("\"version\": 2"), json);
+        assertTrue(json.contains("\"blocks\": ["), json);
+        assertTrue(json.contains("\"hasBlockEntity\": true"), json);
+        assertTrue(json.contains("\"hasBlockEntity\": false"), json);
+        assertTrue(json.contains("\"typeChecks\": {\"#minecraft:beds\": false, \"minecraft:chest\": true}"), json);
+        assertFalse(json.contains("\"type\": \"\""), json);
+
+        GameContext loaded = GameContextFiles.load(file);
+        assertEquals(3, loaded.blocks().size());
+        ReferencedBlock loadedChest = loaded.block("minecraft:overworld", 27, 12, -20);
+        assertNotNull(loadedChest);
+        assertEquals("minecraft:chest", loadedChest.type());
+        assertEquals(chestChecks, loadedChest.typeChecks());
+        assertEquals(ReferencedBlock.BlockEntityState.PRESENT, loadedChest.blockEntityState());
+        assertEquals(chest.nbt().toSnbt(), loadedChest.nbt().toSnbt());
+        ReferencedBlock loadedUnknown = loaded.block("minecraft:overworld", 0, 64, 0);
+        assertNotNull(loadedUnknown);
+        assertNull(loadedUnknown.type());
+        assertEquals(unknownChecks, loadedUnknown.typeChecks());
+        assertEquals(ReferencedBlock.BlockEntityState.UNKNOWN, loadedUnknown.blockEntityState());
+        ReferencedBlock loadedNoEntity = loaded.block("minecraft:the_nether", -1, 70, 3);
+        assertNotNull(loadedNoEntity);
+        assertEquals(ReferencedBlock.BlockEntityState.ABSENT, loadedNoEntity.blockEntityState());
+
+        chestNbt.put("id", new NbtString("minecraft:barrel"));
+        assertEquals("minecraft:chest",
+                ((NbtString) context.blocks().getFirst().nbt().get("id")).value(),
+                "外部修改原 NBT 不应影响上下文中的引用方块副本");
+    }
+
+    @Test
+    void minecraftContextIndexesReferencedBlocksByDimensionAndCoordinates() {
+        MinecraftContext context = new MinecraftContext();
+        ReferencedBlock first = new ReferencedBlock("minecraft:overworld", 1, 2, 3,
+                "minecraft:chest", Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null);
+        ReferencedBlock otherDimension = new ReferencedBlock("minecraft:the_nether", 1, 2, 3,
+                "minecraft:furnace", Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null);
+        context.blocks(List.of(first, otherDimension));
+
+        assertEquals("minecraft:chest", context.block("overworld", 1, 2, 3).type());
+        assertEquals("minecraft:furnace", context.block("minecraft:the_nether", 1, 2, 3).type());
+        context.putBlock(new ReferencedBlock("overworld", 1, 2, 3, "minecraft:barrel",
+                Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null));
+        assertEquals(2, context.blocks().size());
+        assertEquals("minecraft:barrel", context.block("minecraft:overworld", 1, 2, 3).type());
+        assertEquals(2, context.snapshot().blocks().size());
+        assertEquals("minecraft:barrel",
+                new MinecraftContext(context.snapshot()).block("overworld", 1, 2, 3).type());
+    }
+
+    @Test
+    void referencedBlocksRejectDuplicateCoordinatesAndInvalidEntries() throws IOException {
+        ReferencedBlock block = new ReferencedBlock("minecraft:overworld", 1, 2, 3,
+                null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null);
+        assertThrows(IllegalArgumentException.class,
+                () -> GameContext.blank().withBlocks(List.of(block, block)));
+
+        Path file = tempDir.resolve("invalid-block.json");
+        Files.writeString(file, """
+                {"format":"RedTraceGameContext","version":2,"blocks":[
+                  {"x":1,"y":2,"z":3,"hasBlockEntity":true}
+                ]}
+                """);
+        assertThrows(IOException.class, () -> GameContextFiles.load(file));
+
+        Files.writeString(file, """
+                {"format":"RedTraceGameContext","version":2,"blocks":[
+                  {"x":1,"y":2,"z":3,"typeChecks":{"minecraft:chest":"yes"}}
+                ]}
+                """);
+        assertThrows(IOException.class, () -> GameContextFiles.load(file));
+    }
+
+    @Test
     void legacyContextWithoutDimensionsUsesVanillaDefaults() throws IOException {
         Path file = tempDir.resolve("legacy-context.json");
         Files.writeString(file, "{\"format\":\"RedTraceGameContext\",\"version\":1}",
@@ -176,5 +282,6 @@ class GameContextTest {
         assertNotNull(loaded.dimension("minecraft:overworld"));
         assertNotNull(loaded.dimension("minecraft:the_nether"));
         assertNotNull(loaded.dimension("minecraft:the_end"));
+        assertTrue(loaded.blocks().isEmpty());
     }
 }

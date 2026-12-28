@@ -5,10 +5,12 @@ import io.github.bxwbb.storage.NbtCompound;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
-/** 模拟运行时的游戏上下文容器：storage、记分板、模拟时间、游戏规则、实体与维度定义，可保存/加载为 GameContext 文件。 */
+/** 模拟运行时的游戏上下文容器：storage、记分板、模拟时间、游戏规则、实体、维度定义与引用方块，可保存/加载为 GameContext 文件。 */
 public final class MinecraftContext {
 
     private NbtStorage storage;
@@ -18,6 +20,7 @@ public final class MinecraftContext {
     // -ue 可在模拟线程运行期间替换实体列表；列表本身不可变，只需保证引用可见。
     private volatile List<NbtCompound> entities = List.of();
     private List<DimensionDefinition> dimensions = DimensionDefinitions.vanilla();
+    private volatile List<ReferencedBlock> blocks = List.of();
     private SimulationClock clock = SimulationClock.fixedZero();
 
     public MinecraftContext() {
@@ -36,6 +39,7 @@ public final class MinecraftContext {
         this.gameRules = context.gameRules();
         this.entities = context.entities();
         this.dimensions = context.dimensions();
+        this.blocks = context.blocks();
         this.clock = SimulationClock.fromGameTicks(() -> this.gameTicks);
     }
 
@@ -85,6 +89,56 @@ public final class MinecraftContext {
         this.entities = Collections.unmodifiableList(copied);
     }
 
+    /** 当前引用方块列表的只读深拷贝；只包含命令引用到的方块。 */
+    public List<ReferencedBlock> blocks() {
+        List<ReferencedBlock> current = blocks;
+        List<ReferencedBlock> copies = new ArrayList<>(current.size());
+        for (ReferencedBlock block : current) copies.add(block.copy());
+        return Collections.unmodifiableList(copies);
+    }
+
+    /** 替换引用方块列表（按维度与坐标去重；不触发任何世界行为）。 */
+    public void blocks(List<ReferencedBlock> newBlocks) {
+        List<ReferencedBlock> copied = new ArrayList<>();
+        Set<String> keys = new HashSet<>();
+        if (newBlocks != null) {
+            for (ReferencedBlock block : newBlocks) {
+                ReferencedBlock copy = Objects.requireNonNull(block, "block").copy();
+                String key = copy.dimension() + "\u0000" + copy.x()
+                        + "\u0000" + copy.y() + "\u0000" + copy.z();
+                if (!keys.add(key)) {
+                    throw new IllegalArgumentException("引用方块坐标重复：" + copy.dimension()
+                            + " " + copy.x() + " " + copy.y() + " " + copy.z());
+                }
+                copied.add(copy);
+            }
+        }
+        this.blocks = Collections.unmodifiableList(copied);
+    }
+
+    /** 按维度和坐标查找引用方块；不存在时返回 null。 */
+    public ReferencedBlock block(String dimension, int x, int y, int z) {
+        String normalizedDimension = ReferencedBlock.normalizeDimension(dimension);
+        for (ReferencedBlock block : blocks) {
+            if (block.dimension().equals(normalizedDimension)
+                    && block.x() == x && block.y() == y && block.z() == z) {
+                return block.copy();
+            }
+        }
+        return null;
+    }
+
+    /** 替换或添加一个引用方块（按维度与坐标去重）。 */
+    public void putBlock(ReferencedBlock block) {
+        Objects.requireNonNull(block, "block");
+        List<ReferencedBlock> updated = new ArrayList<>(blocks);
+        updated.removeIf(existing -> existing.dimension().equals(block.dimension())
+                && existing.x() == block.x() && existing.y() == block.y()
+                && existing.z() == block.z());
+        updated.add(block.copy());
+        this.blocks = Collections.unmodifiableList(updated);
+    }
+
     /** 当前维度定义列表的深拷贝。 */
     public List<DimensionDefinition> dimensions() {
         List<DimensionDefinition> copies = new ArrayList<>(dimensions.size());
@@ -132,7 +186,8 @@ public final class MinecraftContext {
 
     /** 当前可编辑状态的深拷贝，用于保存/快照。 */
     public GameContext snapshot() {
-        return new GameContext(storage.copy(), scoreboard.copy(), gameTicks, gameRules, entities, dimensions);
+        return new GameContext(storage.copy(), scoreboard.copy(), gameTicks, gameRules,
+                entities, dimensions, blocks);
     }
 
     /** 用读取到的上下文替换当前游戏状态；storage/scoreboard 的现有引用随即失效。 */
@@ -144,6 +199,7 @@ public final class MinecraftContext {
         this.gameRules = context.gameRules();
         this.entities = context.entities();
         this.dimensions = context.dimensions();
+        this.blocks = context.blocks();
         this.clock = SimulationClock.fromGameTicks(() -> this.gameTicks);
     }
 }

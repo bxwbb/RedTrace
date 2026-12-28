@@ -22,13 +22,15 @@ import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleType;
 import io.github.bxwbb.simulate.GameRuleValue;
 import io.github.bxwbb.simulate.GameRules;
+import io.github.bxwbb.simulate.ReferencedBlock;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
-/** 暂停调试时展示的只读 storage 树快照，只包含节点名称和层级。 */
+/** 暂停调试时展示的只读游戏上下文树快照，只包含节点名称和层级。 */
 final class DebugStorageTree {
 
     static final String ROOT_PATH = "$";
@@ -37,6 +39,7 @@ final class DebugStorageTree {
     static final String GAME_RULES_PATH = ROOT_PATH + "/__game_rules__";
     static final String ENTITIES_PATH = ROOT_PATH + "/__entities__";
     static final String DIMENSIONS_PATH = ROOT_PATH + "/__dimensions__";
+    static final String BLOCKS_PATH = ROOT_PATH + "/__blocks__";
 
     private static final DebugStorageTree EMPTY = new DebugStorageTree(new Node(
             ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null, List.of()));
@@ -82,7 +85,7 @@ final class DebugStorageTree {
                 List.copyOf(rootChildren)));
     }
 
-    /** 调试界面树：游戏上下文 -> 存储 / 计分板 / 游戏规则。 */
+    /** 调试界面树：游戏上下文 -> 存储 / 计分板 / 游戏规则 / 实体 / 维度 / 引用方块。 */
     static DebugStorageTree from(GameContext context) {
         List<Node> rootChildren = new ArrayList<>();
         rootChildren.add(new Node(STORAGE_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null,
@@ -117,8 +120,56 @@ final class DebugStorageTree {
         }
         rootChildren.add(new Node(DIMENSIONS_PATH, EditorLocalization.t("Dimensions"), TagType.COMPOUND, null,
                 List.copyOf(dimensions)));
+        List<Node> blocks = new ArrayList<>();
+        for (ReferencedBlock block : context.blocks()) {
+            String path = BLOCKS_PATH + "/" + escapeKey(block.dimension())
+                    + "/" + block.x() + "/" + block.y() + "/" + block.z();
+            String label = block.x() + " " + block.y() + " " + block.z();
+            blocks.add(new Node(path, label, TagType.COMPOUND, null, blockNodes(path, block)));
+        }
+        rootChildren.add(new Node(BLOCKS_PATH, EditorLocalization.t("Referenced Blocks"), TagType.COMPOUND, null,
+                List.copyOf(blocks)));
         return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null,
                 List.copyOf(rootChildren)));
+    }
+
+    /** 引用方块的字段层级与上下文 JSON 保持一致，缺失的可选字段不显示。 */
+    private static List<Node> blockNodes(String path, ReferencedBlock block) {
+        List<Node> children = new ArrayList<>();
+        children.add(new Node(path + "/dimension", "dimension", TagType.STRING,
+                block.dimension(), List.of()));
+        children.add(new Node(path + "/x", "x", TagType.INT,
+                String.valueOf(block.x()), List.of()));
+        children.add(new Node(path + "/y", "y", TagType.INT,
+                String.valueOf(block.y()), List.of()));
+        children.add(new Node(path + "/z", "z", TagType.INT,
+                String.valueOf(block.z()), List.of()));
+        if (block.type() != null) {
+            children.add(new Node(path + "/type", "type", TagType.STRING,
+                    block.type(), List.of()));
+        }
+        if (!block.typeChecks().isEmpty()) {
+            String checksPath = path + "/typeChecks";
+            List<Node> checks = new ArrayList<>();
+            for (Map.Entry<String, Boolean> entry : block.typeChecks().entrySet()) {
+                checks.add(new Node(checksPath + "/" + escapeKey(entry.getKey()), entry.getKey(),
+                        TagType.BYTE, entry.getValue() ? "true" : "false", List.of()));
+            }
+            children.add(new Node(checksPath, "typeChecks", TagType.COMPOUND, null,
+                    List.copyOf(checks)));
+        }
+        if (block.blockEntityState() != ReferencedBlock.BlockEntityState.UNKNOWN) {
+            boolean present = block.blockEntityState() == ReferencedBlock.BlockEntityState.PRESENT;
+            children.add(new Node(path + "/hasBlockEntity", "hasBlockEntity", TagType.BYTE,
+                    present ? "true" : "false", List.of()));
+            if (present) {
+                String nbtPath = path + "/nbt";
+                NbtCompound nbt = block.nbt();
+                children.add(new Node(nbtPath, "nbt", TagType.COMPOUND, null,
+                        children(nbtPath, nbt)));
+            }
+        }
+        return List.copyOf(children);
     }
 
     /** 实体节点优先用 UUID 命名；缺少 UUID 时退回实体类型名，再缺少时使用列表下标。 */

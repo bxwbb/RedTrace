@@ -2,14 +2,18 @@ package io.github.bxwbb.editor;
 
 import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleValue;
+import io.github.bxwbb.simulate.ReferencedBlock;
 import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtInt;
 import io.github.bxwbb.storage.NbtStorage;
 import io.github.bxwbb.parser.SnbtParser;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,11 +27,19 @@ class GameContextTreeTest {
         Scoreboard scoreboard = new Scoreboard();
         scoreboard.addObjective("points", "dummy");
         scoreboard.set("Alice", "points", 9);
+        Map<String, Boolean> typeChecks = new LinkedHashMap<>();
+        typeChecks.put("#minecraft:beds", false);
+        typeChecks.put("minecraft:chest", true);
         GameContext context = new GameContext(storage, scoreboard, 0)
                 .withGameRule("keep_inventory", GameRuleValue.of(true))
                 .withGameRule("random_tick_speed", GameRuleValue.of(5))
                 .withEntities(List.of((io.github.bxwbb.storage.NbtCompound) SnbtParser.parse(
-                        "{id:\"minecraft:pig\",Pos:[0.0d,64.0d,0.0d],Rotation:[90.0f,0.0f],UUID:[I;1,2,3,4]}")));
+                        "{id:\"minecraft:pig\",Pos:[0.0d,64.0d,0.0d],Rotation:[90.0f,0.0f],UUID:[I;1,2,3,4]}")))
+                .withBlocks(List.of(new ReferencedBlock("minecraft:overworld", 27, 12, -20,
+                        "minecraft:chest", typeChecks, ReferencedBlock.BlockEntityState.PRESENT,
+                        (NbtCompound) SnbtParser.parse(
+                                "{id:\"minecraft:chest\",Items:[],LootTable:\"minecraft:chests/simple_dungeon\"}"))));
+        String blockPath = DebugStorageTree.BLOCKS_PATH + "/minecraft:overworld/27/12/-20";
 
         Set<String> expanded = new HashSet<>(List.of(
                 DebugStorageTree.ROOT_PATH,
@@ -39,7 +51,11 @@ class GameContextTreeTest {
                 DebugStorageTree.ENTITIES_PATH,
                 DebugStorageTree.ENTITIES_PATH + "/0",
                 DebugStorageTree.DIMENSIONS_PATH,
-                DebugStorageTree.DIMENSIONS_PATH + "/minecraft:overworld"));
+                DebugStorageTree.DIMENSIONS_PATH + "/minecraft:overworld",
+                DebugStorageTree.BLOCKS_PATH,
+                blockPath,
+                blockPath + "/typeChecks",
+                blockPath + "/nbt"));
         List<DebugStorageTree.Row> rows = DebugStorageTree.from(context).visibleRows(expanded);
         assertEquals(List.of("Game context", "Storage", "demo:data", "n", "Scoreboard", "points [dummy]", "Alice",
                         "Game Rules"),
@@ -72,6 +88,26 @@ class GameContextTreeTest {
                 && row.path().equals("$/__dimensions__/minecraft:overworld")));
         assertTrue(rows.stream().anyMatch(row -> row.label().equals("generator")
                 && row.path().equals("$/__dimensions__/minecraft:overworld/generator")));
+        DebugStorageTree.Row blocks = rows.stream().filter(row -> row.label().equals("Referenced Blocks"))
+                .findFirst().orElseThrow();
+        assertEquals("$/__blocks__", blocks.path());
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("27 12 -20")
+                && row.path().equals(blockPath)));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("dimension")
+                && row.path().equals(blockPath + "/dimension")
+                && row.valueText().equals("minecraft:overworld")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("type")
+                && row.path().equals(blockPath + "/type")
+                && row.valueText().equals("minecraft:chest")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("#minecraft:beds")
+                && row.path().equals(blockPath + "/typeChecks/#minecraft:beds")
+                && row.valueText().equals("false")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("hasBlockEntity")
+                && row.path().equals(blockPath + "/hasBlockEntity")
+                && row.valueText().equals("true")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("id")
+                && row.path().equals(blockPath + "/nbt/id")
+                && row.valueText().contains("minecraft:chest")));
     }
 
     @Test

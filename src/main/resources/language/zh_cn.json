@@ -155,6 +155,7 @@
     "Minecraft server timed out while synchronizing game state":  "从 Minecraft 服务端同步游戏状态超时",
     "Entities":  "实体",
     "Dimensions":  "维度",
+    "Referenced Blocks":  "引用方块",
     "(empty)":  "(空文件)",
     "Mark set":  "已设置标记",
     "No mark set":  "未设置标记",

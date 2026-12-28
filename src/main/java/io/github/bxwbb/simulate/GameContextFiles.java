@@ -1,6 +1,7 @@
 package io.github.bxwbb.simulate;
 
 import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.storage.NbtByte;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtInt;
 import io.github.bxwbb.storage.NbtList;
@@ -15,7 +16,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * GameContext 的 JSON 文件读写。storage 的每个根以 SNBT 字符串保存，保留 NBT 类型。
@@ -23,7 +27,7 @@ import java.util.List;
  */
 public final class GameContextFiles {
     public static final String FORMAT = "RedTraceGameContext";
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
     public static final String DEFAULT_FILE_NAME = "game_context.json";
 
     private GameContextFiles() {
@@ -46,7 +50,9 @@ public final class GameContextFiles {
             String format = stringOrNull(root, "format");
             if (!FORMAT.equals(format)) throw new IOException("不是 RedTrace 游戏上下文文件：缺少 format=" + FORMAT);
             long version = numberOrNull(root, "version") == null ? 0 : numberOrNull(root, "version");
-            if (version != VERSION) throw new IOException("不支持的游戏上下文版本：" + version);
+            if (version != 1 && version != VERSION) {
+                throw new IOException("不支持的游戏上下文版本：" + version);
+            }
             long ticks = numberOrNull(root, "gameTicks") == null ? 0 : numberOrNull(root, "gameTicks");
             java.util.Map<String, GameRuleValue> gameRules = new java.util.LinkedHashMap<>(GameRules.defaults());
             NbtTag rulesValue = root.get("gameRules");
@@ -170,7 +176,97 @@ public final class GameContextFiles {
                 }
                 dimensions = DimensionDefinitions.merge(dimensions, savedDimensions);
             }
-            return new GameContext(storage, scoreboard, ticks, gameRules, entities, dimensions);
+            List<ReferencedBlock> blocks = new ArrayList<>();
+            NbtTag blocksValue = root.get("blocks");
+            if (blocksValue != null) {
+                if (!(blocksValue instanceof NbtList blockList)) {
+                    throw new IOException("游戏上下文 blocks 字段必须是数组");
+                }
+                for (int i = 0; i < blockList.size(); i++) {
+                    NbtTag entry = blockList.get(i);
+                    if (!(entry instanceof NbtCompound block)) {
+                        throw new IOException("引用方块列表第 " + i + " 项必须是对象");
+                    }
+                    Long x = numberOrNull(block, "x");
+                    Long y = numberOrNull(block, "y");
+                    Long z = numberOrNull(block, "z");
+                    if (x == null || y == null || z == null) {
+                        throw new IOException("引用方块列表第 " + i + " 项缺少整数 x、y 或 z");
+                    }
+                    if (x < Integer.MIN_VALUE || x > Integer.MAX_VALUE
+                            || y < Integer.MIN_VALUE || y > Integer.MAX_VALUE
+                            || z < Integer.MIN_VALUE || z > Integer.MAX_VALUE) {
+                        throw new IOException("引用方块列表第 " + i + " 项的坐标超出 32 位整数范围");
+                    }
+                    String dimension = null;
+                    if (block.get("dimension") != null) {
+                        dimension = stringOrNull(block, "dimension");
+                        if (dimension == null) {
+                            throw new IOException("引用方块列表第 " + i + " 项 dimension 必须是字符串");
+                        }
+                    }
+                    String type = null;
+                    if (block.get("type") != null) {
+                        type = stringOrNull(block, "type");
+                        if (type == null) {
+                            throw new IOException("引用方块列表第 " + i + " 项 type 必须是字符串");
+                        }
+                    }
+                    Map<String, Boolean> typeChecks = new LinkedHashMap<>();
+                    NbtTag checksValue = block.get("typeChecks");
+                    if (checksValue != null) {
+                        if (!(checksValue instanceof NbtCompound checks)) {
+                            throw new IOException("引用方块列表第 " + i + " 项 typeChecks 必须是对象");
+                        }
+                        for (String predicate : checks.keys()) {
+                            NbtTag match = checks.get(predicate);
+                            if (!(match instanceof NbtByte byteValue)) {
+                                throw new IOException("引用方块列表第 " + i + " 项 typeChecks 的值必须是布尔值：" + predicate);
+                            }
+                            typeChecks.put(predicate, byteValue.value() != 0);
+                        }
+                    }
+                    ReferencedBlock.BlockEntityState entityState =
+                            ReferencedBlock.BlockEntityState.UNKNOWN;
+                    NbtCompound blockEntityNbt = null;
+                    NbtTag hasBlockEntityValue = block.get("hasBlockEntity");
+                    if (hasBlockEntityValue != null) {
+                        if (!(hasBlockEntityValue instanceof NbtByte hasBlockEntity)) {
+                            throw new IOException("引用方块列表第 " + i + " 项 hasBlockEntity 必须是布尔值");
+                        }
+                        if (hasBlockEntity.value() != 0) {
+                            NbtTag nbtValue = block.get("nbt");
+                            if (!(nbtValue instanceof NbtString nbtString)) {
+                                throw new IOException("引用方块列表第 " + i
+                                        + " 项 hasBlockEntity=true 时必须提供字符串 nbt");
+                            }
+                            NbtTag parsedNbt = SnbtParser.parse(nbtString.value());
+                            if (!(parsedNbt instanceof NbtCompound nbtCompound)) {
+                                throw new IOException("引用方块列表第 " + i + " 项的 nbt 根必须是复合标签");
+                            }
+                            entityState = ReferencedBlock.BlockEntityState.PRESENT;
+                            blockEntityNbt = nbtCompound;
+                        } else {
+                            if (block.get("nbt") != null) {
+                                throw new IOException("引用方块列表第 " + i
+                                        + " 项 hasBlockEntity=false 时不应提供 nbt");
+                            }
+                            entityState = ReferencedBlock.BlockEntityState.ABSENT;
+                        }
+                    } else if (block.get("nbt") != null) {
+                        throw new IOException("引用方块列表第 " + i
+                                + " 项提供 nbt 时必须同时设置 hasBlockEntity=true");
+                    }
+                    try {
+                        blocks.add(new ReferencedBlock(dimension, x.intValue(), y.intValue(),
+                                z.intValue(), type, typeChecks, entityState, blockEntityNbt));
+                    } catch (IllegalArgumentException exception) {
+                        throw new IOException("引用方块列表第 " + i + " 项无效："
+                                + exception.getMessage(), exception);
+                    }
+                }
+            }
+            return new GameContext(storage, scoreboard, ticks, gameRules, entities, dimensions, blocks);
         } catch (IOException exception) {
             throw exception;
         } catch (RuntimeException exception) {
@@ -212,6 +308,48 @@ public final class GameContextFiles {
                     .append(", \"definition\": ").append(quote(dimension.definition().toSnbt())).append('}');
         }
         if (!dimensions.isEmpty()) json.append('\n');
+        json.append("  ],\n");
+        json.append("  \"blocks\": [");
+        List<ReferencedBlock> blocks = context.blocks();
+        for (int i = 0; i < blocks.size(); i++) {
+            json.append(i == 0 ? "\n" : ",\n");
+            ReferencedBlock block = blocks.get(i);
+            List<String> fields = new ArrayList<>();
+            fields.add("\"dimension\": " + quote(block.dimension()));
+            fields.add("\"x\": " + block.x());
+            fields.add("\"y\": " + block.y());
+            fields.add("\"z\": " + block.z());
+            if (block.type() != null) {
+                fields.add("\"type\": " + quote(block.type()));
+            }
+            if (!block.typeChecks().isEmpty()) {
+                StringBuilder checks = new StringBuilder("\"typeChecks\": {");
+                boolean firstCheck = true;
+                for (Map.Entry<String, Boolean> entry : block.typeChecks().entrySet()) {
+                    if (!firstCheck) checks.append(", ");
+                    firstCheck = false;
+                    checks.append(quote(entry.getKey())).append(": ").append(entry.getValue());
+                }
+                checks.append('}');
+                fields.add(checks.toString());
+            }
+            if (block.blockEntityState() != ReferencedBlock.BlockEntityState.UNKNOWN) {
+                boolean present = block.blockEntityState()
+                        == ReferencedBlock.BlockEntityState.PRESENT;
+                fields.add("\"hasBlockEntity\": " + present);
+                if (present) {
+                    fields.add("\"nbt\": " + quote(block.nbt().toSnbt()));
+                }
+            }
+            json.append("    {\n");
+            for (int fieldIndex = 0; fieldIndex < fields.size(); fieldIndex++) {
+                json.append("      ").append(fields.get(fieldIndex));
+                if (fieldIndex + 1 < fields.size()) json.append(',');
+                json.append('\n');
+            }
+            json.append("    }");
+        }
+        if (!blocks.isEmpty()) json.append('\n');
         json.append("  ],\n");
         json.append("  \"storage\": {");
         List<String> ids = context.storage().ids().stream().sorted().toList();
