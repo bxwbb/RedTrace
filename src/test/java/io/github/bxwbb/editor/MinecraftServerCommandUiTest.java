@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -334,6 +335,38 @@ class MinecraftServerCommandUiTest {
         assertNull(board.get(pigHolder, "vmr.run"));
         assertNull(board.get(pigHolder, "vmr.p"));
         assertNull(board.get(pigHolder, "vmr.r"));
+    }
+
+    @Test
+    void startupAndEntityRefreshInferMissingEntityTypeFromSayDisplayName() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        UUID arrowUuid = new UUID((13L << 32) | 14L, (15L << 32) | 16L);
+        server.readyOutputLines = List.of(entityLine("Arrow",
+                "{Pos:[0.0d,64.0d,0.0d],UUID:[I;13,14,15,16]}"));
+        server.probeDisplayNamesByUuid.put(arrowUuid, "Arrow");
+        server.probeTypesByUuid.put(arrowUuid, "minecraft:arrow");
+        session = session(write("entity-type.mcfunction", "say first\n"), server);
+
+        startDebugAndPauseAtFirstBreakpoint();
+        assertEquals(List.of("minecraft:arrow"), entityIds(session.gameContextSnapshot()));
+        assertTrue(server.chatExecutedCommands.stream().anyMatch(command ->
+                        command.startsWith("execute as " + arrowUuid
+                                + " if entity @s[type=minecraft:arrow] run say rttype")),
+                "启动快照应验证缺少 id 的实体类型：" + server.chatExecutedCommands);
+
+        UUID pigUuid = new UUID((5L << 32) | 6L, (7L << 32) | 8L);
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY, List.of(entityLine("Pig",
+                "{Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}")));
+        server.executeOutputLinesByCommand.put(PLAYER_UUID_QUERY, List.of());
+        server.probeDisplayNamesByUuid.put(pigUuid, "Pig");
+        server.probeTypesByUuid.put(pigUuid, "minecraft:pig");
+        invokeExtendedCommand("mts -ue");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed 1 Minecraft entities (including players)"));
+        assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()));
+        assertEquals(2, server.chatExecutedCommands.size(),
+                "刷新实体时应为新的缺少 id 的实体补做一次类型探测");
     }
 
     @Test

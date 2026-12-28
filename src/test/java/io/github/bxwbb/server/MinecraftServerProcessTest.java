@@ -194,6 +194,35 @@ class MinecraftServerProcessTest {
     }
 
     @Test
+    void executeWithChatCollectsEntitySayLinesWithoutLeakingIntoOrdinaryExecute() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 500, 200);
+        server.start(tempDir, settings());
+        launcher.process.sayReady();
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+
+        String uuid = "00000005-0000-0006-0000-000700000008";
+        String first = "execute as " + uuid + " run say rttype-a";
+        String second = "execute as " + uuid + " run say rttype-b";
+        launcher.process.chatResponses.put(first,
+                "[Not Secure] [Pig] rttype-a");
+        launcher.process.chatResponses.put(second,
+                "[00:00:00] [Server thread/INFO]: [Not Secure] [Arrow] rttype-b");
+
+        MinecraftServerCommandOutput output = server.executeWithChat(
+                List.of(first, second), 2_000);
+        assertEquals(List.of("[Pig] rttype-a", "[Arrow] rttype-b"), output.lines());
+        assertFalse(output.timedOut());
+
+        launcher.process.chatResponses.put("say ignored", "[Not Secure] [Pig] hidden");
+        MinecraftServerCommandOutput ordinary = server.execute("say ignored", 200);
+        assertTrue(ordinary.timedOut(), "ordinary execute must keep collecting only System chat feedback");
+        assertFalse(ordinary.hasOutput());
+        server.stop();
+    }
+
+    @Test
     void consoleCommandTimesOutWithoutFeedbackAndRejectsInvalidInput() throws Exception {
         installFakeServer();
         FakeLauncher launcher = new FakeLauncher();
@@ -524,6 +553,7 @@ class MinecraftServerProcessTest {
         private final CountDownLatch exited = new CountDownLatch(1);
         private final AtomicInteger code = new AtomicInteger(-1);
         final Map<String, String> commandResponses = new ConcurrentHashMap<>();
+        final Map<String, String> chatResponses = new ConcurrentHashMap<>();
         final CopyOnWriteArrayList<String> receivedCommands = new CopyOnWriteArrayList<>();
         final AtomicInteger stopCommands = new AtomicInteger();
         final AtomicInteger destroyed = new AtomicInteger();
@@ -557,6 +587,13 @@ class MinecraftServerProcessTest {
                     if (response != null) {
                         for (String responseLine : response.split("\n", -1)) {
                             writeLine("[00:00:00] [Server thread/INFO]: System chat: " + responseLine);
+                        }
+                    }
+                    String chat = chatResponses.get(stripped);
+                    if (chat != null) {
+                        String prefix = chat.startsWith("[00:00:00]") ? "" : "[00:00:00] [Server thread/INFO]: ";
+                        for (String chatLine : chat.split("\n", -1)) {
+                            writeLine(prefix + chatLine);
                         }
                     }
                 }

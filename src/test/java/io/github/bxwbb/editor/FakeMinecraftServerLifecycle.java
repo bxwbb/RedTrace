@@ -8,16 +8,23 @@ import io.github.bxwbb.server.MinecraftServerStatus;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** 编辑器测试用的 Minecraft 生命周期替身；不启动任何真实进程。 */
 final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
+    private static final Pattern ENTITY_SAY = Pattern.compile(
+            "^execute as (\\S+)(?: if entity @s\\[type=([^]]+)])? run say (.+)$");
+
     int startCalls;
     int stopCalls;
     int cleanupCalls;
@@ -31,6 +38,9 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     List<String> readyOutputLines = List.of();
     final List<String> sentCommands = new CopyOnWriteArrayList<>();
     final List<String> executedCommands = new CopyOnWriteArrayList<>();
+    final List<String> chatExecutedCommands = new CopyOnWriteArrayList<>();
+    final Map<UUID, String> probeDisplayNamesByUuid = new ConcurrentHashMap<>();
+    final Map<UUID, String> probeTypesByUuid = new ConcurrentHashMap<>();
     volatile List<String> executeOutputLines = List.of();
     final Map<String, List<String>> executeOutputLinesByCommand = new ConcurrentHashMap<>();
     final Map<String, Queue<List<String>>> executeOutputSequencesByCommand =
@@ -94,6 +104,35 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
             lines = executeOutputLinesByCommand.getOrDefault(command, executeOutputLines);
         }
         return new MinecraftServerCommandOutput(command, lines, executeTimedOut);
+    }
+
+    /** 模拟 executeWithChat：按实体 UUID 返回 `/say` 的显示名聊天行。 */
+    @Override
+    public MinecraftServerCommandOutput executeWithChat(List<String> commands, long timeoutMillis) {
+        chatExecutedCommands.addAll(commands);
+        List<String> lines = new ArrayList<>();
+        for (String command : commands) {
+            Matcher matcher = ENTITY_SAY.matcher(command);
+            if (!matcher.matches()) {
+                continue;
+            }
+            UUID uuid;
+            try {
+                uuid = UUID.fromString(matcher.group(1));
+            } catch (IllegalArgumentException exception) {
+                continue;
+            }
+            String displayName = probeDisplayNamesByUuid.get(uuid);
+            if (displayName == null) {
+                continue;
+            }
+            String type = probeTypesByUuid.get(uuid);
+            if (matcher.group(2) != null && !matcher.group(2).equals(type)) {
+                continue;
+            }
+            lines.add("[" + displayName + "] " + matcher.group(3));
+        }
+        return new MinecraftServerCommandOutput(String.join("\n", commands), lines, false);
     }
 
     /** 为同一命令按执行次数依次返回不同输出；队列耗尽后回退到固定输出。 */

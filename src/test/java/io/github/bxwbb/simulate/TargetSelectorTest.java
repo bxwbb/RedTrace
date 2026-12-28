@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -219,5 +220,74 @@ class TargetSelectorTest {
         assertEquals(0, simulator.getFailedCommandCount(), recorder.errors.toString());
         assertEquals(List.of("spawned"), recorder.says,
                 "pig 被直接列入类型标签、cow 被嵌套标签列入，因此都因 type=! 被排除；只有 zombie 执行函数");
+    }
+
+    @Test
+    void bundledVanillaEntityTypeTagsExpandNestedProjectiles() throws IOException {
+        FunctionSimulator simulator = new FunctionSimulator(
+                new MinecraftContext(), tempDir.resolve("vanilla-tag.mcfunction"), null,
+                new Recorder(), SimulationOptions.defaults());
+
+        List<String> types = simulator.resolveEntityTypeTag("minecraft:impact_projectiles");
+        assertEquals(List.of(
+                "minecraft:arrow",
+                "minecraft:spectral_arrow",
+                "minecraft:firework_rocket",
+                "minecraft:snowball",
+                "minecraft:fireball",
+                "minecraft:small_fireball",
+                "minecraft:egg",
+                "minecraft:trident",
+                "minecraft:dragon_fireball",
+                "minecraft:wither_skull",
+                "minecraft:wind_charge",
+                "minecraft:breeze_wind_charge"), types,
+                "内置原版 impact_projectiles 应包含 #minecraft:arrows 展开后的全部类型");
+
+        List<NbtCompound> entities = List.of(
+                entity("{id:\"minecraft:arrow\"}"),
+                entity("{id:\"minecraft:snowball\"}"),
+                entity("{id:\"minecraft:pig\"}"),
+                entity("{id:\"minecraft:trident\"}"));
+        assertEquals(List.of(0, 1, 3), indexes(TargetSelector.select(
+                        "@e[type=#minecraft:impact_projectiles]", entities,
+                        TargetSelector.Source.ORIGIN, simulator::resolveEntityTypeTag)),
+                "内置标签应能直接用于服务端快照的实体类型匹配");
+    }
+
+    @Test
+    void dataPackEntityTypeTagsMergeWithVanillaUnlessReplaced() throws IOException {
+        Path pack = tempDir.resolve("vanilla-tag-pack");
+        Path tag = pack.resolve("data/minecraft/tags/entity_type/impact_projectiles.json");
+        Files.createDirectories(tag.getParent());
+        Files.writeString(tag, "{\"values\":[\"minecraft:pig\",\"minecraft:cow\"]}",
+                StandardCharsets.UTF_8);
+
+        FunctionSimulator merged = new FunctionSimulator(
+                new MinecraftContext(), tempDir.resolve("main.mcfunction"), pack,
+                new Recorder(), SimulationOptions.defaults());
+        List<String> mergedTypes = merged.resolveEntityTypeTag("minecraft:impact_projectiles");
+        assertTrue(mergedTypes.contains("minecraft:arrow"),
+                "未设置 replace 的数据包标签应追加到原版标签：" + mergedTypes);
+        assertTrue(mergedTypes.containsAll(List.of("minecraft:pig", "minecraft:cow")), mergedTypes.toString());
+
+        Files.writeString(tag,
+                "{\"replace\":true,\"values\":[\"minecraft:pig\",\"minecraft:cow\"]}",
+                StandardCharsets.UTF_8);
+        FunctionSimulator replaced = new FunctionSimulator(
+                new MinecraftContext(), tempDir.resolve("main.mcfunction"), pack,
+                new Recorder(), SimulationOptions.defaults());
+        assertEquals(List.of("minecraft:pig", "minecraft:cow"),
+                replaced.resolveEntityTypeTag("minecraft:impact_projectiles"),
+                "数据包设置 replace:true 时应整体替换原版标签");
+    }
+
+    @Test
+    void vanillaEntityTypeDisplayNamesOnlyMapWhenUnambiguous() {
+        assertEquals(Optional.of("minecraft:arrow"), VanillaEntityTypes.typeForDisplayName("Arrow"));
+        assertTrue(VanillaEntityTypes.typeForDisplayName("Wind Charge").isEmpty(),
+                "两种清风弹共用 Wind Charge 显示名，不能据此猜测具体类型");
+        assertEquals(List.of("minecraft:breeze_wind_charge", "minecraft:wind_charge"),
+                VanillaEntityTypes.typesForDisplayName("Wind Charge"));
     }
 }

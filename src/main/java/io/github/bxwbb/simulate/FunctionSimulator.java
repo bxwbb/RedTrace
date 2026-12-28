@@ -69,6 +69,12 @@ public final class FunctionSimulator {
     /** RedTrace 没有真实世界种子，用一个固定的模拟世界种子让 includeWorldSeed 参数有可重复的效果。 */
     private static final long SIMULATED_WORLD_SEED = 0x5245445452414345L;
 
+    private record TypeTagEntry(String id, boolean required) {
+    }
+
+    private record TypeTagDefinition(List<TypeTagEntry> entries, boolean replace) {
+    }
+
     private final MinecraftContext context;
     private final FunctionRepository repository;
     private final SimulationListener listener;
@@ -779,41 +785,83 @@ public final class FunctionSimulator {
     /** 从数据包 tags/entity_type 读取实体类型标签并展开嵌套标签，结果按实体类型 ID 去重。 */
     public List<String> resolveEntityTypeTag(String rawId) {
         return resolveTypeTag(rawId, List.of("entity_type", "entity_types"),
-                entityTypeTagCache, "实体类型");
+                entityTypeTagCache, "实体类型", new LinkedHashSet<>());
     }
 
     /** 从数据包 tags/block 读取方块标签并展开嵌套标签，结果按方块 ID 去重。 */
     public List<String> resolveBlockTag(String rawId) {
-        return resolveTypeTag(rawId, List.of("block", "blocks"), blockTagCache, "方块");
+        return resolveTypeTag(rawId, List.of("block", "blocks"), blockTagCache, "方块",
+                new LinkedHashSet<>());
     }
 
     private List<String> resolveTypeTag(String rawId, List<String> kinds,
-                                        Map<String, List<String>> cache, String label) {
+                                        Map<String, List<String>> cache, String label,
+                                        Set<String> visiting) {
         String id = rawId.contains(":") ? rawId : "minecraft:" + rawId;
         List<String> cached = cache.get(id);
         if (cached != null) return cached;
-        int separator = id.indexOf(':');
-        String namespace = id.substring(0, separator);
-        String pathName = id.substring(separator + 1);
-        Path packRoot = repository.packRoot();
-        List<Path> candidates = new ArrayList<>();
-        for (String dataRoot : List.of("data", "")) {
-            for (String kind : kinds) {
-                Path base = dataRoot.isEmpty() ? packRoot : packRoot.resolve(dataRoot);
-                candidates.add(base.resolve(namespace).resolve("tags").resolve(kind).resolve(pathName + ".json"));
+        if (!visiting.add(id)) {
+            throw new CommandExecutionException(label + "标签循环引用：#" + id);
+        }
+        try {
+            int separator = id.indexOf(':');
+            String namespace = id.substring(0, separator);
+            String pathName = id.substring(separator + 1);
+            Path packRoot = repository.packRoot();
+            List<Path> candidates = new ArrayList<>();
+            for (String dataRoot : List.of("data", "")) {
+                for (String kind : kinds) {
+                    Path base = dataRoot.isEmpty() ? packRoot : packRoot.resolve(dataRoot);
+                    candidates.add(base.resolve(namespace).resolve("tags").resolve(kind)
+                            .resolve(pathName + ".json"));
+                }
             }
-        }
-        Path file = null;
-        for (Path candidate : candidates) {
-            Path normalized = candidate.normalize();
-            if (normalized.startsWith(packRoot) && Files.isRegularFile(normalized)) {
-                file = normalized;
-                break;
+            Path file = null;
+            for (Path candidate : candidates) {
+                Path normalized = candidate.normalize();
+                if (normalized.startsWith(packRoot) && Files.isRegularFile(normalized)) {
+                    file = normalized;
+                    break;
+                }
             }
+            TypeTagDefinition packTag = file == null
+                    ? null : readTypeTagFile(file, id, label);
+            TypeTagDefinition vanillaTag = kinds.contains("entity_type")
+                    ? readBundledEntityTypeTag(namespace, pathName, id, label) : null;
+            if (packTag == null && vanillaTag == null) {
+                throw new CommandExecutionException("找不到" + label + "标签：#" + id);
+            }
+            List<TypeTagEntry> entries = new ArrayList<>();
+            // 原版标签默认与数据包中同 ID 的标签合并；数据包设置 replace:true 时才整体替换。
+            if (vanillaTag != null && (packTag == null || !packTag.replace())) {
+                entries.addAll(vanillaTag.entries());
+            }
+            if (packTag != null) {
+                entries.addAll(packTag.entries());
+            }
+            LinkedHashSet<String> result = new LinkedHashSet<>();
+            for (TypeTagEntry entry : entries) {
+                try {
+                    if (entry.id().startsWith("#")) {
+                        result.addAll(resolveTypeTag(entry.id().substring(1), kinds, cache, label,
+                                visiting));
+                    } else {
+                        result.add(entry.id().contains(":")
+                                ? entry.id() : "minecraft:" + entry.id());
+                    }
+                } catch (CommandExecutionException exception) {
+                    if (entry.required()) throw exception;
+                }
+            }
+            List<String> resolved = List.copyOf(result);
+            cache.put(id, resolved);
+            return resolved;
+        } finally {
+            visiting.remove(id);
         }
-        if (file == null) {
-            throw new CommandExecutionException("找不到" + label + "标签：#" + id);
-        }
+    }
+
+    private TypeTagDefinition readTypeTagFile(Path file, String id, String label) {
         NbtTag parsed;
         try {
             String text = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
@@ -823,38 +871,55 @@ public final class FunctionSimulator {
             throw new CommandExecutionException("读取" + label + "标签 #" + id + " 失败："
                     + messageOf(exception));
         }
-        if (!(parsed instanceof NbtCompound compound) || !(compound.get("values") instanceof NbtList values)) {
+        return parseTypeTagDefinition(parsed, id, label);
+    }
+
+    private TypeTagDefinition readBundledEntityTypeTag(String namespace, String pathName,
+                                                       String id, String label) {
+        try {
+            Optional<String> text = VanillaTags.loadEntityType(namespace, pathName);
+            if (text.isEmpty()) return null;
+            return parseTypeTagDefinition(SnbtParser.parse(text.get()), id, label);
+        } catch (IOException | RuntimeException exception) {
+            throw new CommandExecutionException("读取内置原版" + label + "标签 #" + id + " 失败："
+                    + messageOf(exception));
+        }
+    }
+
+    private TypeTagDefinition parseTypeTagDefinition(NbtTag parsed, String id, String label) {
+        if (!(parsed instanceof NbtCompound compound)
+                || !(compound.get("values") instanceof NbtList values)) {
             throw new CommandExecutionException(label + "标签 #" + id
                     + " 必须是含 values 列表的 JSON 对象");
         }
-        LinkedHashSet<String> result = new LinkedHashSet<>();
+        boolean replace = false;
+        NbtTag replaceTag = compound.get("replace");
+        if (replaceTag != null) {
+            if (!(replaceTag instanceof NbtScalar scalar) || scalar instanceof NbtString) {
+                throw new CommandExecutionException(label + "标签 #" + id + " 的 replace 必须是布尔值");
+            }
+            replace = scalar.asLong() != 0;
+        }
+        List<TypeTagEntry> entries = new ArrayList<>();
         for (int i = 0; i < values.size(); i++) {
             NbtTag value = values.get(i);
             String entryId;
             boolean required = true;
             if (value instanceof NbtString string) {
                 entryId = string.value();
-            } else if (value instanceof NbtCompound object && object.get("id") instanceof NbtString idText) {
+            } else if (value instanceof NbtCompound object
+                    && object.get("id") instanceof NbtString idText) {
                 entryId = idText.value();
-                if (object.get("required") instanceof NbtScalar scalar && !(scalar instanceof NbtString)) {
+                if (object.get("required") instanceof NbtScalar scalar
+                        && !(scalar instanceof NbtString)) {
                     required = scalar.asLong() != 0;
                 }
             } else {
                 throw new CommandExecutionException(label + "标签 #" + id + " 的 values 元素无效");
             }
-            try {
-                if (entryId.startsWith("#")) {
-                    result.addAll(resolveTypeTag(entryId.substring(1), kinds, cache, label));
-                } else {
-                    result.add(entryId.contains(":") ? entryId : "minecraft:" + entryId);
-                }
-            } catch (CommandExecutionException exception) {
-                if (required) throw exception;
-            }
+            entries.add(new TypeTagEntry(entryId, required));
         }
-        List<String> resolved = List.copyOf(result);
-        cache.put(id, resolved);
-        return resolved;
+        return new TypeTagDefinition(List.copyOf(entries), replace);
     }
 
     private List<TargetSelector.Target> requireTargets(String raw, CommandCall call) {

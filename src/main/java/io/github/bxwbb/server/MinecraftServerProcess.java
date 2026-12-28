@@ -39,6 +39,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         final List<String> lines = new ArrayList<>();
         long lastOutputNanos;
         boolean serverExited;
+        boolean collectChat;
     }
 
     private final Consumer<String> noticeSink;
@@ -240,10 +241,14 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                     }
                 }
                 String consoleOutput = systemChatOutput(cleaned);
+                boolean systemChat = consoleOutput != null;
+                if (consoleOutput == null) {
+                    consoleOutput = chatMessageOutput(cleaned);
+                }
                 if (consoleOutput != null) {
                     synchronized (commandSignal) {
                         lastChatOutputNanos = System.nanoTime();
-                        if (activeCommand != null) {
+                        if (activeCommand != null && (systemChat || activeCommand.collectChat)) {
                             activeCommand.lines.add(consoleOutput);
                             activeCommand.lastOutputNanos = System.nanoTime();
                         }
@@ -314,7 +319,8 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         synchronized (commandLock) {
             try {
                 if (!commands.isEmpty()) {
-                    output = executeCommandsInternal(commands, READY_COMMANDS_TIMEOUT_MILLIS, false);
+                    output = executeCommandsInternal(commands, READY_COMMANDS_TIMEOUT_MILLIS,
+                            false, false);
                 }
             } catch (IOException ignored) {
                 // 进程正在退出或输入流关闭时由 monitor 的退出路径统一报告。
@@ -356,6 +362,31 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         return output.startsWith(" ") ? output.substring(1) : output;
     }
 
+    /**
+     * 提取聊天广播的正文：去掉时间戳/线程前缀以及离线/未签名聊天前的
+     * {@code [Not Secure]} 标记，保留 {@code <玩家> 消息} 或 {@code [实体显示名] 消息} 结构。
+     */
+    private static String chatMessageOutput(String line) {
+        String text = line.strip();
+        int marker = text.lastIndexOf("]: ");
+        if (marker >= 0) {
+            text = text.substring(marker + 3).strip();
+        }
+        if (text.startsWith("System chat:")) {
+            return null;
+        }
+        if (text.startsWith("[Not Secure] ")) {
+            text = text.substring("[Not Secure] ".length());
+        }
+        if (text.startsWith("<") && text.indexOf("> ", 1) > 0) {
+            return text;
+        }
+        if (text.startsWith("[") && text.indexOf("] ", 1) > 0) {
+            return text;
+        }
+        return null;
+    }
+
     private static String normalizeCommand(String command) {
         if (command == null) {
             throw new IllegalArgumentException("command must not be null");
@@ -389,12 +420,26 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
 
     private MinecraftServerCommandOutput executeInternal(String normalized, long timeoutMillis,
                                                           boolean requireRunning) throws IOException {
-        return executeCommandsInternal(List.of(normalized), timeoutMillis, requireRunning);
+        return executeCommandsInternal(List.of(normalized), timeoutMillis, requireRunning, false);
+    }
+
+    @Override
+    public MinecraftServerCommandOutput executeWithChat(List<String> commands, long timeoutMillis)
+            throws IOException {
+        if (commands == null || commands.isEmpty()) {
+            throw new IllegalArgumentException("commands must not be empty");
+        }
+        List<String> normalized = new ArrayList<>();
+        for (String command : commands) {
+            normalized.add(normalizeCommand(command));
+        }
+        return executeCommandsInternal(normalized, timeoutMillis, true, true);
     }
 
     private MinecraftServerCommandOutput executeCommandsInternal(List<String> normalizedCommands,
                                                                  long timeoutMillis,
-                                                                 boolean requireRunning) throws IOException {
+                                                                 boolean requireRunning,
+                                                                 boolean collectChat) throws IOException {
         if (normalizedCommands == null || normalizedCommands.isEmpty()) {
             throw new IllegalArgumentException("commands must not be empty");
         }
@@ -414,6 +459,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                 }
             }
             CommandExchange exchange = new CommandExchange();
+            exchange.collectChat = collectChat;
             synchronized (commandSignal) {
                 activeCommand = exchange;
                 exchange.lastOutputNanos = System.nanoTime();
