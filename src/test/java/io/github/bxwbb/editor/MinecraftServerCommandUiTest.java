@@ -2,6 +2,8 @@ package io.github.bxwbb.editor;
 
 import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.server.MinecraftClientLaunch;
+import io.github.bxwbb.server.MinecraftServerSettings;
 import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.GameContext;
@@ -18,6 +20,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -32,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class MinecraftServerCommandUiTest {
     private static final String USAGE =
-            "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard)";
+            "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard) | mts -j \"<player>\" (join_client)";
     private static final String ENTITY_QUERY = "execute as @e run data get entity @s";
     private static final String PLAYER_UUID_QUERY = "execute as @a run data get entity @s UUID";
     private static final String PLAYER_ENTITY = """
@@ -667,6 +670,12 @@ class MinecraftServerCommandUiTest {
                 "mts -u extra",
                 "mts -ue extra",
                 "mts -us extra",
+                "mts -j",
+                "mts -j BXWBB",
+                "mts -j \"BX\"",
+                "mts -j \"\"",
+                "mts -j \"bad name\"",
+                "mts -j \"BXWBB\" extra",
                 "mts -x");
         for (String invocation : invalidInvocations) {
             invokeExtendedCommand(invocation);
@@ -691,6 +700,8 @@ class MinecraftServerCommandUiTest {
         assertEquals("Minecraft server commands are only available in debug mode", session.message());
         invokeExtendedCommand("mts -us");
         assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        invokeExtendedCommand("mts -j \"BXWBB\"");
+        assertEquals("Minecraft server commands are only available in debug mode", session.message());
         assertTrue(server.executedCommands.isEmpty());
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
 
@@ -700,6 +711,8 @@ class MinecraftServerCommandUiTest {
         invokeExtendedCommand("mts -ue");
         assertEquals("Start a debug run before using Minecraft server commands", session.message());
         invokeExtendedCommand("mts -us");
+        assertEquals("Start a debug run before using Minecraft server commands", session.message());
+        invokeExtendedCommand("mts -j \"BXWBB\"");
         assertEquals("Start a debug run before using Minecraft server commands", session.message());
         assertTrue(server.executedCommands.isEmpty());
 
@@ -713,8 +726,60 @@ class MinecraftServerCommandUiTest {
         assertEquals("Minecraft server is still starting", session.message());
         invokeExtendedCommand("mts -us");
         assertEquals("Minecraft server is still starting", session.message());
+        invokeExtendedCommand("mts -j \"BXWBB\"");
+        assertEquals("Minecraft server is still starting", session.message());
         assertTrue(server.executedCommands.isEmpty());
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
+    }
+
+    @Test
+    void joinClientLaunchesWithPlayerNameAndCurrentServerAddress() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("join-client.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+        List<String> names = new ArrayList<>();
+        List<MinecraftServerSettings> settingsSeen = new ArrayList<>();
+        session.setMinecraftClientLauncher((name, settings) -> {
+            names.add(name);
+            settingsSeen.add(settings);
+            return new MinecraftClientLaunch(name, 4242L, "127.0.0.1:25565",
+                    tempDir.resolve("client.log"));
+        });
+
+        invokeExtendedCommand("mts -j \"BXWBB\"");
+
+        pumpUntil(() -> session.message().equals(
+                "Started Minecraft client BXWBB (pid=4242), joining 127.0.0.1:25565"));
+        assertEquals(List.of("BXWBB"), names);
+        assertEquals("127.0.0.1", settingsSeen.getFirst().ip());
+        assertEquals(25565, settingsSeen.getFirst().port());
+        assertTrue(outputText().contains(
+                "Started Minecraft client BXWBB (pid=4242), joining 127.0.0.1:25565"));
+        assertTrue(outputText().contains("log: " + tempDir.resolve("client.log")));
+        assertEquals(DebugState.PAUSED, session.debugSession().getState());
+
+        invokeExtendedCommand("minecraft_test_server -j \"Alex_2\"");
+        pumpUntil(() -> names.size() == 2);
+        assertEquals(List.of("BXWBB", "Alex_2"), names);
+    }
+
+    @Test
+    void joinClientLaunchFailureIsShownInTheDebugOutput() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("join-client-failure.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+        session.setMinecraftClientLauncher((name, settings) -> {
+            throw new IOException("client offline");
+        });
+
+        invokeExtendedCommand("mts -j \"BXWBB\"");
+
+        pumpUntil(() -> session.message()
+                .equals("Minecraft client launch failed: client offline"));
+        assertTrue(outputText().contains("[错误] Minecraft client launch failed: client offline"));
+        assertEquals(DebugState.PAUSED, session.debugSession().getState());
     }
 
     private void startDebugAndPauseAtFirstBreakpoint() throws InterruptedException {

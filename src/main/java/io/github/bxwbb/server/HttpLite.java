@@ -25,7 +25,7 @@ import java.util.Map;
 final class HttpLite {
     private static final int CONNECT_TIMEOUT_MILLIS = 15_000;
     private static final int READ_TIMEOUT_MILLIS = 30_000;
-    private static final String USER_AGENT = "RedTrace/1.2.2 (Minecraft server installer)";
+    private static final String USER_AGENT = "RedTrace/1.2.2 (Minecraft installer)";
 
     private HttpLite() {
     }

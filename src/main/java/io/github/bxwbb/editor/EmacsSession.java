@@ -2,6 +2,9 @@ package io.github.bxwbb.editor;
 
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.server.MinecraftClientLaunch;
+import io.github.bxwbb.server.MinecraftClientLauncher;
+import io.github.bxwbb.server.MinecraftClientProcessLauncher;
 import io.github.bxwbb.server.MinecraftServerCommandOutput;
 import io.github.bxwbb.server.MinecraftServerDownloadTask;
 import io.github.bxwbb.server.MinecraftServerInstaller;
@@ -138,6 +141,11 @@ public final class EmacsSession {
     private MinecraftServerStatus minecraftServerStatus = MinecraftServerStatus.STOPPED;
     private final ConcurrentLinkedQueue<String> minecraftServerNotices = new ConcurrentLinkedQueue<>();
     private MinecraftServerLifecycle serverLifecycle;
+    private MinecraftServerSettings activeMinecraftServerSettings;
+    private MinecraftClientLauncher minecraftClientLauncher;
+    private ExecutorService minecraftClientExecutor;
+    private final ConcurrentLinkedQueue<MinecraftClientOutcome> minecraftClientOutcomes =
+            new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<MinecraftServerCommandResult> minecraftServerCommandResults =
             new ConcurrentLinkedQueue<>();
     /** 服务端输出线程检测到玩家加入；由 UI 线程或模拟线程消费并执行一次全部更新。 */
@@ -185,6 +193,9 @@ public final class EmacsSession {
                                      ServerScoreboardSnapshot scoreboard) {
             this(command, output, error, kind, scoreboard, false);
         }
+    }
+
+    private record MinecraftClientOutcome(String playerName, MinecraftClientLaunch launch, String error) {
     }
 
     private enum ServerSimulationPhase {
@@ -1098,7 +1109,9 @@ public final class EmacsSession {
             lifecycle.setReadyCommands(debugServerReadyCommands());
             lifecycle.setReadyOutputListener(readyListener);
             lifecycle.setOutputListener(this::onMinecraftServerOutputLine);
-            lifecycle.start(applicationDir, MinecraftServerSettings.load(applicationDir));
+            MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
+            activeMinecraftServerSettings = settings;
+            lifecycle.start(applicationDir, settings);
         } catch (IOException | RuntimeException exception) {
             throw new IOException(localizedServerDetail(exception), exception);
         }
@@ -1565,6 +1578,13 @@ public final class EmacsSession {
             refreshMinecraftServerScoreboard();
             return;
         }
+        if (options.startsWith("-j")) {
+            String playerName = parseMinecraftClientPlayerName(options.substring(2));
+            if (playerName != null) {
+                launchMinecraftClient(playerName);
+                return;
+            }
+        }
         if (options.startsWith("-c")) {
             String command = parseMinecraftServerCommandArgument(options.substring(2));
             if (command != null) {
@@ -1581,7 +1601,64 @@ public final class EmacsSession {
 
     private void showMinecraftTestServerUsage() {
         message = EditorLocalization.t(
-                "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard)");
+                "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard) | mts -j \"<player>\" (join_client)");
+    }
+
+    private static String parseMinecraftClientPlayerName(String raw) {
+        String playerName = parseMinecraftServerCommandArgument(raw);
+        if (playerName == null || !playerName.matches("[A-Za-z0-9_]{3,16}")) {
+            return null;
+        }
+        return playerName;
+    }
+
+    private void launchMinecraftClient(String playerName) {
+        if (!canUseMinecraftServerCommand()) {
+            message = minecraftServerCommandUnavailableMessage();
+            return;
+        }
+        MinecraftServerSettings settings = activeMinecraftServerSettings != null
+                ? activeMinecraftServerSettings
+                : MinecraftServerSettings.load(EditorLocalization.applicationDirectory());
+        message = EditorLocalization.t("Starting Minecraft client %s...", playerName);
+        try {
+            minecraftClientExecutor().submit(() -> {
+                try {
+                    MinecraftClientLaunch launch = minecraftClientLauncher().launch(playerName, settings);
+                    minecraftClientOutcomes.add(new MinecraftClientOutcome(playerName, launch, null));
+                } catch (IOException | RuntimeException exception) {
+                    minecraftClientOutcomes.add(
+                            new MinecraftClientOutcome(playerName, null, detailOf(exception)));
+                }
+            });
+        } catch (RuntimeException exception) {
+            message = EditorLocalization.t("Minecraft client launch cannot be started: %s",
+                    detailOf(exception));
+        }
+    }
+
+    private MinecraftClientLauncher minecraftClientLauncher() {
+        if (minecraftClientLauncher == null) {
+            minecraftClientLauncher = new MinecraftClientProcessLauncher(
+                    EditorLocalization.applicationDirectory());
+        }
+        return minecraftClientLauncher;
+    }
+
+    /** 测试替身入口：替换实际安装并启动 Minecraft 客户端的实现。 */
+    void setMinecraftClientLauncher(MinecraftClientLauncher launcher) {
+        this.minecraftClientLauncher = Objects.requireNonNull(launcher, "launcher");
+    }
+
+    private ExecutorService minecraftClientExecutor() {
+        if (minecraftClientExecutor == null) {
+            minecraftClientExecutor = Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "RedTrace-Minecraft-client");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        return minecraftClientExecutor;
     }
 
     /**
@@ -1776,6 +1853,24 @@ public final class EmacsSession {
         return minecraftServerCommandExecutor;
     }
 
+    private void presentMinecraftClientOutcome(MinecraftClientOutcome outcome) {
+        if (outcome.error() != null) {
+            String notice = EditorLocalization.t("Minecraft client launch failed: %s", outcome.error());
+            addDebugOutputLine(FormattedText.plain("[错误] " + notice)
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
+            refreshDebugReport();
+            setMinecraftServerCommandMessage(notice);
+            return;
+        }
+        MinecraftClientLaunch launch = outcome.launch();
+        String notice = EditorLocalization.t("Started Minecraft client %s (pid=%d), joining %s",
+                launch.playerName(), launch.pid(), launch.address());
+        addDebugOutputLine(FormattedText.plain(notice + " | log: " + launch.logFile())
+                .withTimestamp(debugClock.current()));
+        refreshDebugReport();
+        setMinecraftServerCommandMessage(notice);
+    }
+
     private void presentMinecraftServerCommandResult(MinecraftServerCommandResult result) {
         if (result.kind() == MinecraftServerRequestKind.UPDATE_ENTITIES) {
             presentMinecraftServerEntityRefreshResult(result);
@@ -1947,6 +2042,10 @@ public final class EmacsSession {
             }
             presentMinecraftServerCommandResult(result);
         }
+        MinecraftClientOutcome clientOutcome;
+        while ((clientOutcome = minecraftClientOutcomes.poll()) != null) {
+            presentMinecraftClientOutcome(clientOutcome);
+        }
         ServerSimulationOutcome outcome;
         while ((outcome = serverSimulationOutcomes.poll()) != null) {
             presentServerSimulationOutcome(outcome);
@@ -1994,6 +2093,10 @@ public final class EmacsSession {
         if (minecraftServerCommandExecutor != null) {
             minecraftServerCommandExecutor.shutdownNow();
             minecraftServerCommandExecutor = null;
+        }
+        if (minecraftClientExecutor != null) {
+            minecraftClientExecutor.shutdownNow();
+            minecraftClientExecutor = null;
         }
     }
 
