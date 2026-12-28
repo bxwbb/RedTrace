@@ -58,7 +58,7 @@ final class McFunctionHighlighter {
         int[] styles = new int[line.length()];
         if (highlightScoreboardObjectiveAdd(line, styles)) return styles;
         if (highlightScoreboardObjectiveRemove(line, styles)) return styles;
-        if (highlightScoreboardPlayersSet(line, styles)) return styles;
+        if (highlightScoreboardPlayersModify(line, styles)) return styles;
         int length = line.length();
         int index = 0;
         boolean atCommandStart = true;
@@ -1029,8 +1029,8 @@ final class McFunctionHighlighter {
         return index;
     }
 
-    /** `scoreboard players set <targets> <objective> <score>` 的专属着色。 */
-    private static boolean highlightScoreboardPlayersSet(String line, int[] styles) {
+    /** `scoreboard players set|add|remove <targets> <objective> <score>` 的专属着色。 */
+    private static boolean highlightScoreboardPlayersModify(String line, int[] styles) {
         int index = skipSpaces(line, 0);
         int start = index;
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
@@ -1044,12 +1044,15 @@ final class McFunctionHighlighter {
         index = skipSpaces(line, index);
         start = index;
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
-        if (!line.substring(start, index).equals("set")) return false;
-        int setEnd = index;
+        String action = line.substring(start, index);
+        if (!action.equals("set") && !action.equals("add") && !action.equals("remove")) {
+            return false;
+        }
+        int actionEnd = index;
         Arrays.fill(styles, 0, commandEnd, COMMAND);
         Arrays.fill(styles, skipSpaces(line, commandEnd), playersEnd, KEYWORD);
-        Arrays.fill(styles, skipSpaces(line, playersEnd), setEnd, KEYWORD);
-        index = skipSpaces(line, setEnd);
+        Arrays.fill(styles, skipSpaces(line, playersEnd), actionEnd, KEYWORD);
+        index = skipSpaces(line, actionEnd);
         int targetStart = index;
         if (isSelectorStart(line, targetStart)) {
             index = scanSelector(line, targetStart);

@@ -2180,6 +2180,10 @@ public final class FunctionSimulator {
                 throw new CommandExecutionException("scoreboard players " + action + " 需要整数分数");
             }
             int operand = parseScoreInt(args.get(3));
+            if (operand < 0) {
+                throw new CommandExecutionException(
+                        "scoreboard players " + action + " 的分数不能为负数：" + args.get(3));
+            }
             List<String> holders = resolveScoreHolders(args.get(1), call);
             for (String holder : holders) {
                 int current = board.get(holder, objective) == null ? 0 : board.get(holder, objective);

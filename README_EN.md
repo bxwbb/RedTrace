@@ -654,8 +654,21 @@ RedTrace provides an in-memory scoreboard subset:
 - `<objective>` is an existing objective name and supports dotted names such as `vmr.run`
 - `<score>` is a 32-bit integer (`-2147483648..2147483647`); out-of-range/non-integer values or a missing objective produce command errors
 - success returns 1 even when multiple entities are selected
-- highlighting: command blue, `players`/`set` keyword purple, selector targets with teal variables, purple parameter keys and soft green parameter values, literal targets sky blue, `<objective>` sky blue and `<score>` peach
+- highlighting: command blue, `players`/`set`/`add`/`remove` keyword purple, selector targets with teal variables, purple parameter keys and soft green parameter values, literal targets sky blue, `<objective>` sky blue and `<score>` peach
 - Singular `<target>` commands (currently the holder parameters of `get` and `operation`) accept exactly one score holder; `*` is invalid there and multiple selector matches are rejected
+
+### `scoreboard players add`
+
+```text
+scoreboard players add <targets> <objective> <score>
+```
+
+- Adds `<score>` to each target holder's score in `<objective>`; a holder with no score for that objective starts from `0`
+- `<score>` must be a non-negative 32-bit integer (`0..2147483647`); a negative value produces a command error and creates or changes no score
+- `<targets>` accepts selectors, player names/UUIDs, `#` fake-player names and `*`; `<objective>` must already exist
+- The sum is clamped to the 32-bit signed range (values above `2147483647` are stored as the maximum); success returns `1`
+- `remove` uses the same syntax and non-negative restriction, subtracting from the current score (treated as `0` when missing); negative values also error
+- Highlighting matches `set`: `players`/`add`/`remove` are purple keywords, selector targets use selector colors, literal targets and `<objective>` are sky blue, and `<score>` is peach
 
 ### `scoreboard objectives remove`
 
@@ -831,7 +844,7 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 .\gradlew.bat ciTest
 ```
 
-`test` and `ciTest` both run the complete suite: all 63 test classes and 459 tests. The 12 formerly excluded historical UI test classes (45 cases) have been updated to current editor and debugger behavior and are back in the full gate.
+`test` and `ciTest` both run the complete suite: all 63 test classes and 460 tests. The 12 formerly excluded historical UI test classes (45 cases) have been updated to current editor and debugger behavior and are back in the full gate.
 
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
@@ -839,6 +852,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Refined `scoreboard players add`/`remove`: `add` starts from `0` for holders without a score and clamps the result to the 32-bit range; negative values are now rejected as command errors per Java Edition rules instead of acting as reverse arithmetic, and create/change no scores. `add`/`remove` now get the same target/objective/score highlighting as `set`. Added regression tests for missing scores, zero values, positive additions, upper-bound clamping and negative rejection.
 - Added external data-pack predicate support for `execute if/unless predicate <namespace:path>`: files are loaded from `data/<namespace>/predicate/<path>.json` (legacy `predicates/` is also supported) and cached; both the JSON `condition` field and the inline `type` field work, with nested subpredicates recognizing both. Paths may contain dots and numeric segments (for example `luisb1202:random2.5`); missing or invalid files produce command errors. External predicates are integrated with step previews and on-demand scoreboard synchronization in `ScoreboardReadDetector`. Predicate IDs use the function hyperlink style and support `C-c g` jumps and hover previews, and trailing numeric path segments are no longer miscolored as numbers. Added external-predicate execution, preview, sync-detection, highlighting and hyperlink regression tests.
 - Implemented full target support for `execute store result|success score <targets> <objective>`: targets may be target selectors, player/offline-player names, UUIDs, `#` fake players, or `*` (all tracked holders). Selectors are evaluated in the execution context at the `store` subcommand and can write multiple holders; the objective must already exist. Fixed nested execute commands such as `execute as @s run execute store result score @s mobhpmax run data get entity @s Health` being rejected, and added dedicated highlighting for `store result|success score`. Added selector, UUID, `*`, dotted-objective and nested-execute regression tests.
 - Implemented the Java Edition `gamemode` target-selector argument: supports `gamemode=survival|creative|adventure|spectator` and negation, repeated conditions must all match, and matching reads `playerGameType` from player NBT (missing defaults to survival); non-player targets are always filtered out. Selector highlighting now uses three colors: base variables such as `@e` teal, parameter keys purple and parameter values soft green, while `type=#...` entity type tags keep the bright cyan underlined link style. Added selector matching, command-integration, nested selector-argument and renderer regression tests.

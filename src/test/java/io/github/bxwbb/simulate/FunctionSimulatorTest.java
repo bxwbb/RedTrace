@@ -1425,7 +1425,7 @@ class FunctionSimulatorTest {
         Run run = run("""
                 scoreboard objectives add pts dummy
                 scoreboard players set Alice pts 10
-                scoreboard players add Alice pts -3
+                scoreboard players remove Alice pts 3
                 data modify storage t:d n set value 5
                 execute store result score Bob pts run data get storage t:d n
                 execute if score Alice pts > Bob pts run say greater
@@ -1446,6 +1446,38 @@ class FunctionSimulatorTest {
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
         assertTrue(run.recorder().data.stream().anyMatch(line -> line.contains("scoreboard Alice pts=12")),
                 run.recorder().data.toString());
+    }
+
+    @Test
+    void scoreboardPlayersAddStartsAtZeroRejectsNegativeAndClampsAtMax() throws IOException {
+        Run run = run("""
+                scoreboard objectives add pts dummy
+                scoreboard players add New pts 5
+                scoreboard players add Zero pts 0
+                scoreboard players add Max pts 2147483646
+                scoreboard players add Max pts 10
+                scoreboard players set Neg pts -2147483648
+                scoreboard players add Neg pts 1
+                scoreboard players add @a pts 3
+                scoreboard players add Bad pts -1
+                scoreboard players remove BadRemove pts -2147483648
+                scoreboard players add After pts 4
+                """);
+        Scoreboard board = run.context().scoreboard();
+        assertEquals(5, board.get("New", "pts"), "没有分数时应从 0 开始增加");
+        assertEquals(0, board.get("Zero", "pts"));
+        assertEquals(Integer.MAX_VALUE, board.get("Max", "pts"), "增加结果应限制在 32 位上限");
+        assertEquals(Integer.MIN_VALUE + 1, board.get("Neg", "pts"));
+        assertEquals(3, board.get("00000001-0000-0002-0000-000300000004", "pts"));
+        assertNull(board.get("Bad", "pts"), "负数 add 不应修改或创建分数");
+        assertNull(board.get("BadRemove", "pts"), "负数 remove 不应修改或创建分数");
+        assertEquals(4, board.get("After", "pts"));
+        assertEquals(2, run.recorder().errors.size(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(0).contains("add 的分数不能为负数"),
+                run.recorder().errors.get(0));
+        assertTrue(run.recorder().errors.get(1).contains("remove 的分数不能为负数"),
+                run.recorder().errors.get(1));
+        assertEquals(2, run.simulator().getFailedCommandCount());
     }
 
     @Test

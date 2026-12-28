@@ -207,7 +207,7 @@ class McFunctionHighlighterTest {
     }
 
     @Test
-    void highlightsScoreboardPlayersSetForms() {
+    void highlightsScoreboardPlayersSetAddAndRemoveForms() {
         String line = "scoreboard players set @a[type=player] vmr.run -12";
         int[] styles = McFunctionHighlighter.highlight(line);
         assertStyle(styles, line, "scoreboard", 0, McFunctionHighlighter.COMMAND);
@@ -224,6 +224,23 @@ class McFunctionHighlighterTest {
         String literal = "scoreboard players set Alex points 42";
         assertStyle(McFunctionHighlighter.highlight(literal), literal, "Alex", 0,
                 McFunctionHighlighter.OBJECTIVE);
+
+        String add = "scoreboard players add @a[type=player] vmr.run 12";
+        int[] addStyles = McFunctionHighlighter.highlight(add);
+        assertStyle(addStyles, add, "add", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(addStyles, add, "@a", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(addStyles, add, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(addStyles, add, "player", add.indexOf("type=player") + 5,
+                McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(addStyles, add, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(addStyles, add, "12", 0, McFunctionHighlighter.NUMBER);
+
+        String remove = "scoreboard players remove Alex points 2";
+        int[] removeStyles = McFunctionHighlighter.highlight(remove);
+        assertStyle(removeStyles, remove, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(removeStyles, remove, "Alex", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(removeStyles, remove, "points", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(removeStyles, remove, "2", 0, McFunctionHighlighter.NUMBER);
     }
 
     private static void assertStyle(int[] styles, String line, String token, int fromIndex, int expected) {
