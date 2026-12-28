@@ -1341,13 +1341,7 @@ public final class FunctionSimulator {
     private int summonEntity(String entityType, double x, double y, double z,
                              NbtCompound nbt, String nbtText) {
         String query = summonServerQuery(entityType, x, y, z);
-        Optional<List<String>> initialFeedback;
-        try {
-            initialFeedback = serverCommandMirror.execute(query);
-        } catch (IOException exception) {
-            throw new CommandExecutionException(EditorLocalization.t(
-                    "Failed to sync command to Minecraft server: %s", messageOf(exception)));
-        }
+        Optional<List<String>> initialFeedback = executeSummonServerCommand(query);
         NbtCompound entity;
         if (initialFeedback.isPresent()) {
             entity = parseSummonedEntity(initialFeedback.get(), entityType);
@@ -1356,23 +1350,7 @@ public final class FunctionSimulator {
                 throw new CommandExecutionException("服务端返回的新实体缺少 UUID：" + entity.toSnbt());
             }
             if (nbt != null) {
-                try {
-                    serverCommandMirror.mirror("data merge entity " + uuid + " " + nbtText);
-                } catch (IOException exception) {
-                    throw new CommandExecutionException(EditorLocalization.t(
-                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
-                }
-                Optional<List<String>> finalFeedback;
-                try {
-                    finalFeedback = serverCommandMirror.execute("data get entity " + uuid);
-                } catch (IOException exception) {
-                    throw new CommandExecutionException(EditorLocalization.t(
-                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
-                }
-                if (finalFeedback.isEmpty()) {
-                    throw new CommandExecutionException("Minecraft server command execution is unavailable");
-                }
-                entity = parseSummonedEntity(finalFeedback.get(), entityType);
+                entity = mergeSummonNbtAndReadEntity(uuid, nbtText, x, z, entityType);
             }
         } else {
             entity = localSummonedEntity(entityType, x, y, z);
@@ -1390,17 +1368,146 @@ public final class FunctionSimulator {
         return entities.size() - 1;
     }
 
-    private String summonServerQuery(String entityType, double x, double y, double z) {
-        String dimension = ReferencedBlock.normalizeDimension(source.dimension());
-        StringBuilder command = new StringBuilder("execute");
-        if (!ReferencedBlock.DEFAULT_DIMENSION.equals(dimension)) {
-            command.append(" in ").append(dimension);
+    /**
+     * 按 UUID 应用 summon 的 NBT 并回读最终实体。若生成位置所在区块尚未加载，服务端会返回
+     * No entity was found；此时通过 forceload query 确认区块没有被其他来源强制加载后，
+     * 临时 forceload add，重新应用 NBT 并回读，最后恢复为未强制加载。
+     */
+    private NbtCompound mergeSummonNbtAndReadEntity(UUID uuid, String nbtText,
+                                                     double x, double z, String entityType) {
+        String mergeCommand = "data merge entity " + uuid + " " + nbtText;
+        sendSummonServerCommand(mergeCommand);
+        Optional<List<String>> finalFeedback = executeSummonServerCommand("data get entity " + uuid);
+        if (finalFeedback.isEmpty()) {
+            throw new CommandExecutionException("Minecraft server command execution is unavailable");
         }
+        List<String> feedback = finalFeedback.get();
+        if (entityNotFound(feedback)) {
+            int blockX = summonBlockCoordinate(x);
+            int blockZ = summonBlockCoordinate(z);
+            Boolean forceLoaded = summonChunkForceLoaded(blockX, blockZ);
+            if (Boolean.FALSE.equals(forceLoaded)) {
+                boolean addedForceLoad = false;
+                try {
+                    executeSummonServerCommand(summonDimensionCommand(
+                            "forceload add " + blockX + " " + blockZ));
+                    addedForceLoad = true;
+                    // 区块加载前发送的 data merge 因找不到实体而失效；等实体重新可读取后必须重新应用。
+                    boolean accessible = false;
+                    for (int attempt = 0; attempt < 10; attempt++) {
+                        finalFeedback = executeSummonServerCommand("data get entity " + uuid);
+                        if (finalFeedback.isEmpty()) {
+                            throw new CommandExecutionException(
+                                    "Minecraft server command execution is unavailable");
+                        }
+                        feedback = finalFeedback.get();
+                        if (containsEntityData(feedback)) {
+                            accessible = true;
+                            break;
+                        }
+                    }
+                    if (accessible) {
+                        sendSummonServerCommand(mergeCommand);
+                        finalFeedback = executeSummonServerCommand("data get entity " + uuid);
+                        if (finalFeedback.isEmpty()) {
+                            throw new CommandExecutionException(
+                                    "Minecraft server command execution is unavailable");
+                        }
+                        feedback = finalFeedback.get();
+                    }
+                } finally {
+                    if (addedForceLoad) {
+                        try {
+                            serverCommandMirror.mirror(summonDimensionCommand(
+                                    "forceload remove " + blockX + " " + blockZ));
+                        } catch (IOException ignored) {
+                            // 清理失败不应覆盖已经取得的结果或原始错误。
+                        }
+                    }
+                }
+            }
+        }
+        return parseSummonedEntity(feedback, entityType);
+    }
+
+    private void sendSummonServerCommand(String command) {
+        try {
+            serverCommandMirror.mirror(command);
+        } catch (IOException exception) {
+            throw new CommandExecutionException(EditorLocalization.t(
+                    "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+        }
+    }
+
+    private Optional<List<String>> executeSummonServerCommand(String command) {
+        try {
+            return serverCommandMirror.execute(command);
+        } catch (IOException exception) {
+            throw new CommandExecutionException(EditorLocalization.t(
+                    "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+        }
+    }
+
+    private Boolean summonChunkForceLoaded(int blockX, int blockZ) {
+        Optional<List<String>> feedback = executeSummonServerCommand(
+                summonDimensionCommand("forceload query " + blockX + " " + blockZ));
+        if (feedback.isEmpty()) {
+            return null;
+        }
+        for (String line : feedback.get()) {
+            String lower = line.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("not marked for force loading")) {
+                return false;
+            }
+            if (lower.contains("marked for force loading")) {
+                return true;
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsEntityData(List<String> feedback) {
+        for (String line : feedback) {
+            if (line.contains(ENTITY_DATA_MARKER)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean entityNotFound(List<String> feedback) {
+        for (String line : feedback) {
+            if (line.toLowerCase(java.util.Locale.ROOT).contains(SERVER_ENTITY_NOT_FOUND)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int summonBlockCoordinate(double value) {
+        if (!Double.isFinite(value)) {
+            throw new CommandExecutionException("无法为无效坐标加载区块：" + value);
+        }
+        double floor = Math.floor(value);
+        if (floor < Integer.MIN_VALUE || floor > Integer.MAX_VALUE) {
+            throw new CommandExecutionException("无法为越界坐标加载区块：" + value);
+        }
+        return (int) floor;
+    }
+
+    private String summonServerQuery(String entityType, double x, double y, double z) {
+        StringBuilder command = new StringBuilder(summonDimensionCommand("execute"));
         return command.append(" positioned ").append(coordinateText(x))
                 .append(' ').append(coordinateText(y))
                 .append(' ').append(coordinateText(z))
                 .append(" summon ").append(entityType)
                 .append(" run data get entity @s").toString();
+    }
+
+    private String summonDimensionCommand(String command) {
+        String dimension = ReferencedBlock.normalizeDimension(source.dimension());
+        return ReferencedBlock.DEFAULT_DIMENSION.equals(dimension)
+                ? command : "execute in " + dimension + " run " + command;
     }
 
     private static String normalizedEntityType(String id) {

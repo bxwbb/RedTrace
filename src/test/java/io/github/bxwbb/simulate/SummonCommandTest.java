@@ -226,6 +226,114 @@ class SummonCommandTest {
     }
 
     @Test
+    void summonTemporarilyForceLoadsAnUnloadedChunkThenReappliesNbt() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        String serverUuid = uuid(21, 22, 23, 24);
+        String query = "execute positioned 100000 100 100000 summon minecraft:acacia_boat"
+                + " run data get entity @s";
+        String initial = entityData("Acacia Boat",
+                "{Motion: [0.0d, 0.0d, 0.0d], Pos: [100000.5d, 100.0d, 100000.5d], "
+                        + "UUID: [I; 21, 22, 23, 24], Rotation: [0.0f, 0.0f]}");
+        String finalEntity = entityData("\"Probe\"",
+                "{Motion: [0.0d, 0.0d, 0.0d], CustomName: '\"Probe\"', NoAI: 1b, "
+                        + "Pos: [100000.5d, 100.0d, 100000.5d], UUID: [I; 21, 22, 23, 24], "
+                        + "Rotation: [0.0f, 0.0f]}");
+        List<String> executed = new ArrayList<>();
+        List<String> mirrored = new ArrayList<>();
+        boolean[] forceLoaded = {false};
+        ServerCommandMirror server = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+                mirrored.add(command);
+            }
+
+            @Override
+            public Optional<List<String>> execute(String command) {
+                executed.add(command);
+                if (command.equals(query)) return Optional.of(List.of(initial));
+                if (command.equals("forceload add 100000 100000")) {
+                    forceLoaded[0] = true;
+                    return Optional.of(List.of(
+                            "Marked chunk [6250, 6250] in minecraft:overworld to be force loaded"));
+                }
+                if (command.equals("forceload query 100000 100000")) {
+                    return Optional.of(List.of("Chunk at [6250, 6250] in minecraft:overworld "
+                            + "is not marked for force loading"));
+                }
+                if (command.equals("data get entity " + serverUuid)) {
+                    return Optional.of(forceLoaded[0]
+                            ? List.of(finalEntity) : List.of("No entity was found"));
+                }
+                return Optional.of(List.of());
+            }
+        };
+
+        Run run = run(context, "summon minecraft:acacia_boat 100000 100 100000"
+                + " {CustomName:'\"Probe\"',NoAI:1b}\n", server);
+
+        assertEquals(List.of(), run.recorder().errors);
+        assertTrue(run.recorder().results.getFirst().success());
+        assertEquals(List.of(query, "data get entity " + serverUuid,
+                "forceload query 100000 100000", "forceload add 100000 100000",
+                "data get entity " + serverUuid, "data get entity " + serverUuid), executed);
+        assertEquals(List.of(
+                "data merge entity " + serverUuid + " {CustomName:'\"Probe\"',NoAI:1b}",
+                "data merge entity " + serverUuid + " {CustomName:'\"Probe\"',NoAI:1b}",
+                "forceload remove 100000 100000"), mirrored);
+        NbtCompound boat = context.entities().getFirst();
+        assertEquals("minecraft:acacia_boat", ((NbtString) boat.get("id")).value());
+        assertEquals("\"Probe\"", ((NbtString) boat.get("CustomName")).value());
+        assertEquals(new NbtByte((byte) 1), boat.get("NoAI"));
+    }
+
+    @Test
+    void summonDoesNotRemoveAChunkThatWasAlreadyForceLoaded() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        String serverUuid = uuid(25, 26, 27, 28);
+        String query = "execute positioned 100000 100 100000 summon minecraft:acacia_boat"
+                + " run data get entity @s";
+        List<String> executed = new ArrayList<>();
+        List<String> mirrored = new ArrayList<>();
+        ServerCommandMirror server = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+                mirrored.add(command);
+            }
+
+            @Override
+            public Optional<List<String>> execute(String command) {
+                executed.add(command);
+                if (command.equals(query)) {
+                    return Optional.of(List.of(entityData("Acacia Boat",
+                            "{Motion: [0.0d, 0.0d, 0.0d], Pos: [100000.5d, 100.0d, 100000.5d], "
+                                    + "UUID: [I; 25, 26, 27, 28], Rotation: [0.0f, 0.0f]}")));
+                }
+                if (command.equals("forceload query 100000 100000")) {
+                    return Optional.of(List.of("Chunk at [6250, 6250] in minecraft:overworld "
+                            + "is marked for force loading"));
+                }
+                if (command.equals("data get entity " + serverUuid)) {
+                    return Optional.of(List.of("No entity was found"));
+                }
+                return Optional.of(List.of());
+            }
+        };
+
+        Run run = run(context, "summon minecraft:acacia_boat 100000 100 100000"
+                + " {CustomName:'\"Probe\"',NoAI:1b}\n", server);
+
+        assertFalse(run.recorder().results.getFirst().success());
+        assertTrue(run.recorder().errors.getFirst().contains("No entity was found"),
+                run.recorder().errors.toString());
+        assertEquals(List.of(query, "data get entity " + serverUuid,
+                "forceload query 100000 100000"), executed);
+        assertEquals(List.of("data merge entity " + serverUuid
+                + " {CustomName:'\"Probe\"',NoAI:1b}"), mirrored,
+                "已经由其他来源强制加载的区块不应被临时加载后又取消加载");
+        assertEquals(0, context.entities().size());
+    }
+
+    @Test
     void executeSummonSpawnsAtExecutionPositionAndSwitchesExecutor() throws IOException {
         MinecraftContext context = new MinecraftContext();
         String serverUuid = uuid(5, 6, 7, 8);
