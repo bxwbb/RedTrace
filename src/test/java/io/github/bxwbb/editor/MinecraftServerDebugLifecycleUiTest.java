@@ -503,6 +503,37 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
+    void debugExecuteRunMirrorsAsAtContextToServer() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.readyOutputLines = List.of(
+                    "Pig has the following entity data: {id:\"minecraft:pig\","
+                            + "Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}",
+                    "Steve has the following entity data: {id:\"minecraft:player\","
+                            + "Pos:[10.0d,64.0d,10.0d],UUID:[I;1,2,3,4]}");
+            Path file = write("mirror-execute-context.mcfunction",
+                    "execute as @e at @s run say hi\n");
+            EmacsSession session = session(file, server);
+
+            press(session, 'c', 'd');
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null);
+
+            assertEquals(List.of(
+                    "execute as 00000005-0000-0006-0000-000700000008"
+                            + " at 00000005-0000-0006-0000-000700000008 run say hi",
+                    "execute as 00000001-0000-0002-0000-000300000004"
+                            + " at 00000001-0000-0002-0000-000300000004 run say hi"),
+                    server.sentCommands);
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
     void debugTellrawSendsToServerAndLogsFormattedSimulatedTextAtInfoLevel() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {

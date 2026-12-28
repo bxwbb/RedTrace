@@ -91,6 +91,12 @@ public final class FunctionSimulator {
     private int commandForkLimit = Integer.MAX_VALUE;
     /** 当前命令执行来源：默认世界原点、无执行实体；execute as/at/positioned 会派生新来源。 */
     private TargetSelector.Source source = TargetSelector.Source.ORIGIN;
+    /** 当前 execute 命令的执行上下文深度；大于 0 时镜像叶子命令需要补回 as/at/positioned。 */
+    private int executeContextDepth;
+    /** 当前 execute 上下文中最近一次 at 提供的坐标实体下标；-1 表示没有。 */
+    private int executeAtEntityIndex = -1;
+    /** 当前 execute 上下文的坐标是否被 positioned 覆盖，而不是直接使用 at 实体的位置。 */
+    private boolean executePositionOverridden;
 
     private volatile long executedCommands;
     private volatile long failedCommands;
@@ -355,7 +361,8 @@ public final class FunctionSimulator {
                 String tagName = tagName(operation);
                 String serverCommand = originalCommandText(call.command(), command);
                 try {
-                    Optional<List<String>> serverOutput = serverCommandMirror.execute(serverCommand);
+                    Optional<List<String>> serverOutput = serverCommandMirror.execute(
+                            mirroredServerCommand(serverCommand));
                     if (serverOutput.isPresent()) {
                         return executeServerTagRemove(operation, tagName, call);
                     }
@@ -370,7 +377,8 @@ public final class FunctionSimulator {
             if (objectiveName != null) {
                 String serverCommand = originalCommandText(call.command(), command);
                 try {
-                    Optional<List<String>> serverOutput = serverCommandMirror.execute(serverCommand);
+                    Optional<List<String>> serverOutput = serverCommandMirror.execute(
+                            mirroredServerCommand(serverCommand));
                     if (serverOutput.isPresent()) {
                         return removeLocalScoreboardObjective(objectiveName);
                     }
@@ -384,7 +392,7 @@ public final class FunctionSimulator {
             // tellraw 没有需要回读的服务端结果；先按顺序发送完整命令，再用本地模拟结果输出格式化日志。
             String serverCommand = originalCommandText(call.command(), command);
             try {
-                serverCommandMirror.mirror(serverCommand);
+                serverCommandMirror.mirror(mirroredServerCommand(serverCommand));
             } catch (IOException exception) {
                 return CommandResult.failure(EditorLocalization.t(
                         "Failed to sync command to Minecraft server: %s", messageOf(exception)));
@@ -395,13 +403,62 @@ public final class FunctionSimulator {
         if (result.success() && result.error() == null
                 && !isCommandContainer(command)) {
             try {
-                serverCommandMirror.mirror(originalCommandText(call.command(), command));
+                serverCommandMirror.mirror(
+                        mirroredServerCommand(originalCommandText(call.command(), command)));
             } catch (IOException exception) {
                 return CommandResult.failure(EditorLocalization.t(
                         "Failed to sync command to Minecraft server: %s", messageOf(exception)));
             }
         }
         return result;
+    }
+
+    /**
+     * 为 execute ... run 中的叶子命令补回当前执行上下文：执行者 UUID、at 提供的坐标实体 UUID，
+     * 以及在 at 之后由 positioned 覆盖时的最终绝对坐标。顶层普通命令与不在 execute 上下文中的
+     * 函数命令保持原样发送。
+     */
+    private String mirroredServerCommand(String command) {
+        if (executeContextDepth <= 0) {
+            return command;
+        }
+        List<NbtCompound> entities = context.entities();
+        StringBuilder prefix = new StringBuilder("execute");
+        String executor = entityTarget(source.executorIndex(), entities);
+        if (executor != null) {
+            prefix.append(" as ").append(executor);
+        }
+        String atTarget = entityTarget(executeAtEntityIndex, entities);
+        if (atTarget != null) {
+            prefix.append(" at ").append(atTarget);
+        }
+        boolean positioned = executePositionOverridden
+                || (executeAtEntityIndex >= 0 && atTarget == null);
+        if (positioned) {
+            prefix.append(" positioned ").append(coordinateText(source.x()))
+                    .append(' ').append(coordinateText(source.y()))
+                    .append(' ').append(coordinateText(source.z()));
+        }
+        if (prefix.length() == "execute".length()) {
+            return command;
+        }
+        return prefix.append(" run ").append(command).toString();
+    }
+
+    /** 返回可作为单个实体目标写入服务端命令的 UUID；实体不存在或缺少 UUID 时返回 null。 */
+    private static String entityTarget(int index, List<NbtCompound> entities) {
+        if (index < 0 || index >= entities.size()) {
+            return null;
+        }
+        UUID uuid = entityUuid(entities.get(index));
+        return uuid == null ? null : uuid.toString();
+    }
+
+    private static String coordinateText(double value) {
+        if (!Double.isFinite(value)) {
+            return Double.toString(value);
+        }
+        return macroDecimalText(BigDecimal.valueOf(value));
     }
 
     /** execute/function/return 只调度或包装内层命令；内层真正执行到的命令由 executeCommand 各自镜像。 */
@@ -1842,9 +1899,30 @@ public final class FunctionSimulator {
         return executeParsed(parsed, nextDepth);
     }
 
-    /** execute 两阶段语义：先为所有上下文处理完子命令和条件/store，再执行 run/stores。 */
+    /**
+     * execute 两阶段语义：先为所有上下文处理完子命令和条件/store，再执行 run/stores。
+     * execute 命令执行期间（包括 if/unless function 条件中的命令与 run 调用的函数体）
+     * 镜像叶子命令时需要保留 as/at/positioned 上下文，结束后恢复外层上下文。
+     */
     private CommandResult executeExecute(McFunctionParser.Com_executeContext execute, CommandCall call) {
         TargetSelector.Source initialSource = source;
+        int initialAtEntityIndex = executeAtEntityIndex;
+        boolean initialPositionOverridden = executePositionOverridden;
+        int previousExecuteContextDepth = executeContextDepth;
+        executeContextDepth++;
+        try {
+            return executeExecuteInContext(execute, call, initialSource);
+        } finally {
+            source = initialSource;
+            executeAtEntityIndex = initialAtEntityIndex;
+            executePositionOverridden = initialPositionOverridden;
+            executeContextDepth = previousExecuteContextDepth;
+        }
+    }
+
+    private CommandResult executeExecuteInContext(McFunctionParser.Com_executeContext execute,
+                                                   CommandCall call,
+                                                   TargetSelector.Source initialSource) {
         List<ExecutePlan> plans = new ArrayList<>();
         List<DeferredAsTrace> deferredAs = new ArrayList<>();
         try {
@@ -1865,6 +1943,8 @@ public final class FunctionSimulator {
                         continue;
                     }
                     source = plan.source();
+                    executeAtEntityIndex = plan.atEntityIndex();
+                    executePositionOverridden = plan.positionOverridden();
                     activeTraceNodes = plan.traceNodes();
                     McFunctionParser.FinalConditionContext finalCondition = execute.finalCondition();
                     ConditionResult outcome = evaluateTerminalConditionForTrace(finalCondition.terminalCondition(), call,
@@ -1901,6 +1981,8 @@ public final class FunctionSimulator {
                     continue;
                 }
                 source = plan.source();
+                executeAtEntityIndex = plan.atEntityIndex();
+                executePositionOverridden = plan.positionOverridden();
                 CommandResult inner;
                 ReturnSignal returnSignal = null;
                 List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
@@ -1942,7 +2024,8 @@ public final class FunctionSimulator {
     }
 
     private record ExecutePlan(TargetSelector.Source source, List<StoreOperation> stores,
-                               CommandResult immediateResult, List<ExecuteTrace> traceNodes) {
+                               CommandResult immediateResult, List<ExecuteTrace> traceNodes,
+                               int atEntityIndex, boolean positionOverridden) {
     }
 
     /**
@@ -1961,7 +2044,7 @@ public final class FunctionSimulator {
                 if (!holds) {
                     emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
                     plans.add(new ExecutePlan(source, List.of(), CommandResult.conditionFalse(),
-                            activeTraceNodes));
+                            activeTraceNodes, executeAtEntityIndex, executePositionOverridden));
                     return;
                 }
             } else if (part.KW_STORE() != null) {
@@ -1985,6 +2068,8 @@ public final class FunctionSimulator {
                     throw warning;
                 }
                 TargetSelector.Source previousSource = source;
+                int previousAtEntityIndex = executeAtEntityIndex;
+                boolean previousPositionOverridden = executePositionOverridden;
                 if (at) {
                     emitExecuteTrace(ExecuteTrace.leaf("at 子命令：" + raw
                             + "，匹配 " + targets.size() + " 个实体"));
@@ -1993,10 +2078,14 @@ public final class FunctionSimulator {
                             consumeCommandFork();
                             double[] position = TargetSelector.position(target.entity());
                             source = previousSource.withPosition(position[0], position[1], position[2]);
+                            executeAtEntityIndex = target.index();
+                            executePositionOverridden = false;
                             planExecute(execute, i + 1, new ArrayList<>(stores), plans, call, deferredAs);
                         }
                     } finally {
                         source = previousSource;
+                        executeAtEntityIndex = previousAtEntityIndex;
+                        executePositionOverridden = previousPositionOverridden;
                     }
                     return;
                 }
@@ -2023,6 +2112,8 @@ public final class FunctionSimulator {
                     }
                 } finally {
                     source = previousSource;
+                    executeAtEntityIndex = previousAtEntityIndex;
+                    executePositionOverridden = previousPositionOverridden;
                 }
                 return;
             } else if (part.KW_POSITIONED() != null) {
@@ -2031,12 +2122,14 @@ public final class FunctionSimulator {
                 double y = resolveCoordinate(coordinates.get(1), source.y());
                 double z = resolveCoordinate(coordinates.get(2), source.z());
                 source = source.withPosition(x, y, z);
+                executePositionOverridden = true;
                 emitExecuteTrace(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
             } else {
                 throw new CommandExecutionException("不支持的 execute 子命令：" + part.getText());
             }
         }
-        plans.add(new ExecutePlan(source, List.copyOf(stores), null, activeTraceNodes));
+        plans.add(new ExecutePlan(source, List.copyOf(stores), null, activeTraceNodes,
+                executeAtEntityIndex, executePositionOverridden));
     }
 
     private record AsTraceBranch(TargetSelector.Target target, List<ExecuteTrace> traceNodes) {

@@ -1404,6 +1404,76 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void executeRunMirrorPreservesExecutorAtAndPositionedContext() throws IOException {
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String playerUuid = "00000001-0000-0002-0000-000300000004";
+        Path file = Files.createTempFile(tempDir, "mirror-execute-context-", ".mcfunction");
+        Files.writeString(file, """
+                execute as @e at @s run say hi
+                execute as @e[type=minecraft:pig] at @p run say nearest
+                execute as @e[type=minecraft:pig] positioned 1 2 3 run say moved
+                execute as @e[type=minecraft:cow] run say nobody
+                say top
+                """, StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:pig\",Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}"),
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[10.0d,64.0d,10.0d],UUID:[I;1,2,3,4]}")));
+        List<String> mirrored = new ArrayList<>();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null,
+                SimulationListener.NOOP, SimulationOptions.defaults(), mirrored::add);
+
+        simulator.run();
+
+        assertEquals(List.of(
+                "execute as " + pigUuid + " at " + pigUuid + " run say hi",
+                "execute as " + playerUuid + " at " + playerUuid + " run say hi",
+                "execute as " + pigUuid + " at " + playerUuid + " run say nearest",
+                "execute as " + pigUuid + " positioned 1 2 3 run say moved",
+                "say top"), mirrored);
+    }
+
+    @Test
+    void executeRunMirrorKeepsContextInsideFunctionsAndFunctionConditions() throws IOException {
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String playerUuid = "00000001-0000-0002-0000-000300000004";
+        Path pack = tempDir.resolve("mirror-context-pack");
+        writeFunction(pack, "demo:inner", """
+                say inside
+                execute run say nested
+                """);
+        writeFunction(pack, "demo:check", """
+                say checking
+                return 1
+                """);
+        Path main = writeFunction(pack, "demo:main", """
+                execute as @e[type=minecraft:pig] at @p positioned 1 2 3 run function demo:inner
+                execute as @e[type=minecraft:pig] if function demo:check run say passed
+                """);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:pig\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}"),
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}")));
+        List<String> mirrored = new ArrayList<>();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, null,
+                SimulationListener.NOOP, SimulationOptions.defaults(), mirrored::add);
+
+        simulator.run();
+
+        assertEquals(List.of(
+                "execute as " + pigUuid + " at " + playerUuid
+                        + " positioned 1 2 3 run say inside",
+                "execute as " + pigUuid + " at " + playerUuid
+                        + " positioned 1 2 3 run say nested",
+                "execute as " + pigUuid + " run say checking",
+                "execute as " + pigUuid + " run say passed"), mirrored);
+    }
+
+    @Test
     void numericProviderInsideExecuteRunHasRecursiveCalculationTree() throws IOException {
         Run run = run("""
                 data modify storage t:d n set value 4
