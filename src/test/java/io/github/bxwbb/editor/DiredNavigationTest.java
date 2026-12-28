@@ -59,6 +59,13 @@ class DiredNavigationTest {
         text.codePoints().forEach(codePoint -> session.handleKey(KeyEvent.character(codePoint)));
     }
 
+    private static void clearMinibuffer(EmacsSession session) {
+        session.handleKey(KeyEvent.ctrl('a'));
+        while (!session.minibuffer().isEmpty()) {
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DELETE));
+        }
+    }
+
     @Test
     void directoryBufferRendersAsDiredAndEnterOpensDirectoryAndFiles() throws IOException {
         EmacsSession session = sessionForDirectory(work);
@@ -127,6 +134,7 @@ class DiredNavigationTest {
         EmacsSession session = new EmacsSession(EditorBuffer.scratch(), completer);
         session.resize(24, 80);
         press(session, 'x', 'f');
+        clearMinibuffer(session);
         type(session, work.toString());
         session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
         assertTrue(session.buffer().isDirectoryListing());
@@ -135,6 +143,7 @@ class DiredNavigationTest {
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
 
         press(session, 'x', 'f');
+        clearMinibuffer(session);
         String root = work.toString();
         char separator = File.separatorChar;
         type(session, root + separator + "sr");

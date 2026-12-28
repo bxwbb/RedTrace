@@ -65,6 +65,14 @@ class FindFileCompletionTest {
 
     private static void findFile(EmacsSession session) {
         press(session, 'x', 'f');
+        clearMinibuffer(session);
+    }
+
+    private static void clearMinibuffer(EmacsSession session) {
+        session.handleKey(KeyEvent.ctrl('a'));
+        while (!session.minibuffer().isEmpty()) {
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DELETE));
+        }
     }
 
     @Test

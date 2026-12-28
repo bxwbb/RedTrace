@@ -1,14 +1,20 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtInt;
 import io.github.bxwbb.storage.NbtStorage;
 import io.github.bxwbb.simulate.Scoreboard;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,6 +22,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DebugStorageTreeTest {
+
+    @TempDir
+    Path tempDir;
+
+    private EditorLocalization.Snapshot localizationSnapshot;
+
+    @BeforeEach
+    void setUp() {
+        localizationSnapshot = EditorLocalization.snapshot();
+        EditorLocalization.initialize(tempDir, Locale.SIMPLIFIED_CHINESE);
+    }
+
+    @AfterEach
+    void tearDown() {
+        EditorLocalization.restore(localizationSnapshot);
+    }
 
     private static List<String> labels(DebugStorageTree tree, Set<String> expanded) {
         return tree.visibleRows(expanded).stream().map(DebugStorageTree.Row::label).toList();

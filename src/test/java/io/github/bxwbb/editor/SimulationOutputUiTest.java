@@ -118,10 +118,10 @@ class SimulationOutputUiTest {
 
         Screen screen = EmacsRenderer.render(session, 24, 80);
         String modeLines = screen.plainLine(22);
-        assertTrue(modeLines.contains("*RedTrace Output*"), modeLines);
+        assertTrue(modeLines.contains("*RedTrace Output"), modeLines);
         assertEquals('│', screen.plainLine(0).charAt(39));
         assertEquals(1, screen.cursorRow(), "屏幕光标仍在左侧源窗口");
-        assertEquals(EmacsRenderer.breakpointGutterWidth(), screen.cursorColumn());
+        assertEquals(EmacsRenderer.totalGutterWidth(origin), screen.cursorColumn());
         Screen wide = EmacsRenderer.render(session, 24, 120);
         String wideModeLines = wide.plainLine(22);
         assertEquals('│', wideModeLines.charAt(59));

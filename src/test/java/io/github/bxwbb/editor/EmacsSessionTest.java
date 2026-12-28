@@ -40,6 +40,13 @@ class EmacsSessionTest {
         text.codePoints().forEach(codePoint -> session.handleKey(KeyEvent.character(codePoint)));
     }
 
+    private static void clearMinibuffer(EmacsSession session) {
+        session.handleKey(KeyEvent.ctrl('a'));
+        while (!session.minibuffer().isEmpty()) {
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DELETE));
+        }
+    }
+
     @Test
     void basicCharacterLineAndBufferMovementMatchesEmacsConventions() throws IOException {
         Path file = file("nav.txt", "abcdefghij\nabc\nabcdefghij\nlast");
@@ -183,6 +190,7 @@ class EmacsSessionTest {
         press(session, 'x', 'f');
         assertEquals(EmacsSession.InputMode.MINIBUFFER, session.mode());
         assertEquals("Find file: ", session.prompt());
+        clearMinibuffer(session);
         type(session, "abc");
         assertEquals("abc", session.minibuffer());
         session.handleKey(KeyEvent.ctrl('b'));
@@ -199,6 +207,7 @@ class EmacsSessionTest {
         assertEquals("first.txt", session.buffer().displayName());
 
         press(session, 'x', 'f');
+        clearMinibuffer(session);
         type(session, second.toString());
         session.handleKey(KeyEvent.special(KeyEvent.Kind.BACKSPACE));
         type(session, second.toString().substring(second.toString().length() - 1));
@@ -210,6 +219,7 @@ class EmacsSessionTest {
         assertTrue(session.message().startsWith("Opened "));
 
         press(session, 'x', 'f');
+        clearMinibuffer(session);
         type(session, tempDir.resolve("does-not-exist.txt").toString());
         session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());

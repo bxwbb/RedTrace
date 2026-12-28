@@ -127,6 +127,12 @@ class EmacsTerminalIntegrationTest {
         text.chars().forEach(keys::feed);
     }
 
+    private static void clearMinibuffer(QueueReader keys) {
+        for (int i = 0; i < 200; i++) {
+            keys.feed(127);
+        }
+    }
+
     @Test
     void rendersFullScreenAndQuitsOnCtrlXCtrlCFromXtermByteStream() throws Exception {
         Path file = tempDir.resolve("demo.mcfunction");
@@ -182,6 +188,7 @@ class EmacsTerminalIntegrationTest {
 
         // C-x C-f，输入唯一前缀 alpha.，TAB 补全，RET 打开，最后 C-x C-c 退出。
         keys.feed(24, 6);
+        clearMinibuffer(keys);
         feedAscii(keys, work.toString() + File.separator + "alpha.");
         keys.feed(9);
         keys.feed(13);
@@ -248,6 +255,7 @@ class EmacsTerminalIntegrationTest {
 
         // C-x C-f 打开目录；C-n 选 src/，Enter 进入；C-n 选 child.mcfunction，Enter 打开；最后退出。
         keys.feed(24, 6);
+        clearMinibuffer(keys);
         feedAscii(keys, work.toString());
         keys.feed(13, 14, 13, 14, 13, 24, 3);
 

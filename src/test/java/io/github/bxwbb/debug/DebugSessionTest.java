@@ -52,6 +52,13 @@ class DebugSessionTest {
         }
     }
 
+    /** 调试聊天事件现在包含时间戳和 [Unknow] 前缀，旧断言只比较消息正文。 */
+    private static String chatText(DebugEvent.Chat event) {
+        String message = event.message();
+        int sender = message.indexOf("[Unknow] ");
+        return sender < 0 ? message : message.substring(sender + "[Unknow] ".length());
+    }
+
     private Path write(String name, String content) throws IOException {
         Path file = tempDir.resolve(name);
         Files.createDirectories(file.getParent());
@@ -118,7 +125,7 @@ class DebugSessionTest {
             assertTrue(session.getFailure().isEmpty());
             assertFalse(session.isCancelled());
             assertEquals(List.of("first", "done"), log.ofType(DebugEvent.Chat.class).stream()
-                    .map(DebugEvent.Chat::message).toList());
+                    .map(DebugSessionTest::chatText).toList());
             assertEquals(3, log.ofType(DebugEvent.Command.class).size());
             assertEquals(1, log.ofType(DebugEvent.Resumed.class).size());
             assertEquals(DebugEvent.Terminated.class, log.events.getLast().getClass());
@@ -269,7 +276,7 @@ class DebugSessionTest {
                             ResumeMode.STEP_OUT, ResumeMode.STEP_OVER),
                     log.ofType(DebugEvent.Resumed.class).stream().map(DebugEvent.Resumed::mode).toList());
             assertEquals(List.of("two-1", "two-2", "main-end"),
-                    log.ofType(DebugEvent.Chat.class).stream().map(DebugEvent.Chat::message).toList());
+                    log.ofType(DebugEvent.Chat.class).stream().map(DebugSessionTest::chatText).toList());
         }
     }
 
@@ -332,7 +339,7 @@ class DebugSessionTest {
             awaitEnd(session);
             assertTrue(session.getFinalResult().orElseThrow().success());
             assertEquals(List.of("after"), log.ofType(DebugEvent.Chat.class).stream()
-                    .map(DebugEvent.Chat::message).toList());
+                    .map(DebugSessionTest::chatText).toList());
             int errorIndex = indexOf(log.events, DebugEvent.Error.class);
             int stopIndex = indexOf(log.events, DebugEvent.Stopped.class);
             assertTrue(errorIndex >= 0 && stopIndex > errorIndex);
@@ -570,7 +577,7 @@ class DebugSessionTest {
             assertEquals("function demo:lib/helper", caller.command());
             assertEquals(Set.of(StopReason.BREAKPOINT), caller.reasons());
             List<String> chatsCaller = log.ofType(DebugEvent.Chat.class).stream()
-                    .map(DebugEvent.Chat::message).toList();
+                    .map(DebugSessionTest::chatText).toList();
             assertTrue(chatsCaller.contains("before"), () -> "chats=" + chatsCaller);
             assertFalse(chatsCaller.contains("helper one"),
                     "断点在函数调用行时，后置暂停模式也必须先停在该行执行前");
@@ -582,14 +589,14 @@ class DebugSessionTest {
             assertEquals("say helper one", inner.command());
             assertEquals(Set.of(StopReason.BREAKPOINT), inner.reasons());
             List<String> chatsInner = log.ofType(DebugEvent.Chat.class).stream()
-                    .map(DebugEvent.Chat::message).toList();
+                    .map(DebugSessionTest::chatText).toList();
             assertTrue(chatsInner.containsAll(List.of("before", "helper one")), () -> "chats=" + chatsInner);
             assertFalse(chatsInner.contains("helper two"));
 
             session.resume();
             awaitEnd(session);
             List<String> chatsFinal = log.ofType(DebugEvent.Chat.class).stream()
-                    .map(DebugEvent.Chat::message).toList();
+                    .map(DebugSessionTest::chatText).toList();
             assertTrue(chatsFinal.contains("helper two"), () -> "chats=" + chatsFinal);
             assertTrue(chatsFinal.contains("after"), () -> "chats=" + chatsFinal);
         }

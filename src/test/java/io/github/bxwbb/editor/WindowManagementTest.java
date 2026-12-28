@@ -78,7 +78,7 @@ class WindowManagementTest {
         assertEquals("─".repeat(80), split.plainLine(11), "上下窗口之间应有一整行制表符横线");
         assertTrue(split.plainLine(23).startsWith("Split below: new window selected"), split.plainLine(23));
         assertEquals(12, split.cursorRow());
-        assertEquals(EmacsRenderer.breakpointGutterWidth(), split.cursorColumn());
+        assertEquals(EmacsRenderer.totalGutterWidth(session.selectedWindow()), split.cursorColumn());
 
         session.handleKey(KeyEvent.ctrl('n'));
         type(session, "X");
@@ -134,7 +134,8 @@ class WindowManagementTest {
         assertTrue(rawModes.contains(EmacsRenderer.RESET + EmacsRenderer.INACTIVE_MODE_LINE_STYLE));
         assertTrue(rawModes.contains(EmacsRenderer.RESET + EmacsRenderer.REVERSE_VIDEO));
         assertEquals(0, screen.cursorRow());
-        assertEquals(40, screen.cursorColumn(), "光标属于右侧选中窗口");
+        assertEquals(40 + EmacsRenderer.totalGutterWidth(right), screen.cursorColumn(),
+                "光标属于右侧选中窗口");
         assertEquals('│', screen.plainLine(0).charAt(39), "左右窗口之间应有竖线");
         assertEquals('│', screen.plainLine(22).charAt(39), "竖线应穿过两个窗口 mode line 所在行");
         assertTrue(screen.lines().get(0).contains(EmacsRenderer.SEPARATOR_STYLE));
@@ -147,7 +148,7 @@ class WindowManagementTest {
         assertEquals(0, left.charOffset());
         Screen moved = EmacsRenderer.render(session, 24, 80);
         assertEquals(1, moved.cursorRow());
-        assertEquals(41, moved.cursorColumn());
+        assertEquals(41 + EmacsRenderer.totalGutterWidth(right), moved.cursorColumn());
     }
 
     @Test
@@ -431,14 +432,14 @@ class WindowManagementTest {
         assertEquals(41, right.viewportColumns());
         Screen widened = EmacsRenderer.render(session, 24, 80);
         assertEquals('│', widened.plainLine(0).charAt(38));
-        assertEquals(39, widened.cursorColumn());
+        assertEquals(39 + EmacsRenderer.totalGutterWidth(right), widened.cursorColumn());
 
         ctrlX(session, '{');
         assertEquals(39, left.viewportColumns());
         assertEquals(40, right.viewportColumns());
         Screen restored = EmacsRenderer.render(session, 24, 80);
         assertEquals('│', restored.plainLine(0).charAt(39));
-        assertEquals(40, restored.cursorColumn());
+        assertEquals(40 + EmacsRenderer.totalGutterWidth(right), restored.cursorColumn());
 
         int guard = 0;
         while (session.shrinkWindowWidth() && guard++ < 60) {
@@ -449,7 +450,7 @@ class WindowManagementTest {
         assertEquals(67, left.viewportColumns());
         Screen minimum = EmacsRenderer.render(session, 24, 80);
         assertEquals('│', minimum.plainLine(0).charAt(67));
-        assertEquals(68, minimum.cursorColumn());
+        assertEquals(68 + EmacsRenderer.totalGutterWidth(right), minimum.cursorColumn());
 
         assertTrue(session.enlargeWindowWidth());
         assertEquals(66, left.viewportColumns());

@@ -88,31 +88,16 @@ tasks.test {
     }
 }
 
-// CI/release gate: the maintained regression suite. The excluded classes are
-// historical UI tests with stale expectations (old gutter/find-file/debug layout);
-// they remain runnable with the ordinary `test` task until cleaned up.
+// CI/release gate: runs the complete regression suite, including the formerly
+// excluded historical UI tests that have now been updated to current behavior.
 tasks.register<Test>("ciTest") {
     group = "verification"
-    description = "Runs the maintained regression suite used by CI and release gating."
+    description = "Runs the complete regression suite used by CI and release gating."
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform()
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-    }
-    filter {
-        excludeTestsMatching("io.github.bxwbb.editor.DebugRunUiTest")
-        excludeTestsMatching("io.github.bxwbb.editor.DebugStorageTreeTest")
-        excludeTestsMatching("io.github.bxwbb.editor.FindFileCompletionTest")
-        excludeTestsMatching("io.github.bxwbb.editor.WindowManagementTest")
-        excludeTestsMatching("io.github.bxwbb.editor.SyntaxHighlightingRendererTest")
-        excludeTestsMatching("io.github.bxwbb.editor.BreakpointEmacsTest")
-        excludeTestsMatching("io.github.bxwbb.editor.EmacsRendererTest")
-        excludeTestsMatching("io.github.bxwbb.editor.EmacsTerminalIntegrationTest")
-        excludeTestsMatching("io.github.bxwbb.editor.EmacsSessionTest")
-        excludeTestsMatching("io.github.bxwbb.editor.DiredNavigationTest")
-        excludeTestsMatching("io.github.bxwbb.editor.SimulationOutputUiTest")
-        excludeTestsMatching("io.github.bxwbb.debug.DebugSessionTest")
     }
 }

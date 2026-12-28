@@ -31,17 +31,26 @@ class SyntaxHighlightingRendererTest {
         return file;
     }
 
+    private static String linePrefix(EmacsSession session, int line) {
+        EditorWindow window = session.selectedWindow();
+        int marker = window.buffer().isMcFunction() ? EmacsRenderer.breakpointGutterWidth() : 0;
+        int numberWidth = EmacsRenderer.totalGutterWidth(window) - marker;
+        int number = line == window.lineIndex ? line + 1 : Math.abs(line - window.lineIndex);
+        String text = Integer.toString(number);
+        return " ".repeat(Math.max(0, numberWidth - 1 - text.length())) + text + " "
+                + " ".repeat(marker);
+    }
+
     @Test
     void mcfunctionRowsAreStyledButTextAndCursorPositionsStayIdentical() throws IOException {
         String line = "execute if data storage t:d n run say \"hello\" # tail";
         Path file = write("colored.mcfunction", line + "\n# just a comment\nsay hello\n");
         EmacsSession session = new EmacsSession(EditorBuffer.open(file));
         Screen screen = EmacsRenderer.render(session, 8, 100);
-        int gutter = EmacsRenderer.breakpointGutterWidth();
-        String gutterPrefix = " ".repeat(gutter);
+        int gutter = EmacsRenderer.totalGutterWidth(session.selectedWindow());
 
         String raw0 = screen.lines().getFirst();
-        assertEquals(gutterPrefix + line, screen.plainLine(0).stripTrailing());
+        assertEquals(linePrefix(session, 0) + line, screen.plainLine(0).stripTrailing());
         assertTrue(raw0.contains(COMMAND + "execute"), raw0);
         assertTrue(raw0.contains(KEYWORD + "if"), raw0);
         assertTrue(raw0.contains(KEYWORD + "run"), raw0);
@@ -54,10 +63,10 @@ class SyntaxHighlightingRendererTest {
         assertEquals(100, screen.plainLine(0).length());
 
         String raw1 = screen.lines().get(1);
-        assertEquals(gutterPrefix + "# just a comment", screen.plainLine(1).stripTrailing());
+        assertEquals(linePrefix(session, 1) + "# just a comment", screen.plainLine(1).stripTrailing());
         assertTrue(raw1.contains(COMMENT + "# just a comment"));
         String raw2 = screen.lines().get(2);
-        assertEquals(gutterPrefix + "say hello", screen.plainLine(2).stripTrailing());
+        assertEquals(linePrefix(session, 2) + "say hello", screen.plainLine(2).stripTrailing());
         assertTrue(raw2.contains(COMMAND + "say\u001b[0m" + STRING + " hello"));
 
         // mode line 左端的模式徽标以及 echo area 不应被语法高亮逻辑污染。
@@ -75,8 +84,14 @@ class SyntaxHighlightingRendererTest {
         Path txt = write("notes.txt", line + "\n");
         EmacsSession textSession = new EmacsSession(EditorBuffer.open(txt));
         Screen textScreen = EmacsRenderer.render(textSession, 6, 100);
-        assertFalse(textScreen.lines().getFirst().contains("\u001b["), textScreen.lines().getFirst());
-        assertEquals(line, textScreen.plainLine(0).stripTrailing());
+        String textRaw = textScreen.lines().getFirst();
+        assertFalse(textRaw.contains(COMMAND), textRaw);
+        assertFalse(textRaw.contains(KEYWORD), textRaw);
+        assertFalse(textRaw.contains(STRING), textRaw);
+        assertFalse(textRaw.contains(NUMBER), textRaw);
+        assertFalse(textRaw.contains(COMMENT), textRaw);
+        assertFalse(textRaw.contains(MACRO), textRaw);
+        assertEquals(linePrefix(textSession, 0) + line, textScreen.plainLine(0).stripTrailing());
 
         write("listing/script.mcfunction", "say hi\n");
         write("listing/readme.txt", "text\n");
@@ -109,23 +124,36 @@ class SyntaxHighlightingRendererTest {
     }
 
     @Test
-    void highlightedTextSurvivesHorizontalScrolling() throws IOException {
+    void highlightedTextSurvivesSoftWrap() throws IOException {
         String line = "execute if data storage t:d very_long_resource_path_that_forces_scroll run say \"hello\"";
         Path file = write("scroll.mcfunction", line + "\n");
         EmacsSession session = new EmacsSession(EditorBuffer.open(file));
-        session.resize(6, 24);
+        session.resize(10, 24);
         session.moveEndOfLine();
-        Screen screen = EmacsRenderer.render(session, 6, 24);
+        Screen screen = EmacsRenderer.render(session, 10, 24);
 
-        assertTrue(session.leftColumn() > 0);
-        String raw = screen.lines().getFirst();
-        int gutter = EmacsRenderer.breakpointGutterWidth();
-        String expectedPlain = DisplayWidth.renderRange(line, session.leftColumn(),
-                session.viewportColumns());
-        assertEquals(" ".repeat(gutter) + expectedPlain, screen.plainLine(0));
-        assertTrue(raw.contains("\u001b["), "滚动后可见的 say/字符串仍应有样式");
-        assertTrue(raw.contains(STRING + "\"hello\"") || raw.contains(STRING + "\"hell"),
-                "滚动窗口应保留字符串高亮：" + raw);
-        assertEquals(gutter + session.visualColumn() - session.leftColumn(), screen.cursorColumn());
+        int gutter = EmacsRenderer.totalGutterWidth(session.selectedWindow());
+        String joined = "";
+        String raw = "";
+        int wrappedRows = EmacsRenderer.wrappedRowCount(session.selectedWindow(), 0);
+        for (int row = 0; row < wrappedRows; row++) {
+            String plainRow = screen.plainLine(row);
+            assertEquals(24, plainRow.length());
+            if (row == 0) {
+                assertTrue(plainRow.startsWith(linePrefix(session, 0)), plainRow);
+            } else {
+                assertTrue(plainRow.substring(0, gutter).isBlank(), plainRow);
+            }
+            joined += plainRow.substring(gutter).stripTrailing();
+            raw += screen.lines().get(row);
+        }
+        assertEquals(line, joined, "软换行展开后应还原整行文本");
+        assertTrue(raw.contains(STRING + "\"hello"),
+                "软换行后字符串高亮应保留：" + raw);
+        int firstStringStyle = raw.indexOf(STRING);
+        assertTrue(raw.indexOf(STRING, firstStringStyle + 1) > 0,
+                "字符串被软换行拆开后两段仍应保留高亮：" + raw);
+        assertTrue(screen.cursorRow() > 0, "光标应落在换行后的视觉行");
+        assertTrue(screen.cursorColumn() >= gutter && screen.cursorColumn() < 24);
     }
 }

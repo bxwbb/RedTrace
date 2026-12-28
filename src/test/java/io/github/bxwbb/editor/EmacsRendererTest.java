@@ -23,19 +23,36 @@ class EmacsRendererTest {
         return file;
     }
 
+    private static String linePrefix(EmacsSession session, int line) {
+        EditorWindow window = session.selectedWindow();
+        int marker = window.buffer().isMcFunction() ? EmacsRenderer.breakpointGutterWidth() : 0;
+        int numberWidth = EmacsRenderer.totalGutterWidth(window) - marker;
+        int number = line == window.lineIndex ? line + 1 : Math.abs(line - window.lineIndex);
+        String text = Integer.toString(number);
+        return " ".repeat(Math.max(0, numberWidth - 1 - text.length())) + text + " "
+                + " ".repeat(marker);
+    }
+
+    private static void clearMinibuffer(EmacsSession session) {
+        session.handleKey(KeyEvent.ctrl('a'));
+        while (!session.minibuffer().isEmpty()) {
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DELETE));
+        }
+    }
+
     @Test
     void rendersSingleTextWindowModeLineAndEchoArea() throws IOException {
         Path file = file("demo.mcfunction", "say hi\nsecond line\nthird\n");
         EmacsSession session = new EmacsSession(EditorBuffer.open(file));
         Screen screen = EmacsRenderer.render(session, 8, 80);
-        int gutter = EmacsRenderer.breakpointGutterWidth();
-        String gutterPrefix = " ".repeat(gutter);
+        int gutter = EmacsRenderer.totalGutterWidth(session.selectedWindow());
 
         assertEquals(8, screen.lines().size());
-        assertEquals(gutterPrefix + "say hi", screen.plainLine(0).stripTrailing());
-        assertEquals(gutterPrefix + "second line", screen.plainLine(1).stripTrailing());
-        assertEquals(gutterPrefix + "third", screen.plainLine(2).stripTrailing());
-        assertEquals("", screen.plainLine(3).strip());
+        assertEquals(linePrefix(session, 0) + "say hi", screen.plainLine(0).stripTrailing());
+        assertEquals(linePrefix(session, 1) + "second line", screen.plainLine(1).stripTrailing());
+        assertEquals(linePrefix(session, 2) + "third", screen.plainLine(2).stripTrailing());
+        // 文件末尾换行产生的空逻辑行仍带行号栏。
+        assertEquals(linePrefix(session, 3).stripTrailing(), screen.plainLine(3).stripTrailing());
         assertEquals(80, screen.plainLine(0).length());
         assertEquals(80, screen.plainLine(4).length());
 
@@ -93,6 +110,7 @@ class EmacsRendererTest {
         screen(session, 8, 40);
 
         session.handleKey(KeyEvent.ctrl('f'));
+        clearMinibuffer(session);
         Screen emptyPrompt = EmacsRenderer.render(session, 8, 40);
         assertEquals(7, emptyPrompt.cursorRow());
         assertEquals("Find file:", emptyPrompt.plainLine(7).stripTrailing());
@@ -122,10 +140,12 @@ class EmacsRendererTest {
         EmacsSession session = new EmacsSession(EditorBuffer.open(file));
         Screen screen = EmacsRenderer.render(session, 6, 30);
 
-        assertEquals("^[[31mred" + " ".repeat(7) + "你", screen.plainLine(0).stripTrailing());
+        assertEquals(linePrefix(session, 0) + "^[[31mred" + " ".repeat(7) + "你",
+                screen.plainLine(0).stripTrailing());
         assertFalse(screen.plainLine(0).contains("\u001b"));
-        assertTrue(screen.plainLine(0).startsWith("^[[31mred"));
-        assertFalse(screen.lines().get(0).contains("\u001b"));
+        assertTrue(screen.plainLine(0).startsWith(linePrefix(session, 0) + "^[[31mred"));
+        // 当前行号本身带样式；文件内容里的 ESC 必须变成可见的 ^[，不能原样进入终端序列。
+        assertFalse(screen.lines().get(0).contains("\u001b[31m"));
     }
 
     private static void screen(EmacsSession session, int rows, int columns) {

@@ -446,7 +446,8 @@ private static int lineNumberFieldWidth(EditorWindow window) {
     /** 某逻辑源码行在软换行后占用的基础视觉行数（不含调试摘要/树）。 */
     static int wrappedRowCount(EditorWindow window, int lineIndex) {
         if (window.buffer.isWelcome() || window.buffer.isMenu()) return 1;
-        int textColumns = Math.max(1, window.viewportColumns - totalGutterWidth(window));
+        // viewportColumns 已扣除 .mcfunction 的断点/标记栏，这里只需再扣除行号栏。
+        int textColumns = Math.max(1, window.viewportColumns - lineNumberFieldWidth(window));
         return wrapSegments(window.buffer.line(lineIndex), textColumns).size();
     }
 
