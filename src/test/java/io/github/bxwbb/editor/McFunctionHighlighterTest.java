@@ -660,4 +660,26 @@ class McFunctionHighlighterTest {
         assertStyle(macroStyles, macroTarget, "$(objective)", 0, McFunctionHighlighter.MACRO);
         assertStyle(macroStyles, macroTarget, "say", 0, McFunctionHighlighter.COMMAND);
     }
+
+    @Test
+    void highlightsExternalPredicateIdsAsLinksWithoutSplittingNumericPathSegments() {
+        String line = "execute if predicate luisb1202:random2.5 run say ok";
+        int[] styles = McFunctionHighlighter.highlight(line);
+
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "if", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "predicate", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "luisb1202:random2.5", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertEquals(McFunctionHighlighter.FUNCTION_NAME,
+                styles[line.indexOf("random2.5") + "random2.5".length() - 1],
+                "谓词 id 末尾的 5 属于 id，不应被当作数字");
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+
+        String inline = "execute unless predicate {type:\"random_chance\",chance:0.5} run say never";
+        int[] inlineStyles = McFunctionHighlighter.highlight(inline);
+        assertStyle(inlineStyles, inline, "predicate", 0, McFunctionHighlighter.KEYWORD);
+        assertEquals(McFunctionHighlighter.NUMBER, inlineStyles[inline.indexOf("0.5")],
+                "内联谓词中的小数仍按数字着色");
+    }
 }

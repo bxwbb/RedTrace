@@ -173,6 +173,15 @@ public final class FunctionSimulator {
         return repository.packRoot();
     }
 
+    /** 读取数据包谓词文件；找不到或文件无效时抛出命令执行错误。 */
+    public NbtTag resolvePredicate(String id) {
+        try {
+            return repository.loadPredicate(id);
+        } catch (IOException exception) {
+            throw new CommandExecutionException("无法读取谓词 " + id + "：" + messageOf(exception));
+        }
+    }
+
     private ParsedFunction prepare(LoadedFunction function, NbtCompound macroArguments) {
         String content = function.content();
         if (!hasMacroLines(content)) {
@@ -314,7 +323,7 @@ public final class FunctionSimulator {
                 ReturnSignal returned = null;
                 try {
                     syncExternalStateBeforeCommand();
-                    if (ScoreboardReadDetector.readsScoreboard(line.command())) {
+                    if (ScoreboardReadDetector.readsScoreboard(line.command(), this::resolvePredicate)) {
                         syncScoreboardBeforeCommand();
                     }
                     result = executeCommand(line.command(), call);
@@ -2893,7 +2902,7 @@ public final class FunctionSimulator {
         if (condition.KW_FUNCTION() == null && condition.terminalCondition() != null
                 && condition.terminalCondition().KW_PREDICATE() != null) {
             PredicateEvaluator.PredicateTrace evaluated = PredicateEvaluator.evaluateDetailed(
-                    SnbtParser.build(condition.terminalCondition().snbt()), context.storage(), context.scoreboard());
+                    resolvePredicate(condition.terminalCondition()), context.storage(), context.scoreboard());
             outcome = new ConditionResult(evaluated.passed(), evaluated.passed() ? 1 : 0);
             details.add(evaluated.trace());
         } else if (condition.KW_FUNCTION() == null && condition.terminalCondition() != null) {
@@ -2919,7 +2928,7 @@ public final class FunctionSimulator {
         ConditionResult outcome;
         if (condition.KW_PREDICATE() != null) {
             PredicateEvaluator.PredicateTrace evaluated = PredicateEvaluator.evaluateDetailed(
-                    SnbtParser.build(condition.snbt()), context.storage(), context.scoreboard());
+                    resolvePredicate(condition), context.storage(), context.scoreboard());
             outcome = new ConditionResult(evaluated.passed(), evaluated.passed() ? 1 : 0);
             details.add(evaluated.trace());
         } else {
@@ -2957,6 +2966,14 @@ public final class FunctionSimulator {
         emitExecuteTrace(new ExecuteTrace((unless ? "unless" : "if") + " 子命令："
                 + (holds ? "通过" : "不通过"), details));
         return outcome;
+    }
+
+    /** 解析谓词参数：namespace:path 读取数据包文件，其余按内联谓词 SNBT 解析。 */
+    private NbtTag resolvePredicate(McFunctionParser.TerminalConditionContext condition) {
+        if (condition.predicateId() != null) {
+            return resolvePredicate(condition.predicateId().getText());
+        }
+        return SnbtParser.build(condition.snbt());
     }
 
     private ConditionResult evaluateCondition(McFunctionParser.ConditionContext condition, CommandCall call) {
@@ -3008,7 +3025,7 @@ public final class FunctionSimulator {
             return new ConditionResult(matched, matched ? 1 : 0);
         }
         if (condition.KW_PREDICATE() != null) {
-            boolean matched = PredicateEvaluator.evaluate(SnbtParser.build(condition.snbt()),
+            boolean matched = PredicateEvaluator.evaluate(resolvePredicate(condition),
                     context.storage(), context.scoreboard());
             return new ConditionResult(matched, matched ? 1 : 0);
         }

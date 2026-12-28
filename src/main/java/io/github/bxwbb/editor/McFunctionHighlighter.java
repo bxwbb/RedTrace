@@ -47,6 +47,8 @@ final class McFunctionHighlighter {
             "#[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+");
     private static final Pattern DATA_COMMAND = Pattern.compile(
             "\\bdata\\s+(get|remove|merge|modify|storage)\\b");
+    private static final Pattern PREDICATE_ID = Pattern.compile(
+            "[A-Za-z0-9_.-]+:[A-Za-z0-9_./+-]+");
 
     private McFunctionHighlighter() {
     }
@@ -270,6 +272,8 @@ final class McFunctionHighlighter {
                         index = highlightCoordinates(line, styles, index);
                     } else if (word.equals("store") && inExecute && !afterRun) {
                         index = highlightExecuteStoreScore(line, styles, index);
+                    } else if (word.equals("predicate") && inExecute && !afterRun) {
+                        index = highlightPredicateArgument(line, styles, index);
                     }
                 }
                 continue;
@@ -938,6 +942,19 @@ final class McFunctionHighlighter {
         int end = start;
         while (end < line.length() && !Character.isWhitespace(line.charAt(end))) end++;
         Arrays.fill(styles, start, end, OBJECTIVE);
+        return end;
+    }
+
+    /** `execute if/unless predicate <namespace:path>` 的外部谓词 ID 使用超链接样式。 */
+    private static int highlightPredicateArgument(String line, int[] styles, int afterPredicate) {
+        int start = skipSpaces(line, afterPredicate);
+        if (start >= line.length()) return afterPredicate;
+        int end = start;
+        while (end < line.length() && !Character.isWhitespace(line.charAt(end))) end++;
+        if (!PREDICATE_ID.matcher(line.substring(start, end)).matches()) {
+            return afterPredicate;
+        }
+        Arrays.fill(styles, start, end, FUNCTION_NAME);
         return end;
     }
 

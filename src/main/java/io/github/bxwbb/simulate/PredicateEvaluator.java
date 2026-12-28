@@ -122,7 +122,7 @@ public final class PredicateEvaluator {
             throw new CommandExecutionException("谓词必须是 true/false 或带 type 的复合标签，实际为 "
                     + predicate.toSnbt());
         }
-        String type = requireString(compound, "type");
+        String type = requirePredicateType(compound);
         int separator = type.indexOf(':');
         if (separator >= 0) {
             type = type.substring(separator + 1);
@@ -275,6 +275,18 @@ public final class PredicateEvaluator {
         return string.value();
     }
 
+    /** 数据包谓词 JSON 使用 condition 字段，RedTrace 内联谓词使用 type 字段。 */
+    private static String requirePredicateType(NbtCompound compound) {
+        NbtTag tag = compound.get("type");
+        if (tag == null) {
+            tag = compound.get("condition");
+        }
+        if (!(tag instanceof NbtString string)) {
+            throw new CommandExecutionException("谓词需要字符串字段 type 或 condition");
+        }
+        return string.value();
+    }
+
     private static boolean matchesIntegerTest(int value, NbtTag test, NbtStorage storage) {
         if (test instanceof NbtCompound range && (range.contains("min") || range.contains("max"))) {
             if (range.get("min") != null && value < NumericProviderEvaluator.integer(range.get("min"), storage)) {
@@ -299,6 +311,9 @@ public final class PredicateEvaluator {
             return "常量检查（" + predicate.toSnbt() + "）";
         }
         NbtTag typeTag = compound.get("type");
+        if (typeTag == null) {
+            typeTag = compound.get("condition");
+        }
         String type = typeTag instanceof NbtString s ? s.value() : "未知谓词";
         int colon = type.indexOf(':');
         if (colon >= 0) type = type.substring(colon + 1);

@@ -60,6 +60,18 @@ public final class CommandInvocationPredictor {
                                              Function<String, List<String>> entityTypeTagResolver,
                                              List<ReferencedBlock> blocks,
                                              Function<String, List<String>> blockTagResolver) {
+        return willInvokeFunction(line, storage, scoreboard, entities, source, entityTypeTagResolver,
+                blocks, blockTagResolver, null);
+    }
+
+    /** 额外提供数据包谓词解析器，用于预判 execute if/unless predicate <id>。 */
+    public static boolean willInvokeFunction(String line, NbtStorage storage, Scoreboard scoreboard,
+                                             List<NbtCompound> entities,
+                                             TargetSelector.Source source,
+                                             Function<String, List<String>> entityTypeTagResolver,
+                                             List<ReferencedBlock> blocks,
+                                             Function<String, List<String>> blockTagResolver,
+                                             Function<String, NbtTag> predicateResolver) {
         if (line == null || line.strip().isEmpty() || line.stripLeading().startsWith("#")) {
             return false;
         }
@@ -68,7 +80,7 @@ public final class CommandInvocationPredictor {
             if (parsed.lines().isEmpty()) return false;
             Outcome outcome = invocationOutcome(parsed.lines().getFirst().command(),
                     storage, scoreboard, entities, source, entityTypeTagResolver,
-                    blocks, blockTagResolver);
+                    blocks, blockTagResolver, predicateResolver);
             return outcome == Outcome.INVOKED || outcome == Outcome.UNCERTAIN;
         } catch (RuntimeException exception) {
             return false;
@@ -99,6 +111,17 @@ public final class CommandInvocationPredictor {
                                   Function<String, List<String>> entityTypeTagResolver,
                                   List<ReferencedBlock> blocks,
                                   Function<String, List<String>> blockTagResolver) {
+        return preview(line, storage, scoreboard, entities, source, entityTypeTagResolver,
+                blocks, blockTagResolver, null);
+    }
+
+    /** 额外提供数据包谓词解析器，用于预判 execute if/unless predicate <id>。 */
+    public static Preview preview(String line, NbtStorage storage, Scoreboard scoreboard,
+                                  List<NbtCompound> entities, TargetSelector.Source source,
+                                  Function<String, List<String>> entityTypeTagResolver,
+                                  List<ReferencedBlock> blocks,
+                                  Function<String, List<String>> blockTagResolver,
+                                  Function<String, NbtTag> predicateResolver) {
         if (line == null || line.strip().isEmpty() || line.stripLeading().startsWith("#")) {
             return new Preview(false, false, List.of(), 0);
         }
@@ -108,7 +131,7 @@ public final class CommandInvocationPredictor {
             McFunctionParser.CommandContext command = parsed.lines().getFirst().command();
             if (command.com_execute() == null) {
                 Outcome outcome = invocationOutcome(command, storage, scoreboard, entities, source,
-                        entityTypeTagResolver, blocks, blockTagResolver);
+                        entityTypeTagResolver, blocks, blockTagResolver, predicateResolver);
                 if (outcome == Outcome.UNCERTAIN) {
                     return new Preview(true, true, List.of(), 0);
                 }
@@ -120,7 +143,7 @@ public final class CommandInvocationPredictor {
             int[] functionCallBranches = new int[1];
             Outcome outcome = planExecuteParts(command.com_execute(), 0, storage, scoreboard,
                     entities, source, entityTypeTagResolver, blocks, blockTagResolver, line, children,
-                    functionCallBranches);
+                    functionCallBranches, predicateResolver);
             if (outcome == Outcome.UNCERTAIN) {
                 return new Preview(true, true, List.of(), 0);
             }
@@ -141,9 +164,10 @@ public final class CommandInvocationPredictor {
                                              List<NbtCompound> entities, TargetSelector.Source source,
                                              Function<String, List<String>> entityTypeTagResolver,
                                              List<ReferencedBlock> blocks,
-                                             Function<String, List<String>> blockTagResolver) {
+                                             Function<String, List<String>> blockTagResolver,
+                                             Function<String, NbtTag> predicateResolver) {
         return invocationOutcome(command, storage, scoreboard, entities, source,
-                entityTypeTagResolver, blocks, blockTagResolver, null);
+                entityTypeTagResolver, blocks, blockTagResolver, null, predicateResolver);
     }
 
     private static Outcome invocationOutcome(McFunctionParser.CommandContext command,
@@ -152,17 +176,19 @@ public final class CommandInvocationPredictor {
                                              Function<String, List<String>> entityTypeTagResolver,
                                              List<ReferencedBlock> blocks,
                                              Function<String, List<String>> blockTagResolver,
-                                             int[] functionCallBranches) {
+                                             int[] functionCallBranches,
+                                             Function<String, NbtTag> predicateResolver) {
         if (command == null) return Outcome.NOT_INVOKED;
         if (command.com_function() != null) return Outcome.INVOKED;
         if (command.com_return() != null && command.com_return().KW_RUN() != null) {
             return invocationOutcome(command.com_return().command(), storage, scoreboard, entities,
-                    source, entityTypeTagResolver, blocks, blockTagResolver, functionCallBranches);
+                    source, entityTypeTagResolver, blocks, blockTagResolver, functionCallBranches,
+                    predicateResolver);
         }
         if (command.com_execute() != null) {
             return planExecuteParts(command.com_execute(), 0, storage, scoreboard, entities, source,
                     entityTypeTagResolver, blocks, blockTagResolver, "", new ArrayList<>(),
-                    functionCallBranches);
+                    functionCallBranches, predicateResolver);
         }
         return Outcome.NOT_INVOKED;
     }
@@ -174,7 +200,8 @@ public final class CommandInvocationPredictor {
                                              List<ReferencedBlock> blocks,
                                              Function<String, List<String>> blockTagResolver,
                                              String sourceLine, List<ExecuteTrace> out,
-                                             int[] functionCallBranches) {
+                                             int[] functionCallBranches,
+                                             Function<String, NbtTag> predicateResolver) {
         List<McFunctionParser.ExecPartContext> parts = execute.execPart();
         for (int i = start; i < parts.size(); i++) {
             McFunctionParser.ExecPartContext part = parts.get(i);
@@ -186,7 +213,7 @@ public final class CommandInvocationPredictor {
                 McFunctionParser.TerminalConditionContext terminal = part.condition().terminalCondition();
                 List<ExecuteTrace> details = new ArrayList<>();
                 Boolean matched = evaluateWithDetails(terminal, storage, scoreboard, entities, source,
-                        entityTypeTagResolver, blocks, blockTagResolver, details);
+                        entityTypeTagResolver, blocks, blockTagResolver, details, predicateResolver);
                 if (matched == null) {
                     return Outcome.UNCERTAIN;
                 }
@@ -225,7 +252,7 @@ public final class CommandInvocationPredictor {
                         Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard,
                                 entities, source.withPosition(position[0], position[1], position[2]),
                                 entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out,
-                                functionCallBranches);
+                                functionCallBranches, predicateResolver);
                         if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                         combined = combineOutcomes(combined, branch);
                     }
@@ -237,7 +264,8 @@ public final class CommandInvocationPredictor {
                     List<ExecuteTrace> branchTrace = new ArrayList<>();
                     Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard, entities,
                             source.withExecutor(target.index()), entityTypeTagResolver, blocks,
-                            blockTagResolver, sourceLine, branchTrace, functionCallBranches);
+                            blockTagResolver, sourceLine, branchTrace, functionCallBranches,
+                            predicateResolver);
                     if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                     String uuid = callerUuid(target);
                     callers.add(new ExecuteTrace(callerLabel(target, uuid), branchTrace, uuid));
@@ -274,7 +302,7 @@ public final class CommandInvocationPredictor {
                                 entities,
                                 source.withPosition(position[0], position[1], position[2]),
                                 entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out,
-                                functionCallBranches);
+                                functionCallBranches, predicateResolver);
                         if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                         combined = combineOutcomes(combined, branch);
                     }
@@ -288,7 +316,8 @@ public final class CommandInvocationPredictor {
         }
         if (execute.command() != null) {
             Outcome inner = invocationOutcome(execute.command(), storage, scoreboard, entities, source,
-                    entityTypeTagResolver, blocks, blockTagResolver, functionCallBranches);
+                    entityTypeTagResolver, blocks, blockTagResolver, functionCallBranches,
+                    predicateResolver);
             if (inner == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
             if (inner == Outcome.INVOKED) {
                 if (execute.command().com_function() != null && functionCallBranches != null) {
@@ -342,9 +371,11 @@ public final class CommandInvocationPredictor {
                                                Function<String, List<String>> entityTypeTagResolver,
                                                List<ReferencedBlock> blocks,
                                                Function<String, List<String>> blockTagResolver,
-                                               List<ExecuteTrace> details) {
+                                               List<ExecuteTrace> details,
+                                               Function<String, NbtTag> predicateResolver) {
         if (condition.KW_PREDICATE() != null) {
-            NbtTag predicate = SnbtParser.build(condition.snbt());
+            NbtTag predicate = resolvePredicate(condition, predicateResolver);
+            if (predicate == null) return null;
             if (hasSideEffectType(predicate)) return null;
             try {
                 var evaluated = PredicateEvaluator.evaluateDetailed(predicate, storage, scoreboard);
@@ -355,7 +386,7 @@ public final class CommandInvocationPredictor {
             }
         }
         Boolean result = evaluateTerminal(condition, storage, scoreboard, entities, source,
-                entityTypeTagResolver, blocks, blockTagResolver);
+                entityTypeTagResolver, blocks, blockTagResolver, predicateResolver);
         if (condition.COM_DATA() != null) {
             details.add(ExecuteTrace.leaf("NBT 存储：" + condition.resourceLocation().getText()));
             details.add(ExecuteTrace.leaf(condition.nbt_expr() != null
@@ -389,7 +420,8 @@ public final class CommandInvocationPredictor {
                                             List<NbtCompound> entities, TargetSelector.Source source,
                                             Function<String, List<String>> entityTypeTagResolver,
                                             List<ReferencedBlock> blocks,
-                                            Function<String, List<String>> blockTagResolver) {
+                                            Function<String, List<String>> blockTagResolver,
+                                            Function<String, NbtTag> predicateResolver) {
         if (condition.KW_BLOCK() != null) {
             BlockPredicate predicate = BlockPredicate.from(condition.blockPredicate());
             int[] position = resolveBlockPosition(condition.position(), source);
@@ -419,7 +451,8 @@ public final class CommandInvocationPredictor {
             return root != null && NbtMatcher.matches(SnbtParser.build(condition.snbt()), root);
         }
         if (condition.KW_PREDICATE() != null) {
-            NbtTag predicate = SnbtParser.build(condition.snbt());
+            NbtTag predicate = resolvePredicate(condition, predicateResolver);
+            if (predicate == null) return null;
             if (hasSideEffectType(predicate)) return null;
             try {
                 return PredicateEvaluator.evaluate(predicate, storage, scoreboard);
@@ -471,6 +504,19 @@ public final class CommandInvocationPredictor {
         return false;
     }
 
+    private static NbtTag resolvePredicate(McFunctionParser.TerminalConditionContext condition,
+                                           Function<String, NbtTag> predicateResolver) {
+        if (condition.predicateId() != null) {
+            if (predicateResolver == null) return null;
+            try {
+                return predicateResolver.apply(condition.predicateId().getText());
+            } catch (RuntimeException exception) {
+                return null;
+            }
+        }
+        return SnbtParser.build(condition.snbt());
+    }
+
     private static double resolveCoordinate(McFunctionParser.CoordinateContext coordinate, double current) {
         if (coordinate.TILDE() != null) {
             if (coordinate.NUMBER() == null) return current;
@@ -507,6 +553,9 @@ public final class CommandInvocationPredictor {
     private static boolean hasSideEffectType(NbtTag tag) {
         if (tag instanceof NbtCompound compound) {
             NbtTag type = compound.get("type");
+            if (type == null) {
+                type = compound.get("condition");
+            }
             if (type instanceof NbtString string) {
                 String value = string.value();
                 int colon = value.indexOf(':');

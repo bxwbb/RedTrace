@@ -92,4 +92,25 @@ class FunctionHyperlinkUiTest {
         assertEquals(tag.toAbsolutePath().normalize(), session.buffer().path().orElseThrow());
         assertTrue(session.message().startsWith("Jumped to function:"), session.message());
     }
+
+    @Test
+    void predicateIdOpensPredicateJsonAndSupportsHoverPreview() throws IOException {
+        Path main = write("pack/data/demo/function/predicate-link.mcfunction",
+                "execute if predicate demo:random2.5 run say ok\n");
+        Path predicate = write("pack/data/demo/predicate/random2.5.json",
+                "{\"condition\":\"minecraft:random_chance\",\"chance\":1.0}\n");
+        EmacsSession session = session(main);
+        session.selectedWindow().charOffset =
+                session.buffer().line(0).indexOf("demo:random2.5") + 4;
+        session.tickHover(1000L);
+        session.tickHover(1000L + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+        assertTrue(session.hoverPreview() != null
+                        && session.hoverPreview().target().toAbsolutePath().normalize()
+                        .equals(predicate.toAbsolutePath().normalize()),
+                "谓词 id 超链接也应支持悬停代码预览");
+        followLink(session);
+        assertEquals("random2.5.json", session.buffer().displayName());
+        assertEquals(predicate.toAbsolutePath().normalize(), session.buffer().path().orElseThrow());
+        assertTrue(session.message().startsWith("Jumped to function:"), session.message());
+    }
 }

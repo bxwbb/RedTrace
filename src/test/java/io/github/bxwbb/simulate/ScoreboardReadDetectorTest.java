@@ -1,6 +1,7 @@
 package io.github.bxwbb.simulate;
 
 import io.github.bxwbb.parser.FunctionParser;
+import io.github.bxwbb.parser.SnbtParser;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -88,5 +89,17 @@ class ScoreboardReadDetectorTest {
         assertTrue(reads("return run scoreboard players get Alice pts"));
         assertTrue(reads("execute run return run execute if score Alice pts matches 1 run say hi"));
         assertFalse(reads("execute run return 5"));
+    }
+
+    @Test
+    void externalPredicateResolverMarksScoreboardReads() {
+        var command = FunctionParser.parse("detector.mcfunction",
+                "execute if predicate demo:check run say hi\n").lines().getFirst().command();
+        assertTrue(ScoreboardReadDetector.readsScoreboard(command,
+                id -> SnbtParser.parse(
+                        "{condition:\"entity_scores\",entity:\"Alice\",scores:{pts:1}}")));
+        assertFalse(ScoreboardReadDetector.readsScoreboard(command,
+                id -> SnbtParser.parse("{condition:\"weather_check\",raining:false}")));
+        assertFalse(ScoreboardReadDetector.readsScoreboard(command));
     }
 }

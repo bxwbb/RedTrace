@@ -640,6 +640,14 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         }
     }
 
+    /** 读取数据包谓词文件，供编辑器只读预演执行 if/unless predicate <id>。 */
+    public NbtTag resolvePredicate(String rawId) {
+        synchronized (lock) {
+            requireReadableLocked();
+            return simulator.resolvePredicate(rawId);
+        }
+    }
+
     /** 在暂停中替换当前调试会话的游戏上下文，后续命令会使用新状态。 */
     public void loadGameContext(GameContext gameContext) {
         synchronized (lock) {

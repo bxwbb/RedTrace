@@ -4036,7 +4036,7 @@ public final class EmacsSession {
                 debugHighlightWindow.buffer.line(nextLine),
                 context.storage(), context.scoreboard(), context.entities(),
                 debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
-                context.blocks(), debugSession::resolveBlockTag);
+                context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate);
         StopInfo stop = debugSession.getStopInfo().orElseThrow();
         return new NextInlineCommandPreview(nextLine,
                 new SourceLocation(stop.location().source(), nextLine + 1), preview);
@@ -4209,7 +4209,7 @@ public final class EmacsSession {
             return CommandInvocationPredictor.willInvokeFunction(text,
                     context.storage(), context.scoreboard(), context.entities(),
                     debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
-                    context.blocks(), debugSession::resolveBlockTag);
+                    context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate);
         }
         return null;
     }
@@ -4413,9 +4413,14 @@ public final class EmacsSession {
         while (end < styles.length && styles[end] == McFunctionHighlighter.FUNCTION_NAME) end++;
         String token = line.substring(start, end);
         Path source = selected.buffer.path().orElseThrow();
-        Path target = isEntityTypeTagReference(line, start)
-                ? FunctionLinks.resolveEntityTypeTag(source, debugPackRoot, token).orElse(null)
-                : FunctionLinks.resolve(source, debugPackRoot, token).orElse(null);
+        Path target;
+        if (isEntityTypeTagReference(line, start)) {
+            target = FunctionLinks.resolveEntityTypeTag(source, debugPackRoot, token).orElse(null);
+        } else if (isPredicateReference(line, start)) {
+            target = FunctionLinks.resolvePredicate(source, debugPackRoot, token).orElse(null);
+        } else {
+            target = FunctionLinks.resolve(source, debugPackRoot, token).orElse(null);
+        }
         return new FunctionLinkAtCursor(token, target, start, end);
     }
 
@@ -4430,6 +4435,19 @@ public final class EmacsSession {
         int wordEnd = index + 1;
         while (index >= 0 && Character.isLetterOrDigit(line.charAt(index))) index--;
         return line.substring(index + 1, wordEnd).equals("type");
+    }
+
+    /** 判断函数名高亮 token 是否是 execute if/unless predicate 后的谓词 ID。 */
+    private static boolean isPredicateReference(String line, int tokenStart) {
+        int index = tokenStart - 1;
+        while (index >= 0 && Character.isWhitespace(line.charAt(index))) index--;
+        if (index < 0) return false;
+        int end = index + 1;
+        while (index >= 0 && (Character.isLetterOrDigit(line.charAt(index))
+                || line.charAt(index) == '_')) {
+            index--;
+        }
+        return line.substring(index + 1, end).equals("predicate");
     }
 
     /** 主循环定时调用：光标在可解析超链接上持续停留达到阈值后生成代码预览数据。 */

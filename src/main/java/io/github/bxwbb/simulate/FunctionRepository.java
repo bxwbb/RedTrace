@@ -30,6 +30,7 @@ final class FunctionRepository {
     private final Path packRoot;
     private final Map<String, LoadedFunction> functions = new HashMap<>();
     private final Map<String, List<TagEntry>> tags = new HashMap<>();
+    private final Map<String, NbtTag> predicates = new HashMap<>();
     private LoadedFunction main;
 
     FunctionRepository(Path mainFile, Path packRoot) {
@@ -161,6 +162,51 @@ final class FunctionRepository {
         List<TagEntry> result = List.copyOf(entries);
         tags.put(id, result);
         return result;
+    }
+
+    /** 读取数据包谓词 JSON（新版 predicate/，兼容旧版 predicates/）。 */
+    NbtTag loadPredicate(String id) throws IOException {
+        NbtTag cached = predicates.get(id);
+        if (cached != null) {
+            return cached;
+        }
+        int separator = id.indexOf(':');
+        if (separator <= 0 || separator == id.length() - 1) {
+            throw new NoSuchFileException(id, null, "谓词 id 必须是 namespace:path 形式");
+        }
+        String namespace = id.substring(0, separator);
+        String path = id.substring(separator + 1);
+        String relativeFile = path + ".json";
+        List<Path> candidates = new ArrayList<>();
+        for (String dataRoot : List.of("data", "")) {
+            for (String kind : List.of("predicate", "predicates")) {
+                Path base = dataRoot.isEmpty() ? packRoot : packRoot.resolve(dataRoot);
+                candidates.add(base.resolve(namespace).resolve(kind).resolve(relativeFile));
+            }
+        }
+        Path found = null;
+        for (Path candidate : candidates) {
+            Path normalized = candidate.normalize();
+            if (!normalized.startsWith(packRoot)) {
+                continue;
+            }
+            if (Files.isRegularFile(normalized)) {
+                found = normalized;
+                break;
+            }
+        }
+        if (found == null) {
+            throw new NoSuchFileException(candidates.getFirst().toString(), null,
+                    "找不到谓词 " + id);
+        }
+        NbtTag parsed;
+        try {
+            parsed = SnbtParser.parse(read(found));
+        } catch (IllegalArgumentException exception) {
+            throw new IOException("谓词 " + id + " 不是有效的 JSON/SNBT：" + exception.getMessage(), exception);
+        }
+        predicates.put(id, parsed);
+        return parsed;
     }
 
     private static String read(Path file) throws IOException {

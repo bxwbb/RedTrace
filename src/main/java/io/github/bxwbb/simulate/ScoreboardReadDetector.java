@@ -8,6 +8,7 @@ import org.antlr.v4.runtime.tree.TerminalNode;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 
 /**
  * 判断一条已解析命令在本地求值时是否会读取计分板，用于决定执行前是否从服务器刷新分数。
@@ -30,6 +31,7 @@ public final class ScoreboardReadDetector {
     }
 
     private static final List<Rule> RULES = new CopyOnWriteArrayList<>();
+    private static final ThreadLocal<Function<String, NbtTag>> PREDICATE_RESOLVER = new ThreadLocal<>();
 
     static {
         register(ScoreboardReadDetector::readsExecute);
@@ -49,6 +51,29 @@ public final class ScoreboardReadDetector {
 
     /** 该命令是否会读取本地计分板；无法判断或判断失败时返回 false，不影响实际执行报错。 */
     public static boolean readsScoreboard(McFunctionParser.CommandContext command) {
+        return readsScoreboard(command, PREDICATE_RESOLVER.get());
+    }
+
+    /** 额外提供数据包谓词解析器，用于识别外部谓词文件中的记分板读取。 */
+    public static boolean readsScoreboard(McFunctionParser.CommandContext command,
+                                          Function<String, NbtTag> predicateResolver) {
+        if (predicateResolver == null) {
+            return readsScoreboardInternal(command);
+        }
+        Function<String, NbtTag> previous = PREDICATE_RESOLVER.get();
+        PREDICATE_RESOLVER.set(predicateResolver);
+        try {
+            return readsScoreboardInternal(command);
+        } finally {
+            if (previous == null) {
+                PREDICATE_RESOLVER.remove();
+            } else {
+                PREDICATE_RESOLVER.set(previous);
+            }
+        }
+    }
+
+    private static boolean readsScoreboardInternal(McFunctionParser.CommandContext command) {
         if (command == null) {
             return false;
         }
@@ -112,7 +137,19 @@ public final class ScoreboardReadDetector {
             return true;
         }
         if (condition.KW_PREDICATE() != null) {
-            return predicateReads(condition.snbt().getText());
+            if (condition.predicateId() != null) {
+                Function<String, NbtTag> resolver = PREDICATE_RESOLVER.get();
+                if (resolver == null) {
+                    return false;
+                }
+                try {
+                    NbtTag predicate = resolver.apply(condition.predicateId().getText());
+                    return predicate != null && PredicateEvaluator.usesScoreboard(predicate);
+                } catch (RuntimeException ignored) {
+                    return false;
+                }
+            }
+            return condition.snbt() != null && predicateReads(condition.snbt().getText());
         }
         if (condition.KW_ENTITY() != null) {
             return selectorReads(condition.targetSelector().SELECTOR().getText());

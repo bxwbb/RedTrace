@@ -212,10 +212,24 @@ finalCondition
 
 terminalCondition
     : COM_DATA CH_STORAGE resourceLocation (nbt_expr | snbt)
+    | KW_PREDICATE predicateId
     | KW_PREDICATE snbt
     | KW_ENTITY targetSelector
     | KW_BLOCK position blockPredicate
     | KW_SCORE name name (scoreComparator name name | KW_MATCHES randomRange)
+    ;
+
+// 数据包谓词 id 允许路径包含点和数字段，例如 luisb1202:random2.5。
+predicateId
+    : predicateNamespace COLON predicatePath
+    ;
+
+predicateNamespace
+    : (name | NUMBER) ( {adjacentTokens()}? (DOT | name | NUMBER) )*
+    ;
+
+predicatePath
+    : (name | NUMBER) ( {adjacentTokens()}? (DOT | SLASH | name | NUMBER) )*
     ;
 
 // Java 版方块谓词：方块 ID 或 #方块标签，后面可跟方块状态与方块实体 NBT。

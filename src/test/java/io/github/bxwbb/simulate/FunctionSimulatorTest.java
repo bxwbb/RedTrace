@@ -147,6 +147,15 @@ class FunctionSimulatorTest {
         Files.writeString(file, json, StandardCharsets.UTF_8);
     }
 
+    private static void writePredicate(Path packRoot, String id, String json) throws IOException {
+        String namespace = id.substring(0, id.indexOf(':'));
+        String path = id.substring(id.indexOf(':') + 1);
+        Path file = packRoot.resolve("data").resolve(namespace).resolve("predicate")
+                .resolve(path + ".json");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, json, StandardCharsets.UTF_8);
+    }
+
     private Run runPack(Path packRoot, String id, SimulationOptions options) throws IOException {
         Path main = packRoot.resolve("data").resolve(id.substring(0, id.indexOf(':')))
                 .resolve("function").resolve(id.substring(id.indexOf(':') + 1) + ".mcfunction");
@@ -1500,6 +1509,51 @@ class FunctionSimulatorTest {
         assertEquals(List.of("float-ok", "any-ok", "certain", "never-fails", "score-ok", "clear"),
                 run.recorder().says);
         assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void externalPredicateFilesUseConditionFieldsAndNestedConditions() throws IOException {
+        Path pack = tempDir.resolve("external-predicate-pack");
+        Path main = writeFunction(pack, "demo:main", """
+                execute if predicate demo:random2.5 run say external-true
+                execute unless predicate demo:random2.5 run say never1
+                execute if predicate demo:nested run say nested-true
+                execute if predicate demo:false run say never2
+                execute if predicate {type:"random_chance",chance:1.0} run say inline-true
+                execute store result storage t:d out int 1 if predicate demo:random2.5
+                execute if predicate demo:missing run say never3
+                """);
+        writePredicate(pack, "demo:random2.5",
+                "{\"condition\":\"minecraft:random_chance\",\"chance\":1.0}");
+        writePredicate(pack, "demo:nested", """
+                {"condition":"minecraft:all_of","terms":[
+                  {"condition":"minecraft:weather_check","raining":false},
+                  {"type":"minecraft:weather_check","raining":false}
+                ]}
+                """);
+        writePredicate(pack, "demo:false",
+                "{\"condition\":\"minecraft:random_chance\",\"chance\":0.0}");
+        MinecraftContext context = new MinecraftContext();
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, main, pack, recorder, SimulationOptions.defaults());
+
+        simulator.run();
+
+        assertEquals(List.of("external-true", "nested-true", "inline-true"), recorder.says,
+                recorder.errors.toString());
+        NbtCompound out = assertInstanceOf(NbtCompound.class, context.storage().findRoot("t:d"));
+        assertEquals("1", out.require("out").toSnbt());
+        assertEquals(1, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("找不到谓词 demo:missing")),
+                recorder.errors.toString());
+
+        String predicateCommand = "execute if predicate demo:true run function demo:foo";
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(predicateCommand,
+                        context.storage(), context.scoreboard(), List.of(),
+                        TargetSelector.Source.ORIGIN, tag -> List.of(), List.of(), tag -> List.of(),
+                        id -> SnbtParser.parse("{condition:\"weather_check\",raining:false}")),
+                "谓词预演应使用外部谓词解析器");
     }
 
     @Test

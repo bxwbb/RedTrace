@@ -41,6 +41,33 @@ public final class FunctionLinks {
         return Optional.empty();
     }
 
+    /** 解析 execute if/unless predicate 引用的数据包谓词 JSON。 */
+    public static Optional<Path> resolvePredicate(Path sourceFile, Path packRootHint, String token) {
+        if (sourceFile == null || token == null || token.isBlank() || token.startsWith("#")) {
+            return Optional.empty();
+        }
+        Path source = sourceFile.toAbsolutePath().normalize();
+        Path packRoot = packRootHint != null ? packRootHint.toAbsolutePath().normalize() : inferPackRoot(source);
+        int separator = token.indexOf(':');
+        if (separator <= 0 || separator == token.length() - 1) return Optional.empty();
+        String namespace = token.substring(0, separator);
+        String path = token.substring(separator + 1);
+        List<Path> candidates = new ArrayList<>();
+        for (String dataRoot : List.of("data", "")) {
+            for (String kind : List.of("predicate", "predicates")) {
+                Path base = dataRoot.isEmpty() ? packRoot : packRoot.resolve(dataRoot);
+                candidates.add(base.resolve(namespace).resolve(kind).resolve(path + ".json"));
+            }
+        }
+        for (Path candidate : candidates) {
+            Path normalized = candidate.normalize();
+            if (normalized.startsWith(packRoot) && Files.isRegularFile(normalized)) {
+                return Optional.of(normalized);
+            }
+        }
+        return Optional.empty();
+    }
+
     /** 解析 type=#namespace:path / type=!#namespace:path 中的实体类型标签文件。 */
     public static Optional<Path> resolveEntityTypeTag(Path sourceFile, Path packRootHint, String token) {
         if (sourceFile == null || token == null || !token.startsWith("#")) return Optional.empty();
