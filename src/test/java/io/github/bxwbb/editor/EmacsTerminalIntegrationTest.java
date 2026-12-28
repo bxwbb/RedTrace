@@ -2,7 +2,7 @@ package io.github.bxwbb.editor;
 
 import org.jline.terminal.Attributes;
 import org.jline.terminal.Terminal;
-import org.jline.terminal.TerminalBuilder;
+import org.jline.terminal.impl.DumbTerminal;
 import org.jline.utils.AttributedString;
 import org.jline.utils.NonBlockingReader;
 import org.junit.jupiter.api.Test;
@@ -30,8 +30,10 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 用 JLine 的 ExternalTerminal（xterm 能力表）验证真实 Display 输出；
+ * 用 JLine 的同步 DumbTerminal（xterm 能力表）验证真实 Display 输出；
  * 输入侧用队列伪装成 NonBlockingReader，以便无 TTY 的测试环境也能驱动按键。
+ * 直接构造 DumbTerminal 可避免 TerminalBuilder 在 POSIX CI 上创建带异步输出泵的 PtyTerminal，
+ * 导致测试读取输出时偶尔丢掉尚未泵出的末尾帧。
  */
 class EmacsTerminalIntegrationTest {
 
@@ -95,16 +97,9 @@ class EmacsTerminalIntegrationTest {
 
     private static Terminal proxyTerminal(ByteArrayOutputStream output, QueueReader keys,
                                           List<Attributes> attributeLog) throws IOException {
-        Terminal base = TerminalBuilder.builder()
-                .streams(new ByteArrayInputStream(new byte[0]), output)
-                .type("xterm-256color")
-                .dumb(true)
-                .encoding(StandardCharsets.UTF_8)
-                .stdinEncoding(StandardCharsets.UTF_8)
-                .stdoutEncoding(StandardCharsets.UTF_8)
-                .stderrEncoding(StandardCharsets.UTF_8)
-                .size(new org.jline.terminal.Size(80, 24))
-                .build();
+        Terminal base = new DumbTerminal("redtrace-test", "xterm-256color",
+                new ByteArrayInputStream(new byte[0]), output, StandardCharsets.UTF_8);
+        base.setSize(new org.jline.terminal.Size(80, 24));
         return (Terminal) Proxy.newProxyInstance(
                 Terminal.class.getClassLoader(), new Class<?>[]{Terminal.class},
                 (proxy, method, args) -> {
