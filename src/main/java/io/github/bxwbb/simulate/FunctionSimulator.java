@@ -2634,7 +2634,7 @@ public final class FunctionSimulator {
                     return;
                 }
             } else if (part.KW_STORE() != null) {
-                StoreOperation store = parseStore(part);
+                StoreOperation store = parseStore(part, call);
                 stores.add(store);
                 emitExecuteTrace(ExecuteTrace.leaf("store 子命令：" + describeStore(store)));
             } else if ((part.KW_AS() != null || part.KW_AT() != null)
@@ -2879,8 +2879,8 @@ public final class FunctionSimulator {
 
     private static String describeStore(StoreOperation store) {
         String mode = store.successMode() ? "success" : "result";
-        if (store.scoreHolder() != null) {
-            return "store " + mode + " score " + store.scoreHolder() + " " + store.objective();
+        if (store.scoreHolders() != null) {
+            return "store " + mode + " score " + store.scoreHolderText() + " " + store.objective();
         }
         return "store " + mode + " storage " + store.storageId() + " " + store.path().describe()
                 + "（类型 " + store.type() + "，倍率 " + store.scale() + "）";
@@ -3132,7 +3132,7 @@ public final class FunctionSimulator {
         }
     }
 
-    private StoreOperation parseStore(McFunctionParser.ExecPartContext part) {
+    private StoreOperation parseStore(McFunctionParser.ExecPartContext part, CommandCall call) {
         List<TerminalNode> ids = part.ID();
         if (ids.isEmpty()) {
             throw new CommandExecutionException("execute store 语法应为 result|success 与数据类型");
@@ -3144,12 +3144,20 @@ public final class FunctionSimulator {
                     "execute store 的第一个参数必须是 result 或 success，实际为 " + ids.get(0).getText());
         };
         if (part.KW_SCORE() != null) {
-            List<McFunctionParser.NameContext> names = part.name();
-            if (names.size() != 2) {
+            McFunctionParser.ScoreHolderContext target = part.scoreHolder();
+            McFunctionParser.ScoreObjectiveContext objective = part.scoreObjective();
+            if (target == null || objective == null) {
                 throw new CommandExecutionException("execute store score 语法应为 result|success score <target> <objective>");
             }
+            String holderText = target.getText();
+            if (target.STRING() != null) holderText = NbtStrings.unquote(holderText);
+            List<String> holders = resolveScoreHolders(holderText, call);
+            String objectiveName = objective.getText();
+            if (!context.scoreboard().hasObjective(objectiveName)) {
+                throw new CommandExecutionException("记分项 " + objectiveName + " 不存在");
+            }
             return new StoreOperation(null, null, successMode, null, 1.0,
-                    names.get(0).getText(), names.get(1).getText());
+                    List.copyOf(holders), holderText, objectiveName);
         }
         if (ids.size() != 2) {
             throw new CommandExecutionException("execute store 语法应为 result|success 与数据类型");
@@ -3166,7 +3174,7 @@ public final class FunctionSimulator {
         };
         double scale = parseScale(part.NUMBER().getText());
         return new StoreOperation(part.resourceLocation().getText(),
-                NbtPath.parse(part.nbt_expr().getText()), successMode, type, scale, null, null);
+                NbtPath.parse(part.nbt_expr().getText()), successMode, type, scale, null, null, null);
     }
 
     private static double parseScale(String raw) {
@@ -3186,9 +3194,11 @@ public final class FunctionSimulator {
 
     private void applyStores(List<StoreOperation> stores, int successValue, int result) {
         for (StoreOperation store : stores) {
-            if (store.scoreHolder() != null) {
+            if (store.scoreHolders() != null) {
                 int value = store.successMode() ? successValue : result;
-                context.scoreboard().set(store.scoreHolder(), store.objective(), value);
+                for (String holder : store.scoreHolders()) {
+                    context.scoreboard().set(holder, store.objective(), value);
+                }
                 continue;
             }
             double scaled = (double) (store.successMode ? successValue : result) * store.scale;
@@ -3253,6 +3263,7 @@ public final class FunctionSimulator {
     }
 
     private record StoreOperation(String storageId, NbtPath path, boolean successMode,
-                                  StoreType type, double scale, String scoreHolder, String objective) {
+                                  StoreType type, double scale, List<String> scoreHolders,
+                                  String scoreHolderText, String objective) {
     }
 }

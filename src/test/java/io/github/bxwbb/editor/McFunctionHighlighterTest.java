@@ -614,4 +614,50 @@ class McFunctionHighlighterTest {
         assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
         assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
     }
+
+    @Test
+    void highlightsExecuteStoreScoreTargetAndObjective() {
+        String line = "execute as @s run execute store result score @s mobhpmax"
+                + " run data get entity @s Health";
+        int[] styles = McFunctionHighlighter.highlight(line);
+
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "as", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "store", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "result", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "score", 0, McFunctionHighlighter.KEYWORD);
+        int targetStart = line.indexOf("score @s") + "score ".length();
+        assertStyle(styles, line, "@s", targetStart, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "mobhpmax", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "get", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "entity", 0, McFunctionHighlighter.KEYWORD);
+        int entityTarget = line.indexOf("@s", line.indexOf("entity"));
+        assertStyle(styles, line, "@s", entityTarget, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "Health", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String hidden = "execute store success score #temp my.obj run say hi";
+        int[] hiddenStyles = McFunctionHighlighter.highlight(hidden);
+        assertStyle(hiddenStyles, hidden, "store", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(hiddenStyles, hidden, "success", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(hiddenStyles, hidden, "score", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(hiddenStyles, hidden, "#temp", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(hiddenStyles, hidden, "my.obj", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(hiddenStyles, hidden, "say", 0, McFunctionHighlighter.COMMAND);
+
+        String wildcard = "execute store result score * var run data get storage t:d n";
+        int[] wildcardStyles = McFunctionHighlighter.highlight(wildcard);
+        assertStyle(wildcardStyles, wildcard, "*", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(wildcardStyles, wildcard, "var", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(wildcardStyles, wildcard, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(wildcardStyles, wildcard, "data", 0, McFunctionHighlighter.COMMAND);
+
+        String macroTarget = "execute store result score $(target) $(objective) run say hi";
+        int[] macroStyles = McFunctionHighlighter.highlight(macroTarget);
+        assertStyle(macroStyles, macroTarget, "$(target)", 0, McFunctionHighlighter.MACRO);
+        assertStyle(macroStyles, macroTarget, "$(objective)", 0, McFunctionHighlighter.MACRO);
+        assertStyle(macroStyles, macroTarget, "say", 0, McFunctionHighlighter.COMMAND);
+    }
 }

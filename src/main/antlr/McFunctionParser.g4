@@ -161,7 +161,7 @@ randomResetOptions
 execPart
     : (KW_IF | KW_UNLESS) condition
     | KW_STORE ID CH_STORAGE resourceLocation nbt_expr ID NUMBER   // store result storage <rl> <path> int 1
-    | KW_STORE ID KW_SCORE name name
+    | KW_STORE ID KW_SCORE scoreHolder scoreObjective
     | KW_AS targetSelector
     | KW_AT targetSelector
     | KW_POSITIONED (position | KW_AS targetSelector)
@@ -170,6 +170,22 @@ execPart
 
 targetSelector
     : SELECTOR
+    ;
+
+// execute store result|success score <targets> <objective> 的分数持有者：
+// 目标选择器、玩家名/UUID/虚拟玩家名、* 或带引号的名称。
+scoreHolder
+    : targetSelector
+    | STAR
+    | STRING
+    | NUMBER
+    | name
+    ;
+
+// 记分项名称允许带点和前导点，例如 vmr.run、.hidden。
+scoreObjective
+    : dotName
+    | compoundName
     ;
 
 // data get entity 的目标：选择器、玩家名/UUID，或带引号的名称。

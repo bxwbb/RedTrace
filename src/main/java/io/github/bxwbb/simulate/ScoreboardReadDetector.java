@@ -77,6 +77,17 @@ public final class ScoreboardReadDetector {
             if (selector != null && selectorReads(selector.SELECTOR().getText())) {
                 return true;
             }
+            if (part.KW_SCORE() != null && part.scoreHolder() != null) {
+                McFunctionParser.ScoreHolderContext holder = part.scoreHolder();
+                if (holder.STAR() != null) {
+                    // * 展开为当前所有被追踪的持有者，和 scoreboard players set/reset * 一样依赖持有者集合。
+                    return true;
+                }
+                if (holder.targetSelector() != null
+                        && selectorReads(holder.targetSelector().SELECTOR().getText())) {
+                    return true;
+                }
+            }
         }
         if (execute.finalCondition() != null
                 && terminalReads(execute.finalCondition().terminalCondition())) {

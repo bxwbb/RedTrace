@@ -52,6 +52,8 @@ class ScoreboardReadDetectorTest {
         assertTrue(reads("scoreboard players set * pts 1"));
         assertTrue(reads("scoreboard players reset * pts"));
         assertTrue(reads("scoreboard players set @e[scores={pts=1}] pts 1"));
+        assertTrue(reads("execute store result score * pts run say hi"));
+        assertTrue(reads("execute store success score @e[scores={pts=1}] pts run say hi"));
     }
 
     @Test

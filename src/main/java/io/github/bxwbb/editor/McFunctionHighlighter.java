@@ -268,6 +268,8 @@ final class McFunctionHighlighter {
                     Arrays.fill(styles, start, index, KEYWORD);
                     if (word.equals("positioned") && inExecute && !afterRun) {
                         index = highlightCoordinates(line, styles, index);
+                    } else if (word.equals("store") && inExecute && !afterRun) {
+                        index = highlightExecuteStoreScore(line, styles, index);
                     }
                 }
                 continue;
@@ -883,6 +885,59 @@ final class McFunctionHighlighter {
     private static int scanDataWord(String line, int start) {
         int end = start;
         while (end < line.length() && isWordChar(line.charAt(end))) end++;
+        return end;
+    }
+
+    /** `execute store result|success score <targets> <objective>` 的专属着色。 */
+    private static int highlightExecuteStoreScore(String line, int[] styles, int afterStore) {
+        int modeStart = skipSpaces(line, afterStore);
+        int modeEnd = scanDataWord(line, modeStart);
+        if (modeEnd == modeStart) return afterStore;
+        String mode = line.substring(modeStart, modeEnd);
+        if (!mode.equals("result") && !mode.equals("success")) return afterStore;
+        Arrays.fill(styles, modeStart, modeEnd, KEYWORD);
+
+        int kindStart = skipSpaces(line, modeEnd);
+        int kindEnd = scanDataWord(line, kindStart);
+        if (kindEnd == kindStart || !line.substring(kindStart, kindEnd).equals("score")) {
+            return modeEnd;
+        }
+        Arrays.fill(styles, kindStart, kindEnd, KEYWORD);
+        return highlightStoreScoreArguments(line, styles, kindEnd);
+    }
+
+    private static int highlightStoreScoreArguments(String line, int[] styles, int afterScore) {
+        int targetStart = skipSpaces(line, afterScore);
+        if (targetStart >= line.length()) return targetStart;
+        int targetEnd;
+        if (isSelectorStart(line, targetStart)) {
+            targetEnd = scanSelector(line, targetStart);
+            highlightSelector(line, styles, targetStart, targetEnd);
+        } else if (line.charAt(targetStart) == '"' || line.charAt(targetStart) == '\'') {
+            targetEnd = scanString(line, targetStart, line.charAt(targetStart));
+            Arrays.fill(styles, targetStart, targetEnd, OBJECTIVE);
+        } else {
+            targetEnd = highlightStoreScoreToken(line, styles, targetStart);
+        }
+
+        int objectiveStart = skipSpaces(line, targetEnd);
+        if (objectiveStart >= line.length()) return objectiveStart;
+        return highlightStoreScoreToken(line, styles, objectiveStart);
+    }
+
+    /** 存储目标/记分项名称：宏占位符用宏色，其余整个 token 使用记分项亮天蓝。 */
+    private static int highlightStoreScoreToken(String line, int[] styles, int start) {
+        if (line.charAt(start) == '$' && start + 1 < line.length()
+                && line.charAt(start + 1) == '(') {
+            int macroEnd = scanMacro(line, start);
+            if (macroEnd > start) {
+                Arrays.fill(styles, start, macroEnd, MACRO);
+                return macroEnd;
+            }
+        }
+        int end = start;
+        while (end < line.length() && !Character.isWhitespace(line.charAt(end))) end++;
+        Arrays.fill(styles, start, end, OBJECTIVE);
         return end;
     }
 

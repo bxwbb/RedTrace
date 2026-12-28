@@ -1440,6 +1440,50 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void executeStoreScoreAcceptsSelectorsUuidWildcardAndDottedObjectives() throws IOException {
+        Path pack = tempDir.resolve("store-score-selectors");
+        Path main = writeFunction(pack, "demo:main", """
+                scoreboard objectives add healthmax dummy
+                scoreboard objectives add successobj dummy
+                scoreboard objectives add uuidobj dummy
+                scoreboard objectives add allplayers dummy
+                scoreboard objectives add my.obj dummy
+                scoreboard objectives add wildcard dummy
+                data modify storage t:d n set value 7
+                execute as @s run execute store result score @s healthmax run data get entity @s Health
+                execute store success score @s successobj run data get storage t:d n
+                execute store result score 00000001-0000-0002-0000-000300000004 uuidobj run data get storage t:d n
+                execute store result score @a allplayers run data get storage t:d n
+                execute store result score Bob my.obj run data get storage t:d n
+                execute store success score #temp my.obj run data get storage t:d n
+                execute store result score * wildcard run data get storage t:d n
+                """);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],"
+                        + "UUID:[I;1,2,3,4],Health:6.0f}"),
+                entity("{id:\"minecraft:player\",Pos:[1.0d,0.0d,0.0d],Health:8.0f}")));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, pack, recorder,
+                SimulationOptions.defaults());
+        simulator.run();
+
+        String player = "00000001-0000-0002-0000-000300000004";
+        Scoreboard board = context.scoreboard();
+        assertEquals(6, board.get(player, "healthmax"), recorder.errors.toString());
+        assertEquals(1, board.get(player, "successobj"));
+        assertEquals(7, board.get(player, "uuidobj"), "UUID 字面量应作为分数持有者");
+        assertEquals(7, board.get(player, "allplayers"));
+        assertEquals(7, board.get("@e[1]", "allplayers"), "没有 UUID 的玩家使用实体列表下标持有者键");
+        assertEquals(7, board.get("Bob", "my.obj"), "带点记分项名称应能正常写入");
+        assertEquals(1, board.get("#temp", "my.obj"));
+        for (String holder : List.of(player, "@e[1]", "Bob", "#temp")) {
+            assertEquals(7, board.get(holder, "wildcard"), "* 应写入所有被追踪持有者：" + holder);
+        }
+        assertEquals(0, simulator.getFailedCommandCount(), recorder.errors.toString());
+    }
+
+    @Test
     void predicateCombinationsFloatRandomAndScoreboardChecksWork() throws IOException {
         Run run = run("""
                 data modify storage t:d f set value 1.5f
