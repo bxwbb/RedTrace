@@ -126,6 +126,18 @@ class TargetSelectorTest {
                 "正向和反向 type 条件同时成立时才保留 pig");
     }
 
+    @Test
+    void nbtSelectorAcceptsInventoryTagKey() {
+        List<NbtCompound> entities = List.of(
+                entity("{id:\"minecraft:player\",Inventory:[{Slot:-106b,tag:{kalcifer:1}}]}"),
+                entity("{id:\"minecraft:player\",Inventory:[{Slot:-106b,tag:{kalcifer:2}}]}"));
+
+        assertEquals(List.of(0), indexes(TargetSelector.select(
+                        "@e[nbt={Inventory:[{Slot:-106b,tag:{kalcifer:1}}]}]",
+                        entities, TargetSelector.Source.ORIGIN)),
+                "选择器 nbt 条件中的 tag 是普通 NBT 键，不应被当作会进入消息模式的 tag 命令");
+    }
+
     private record Run(MinecraftContext context, FunctionSimulator simulator, Recorder recorder, CommandResult result) {
     }
 

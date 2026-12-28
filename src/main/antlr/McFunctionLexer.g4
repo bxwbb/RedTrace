@@ -8,6 +8,29 @@ lexer grammar McFunctionLexer;
         return getCharPositionInLine() == 0;
     }
 
+    private boolean atCommandStart = true;
+
+    /** 消息类命令只在行首或 run 之后进入消息模式，避免把 SNBT 键/普通名称当成命令。 */
+    private boolean startsMessageCommand() {
+        return atCommandStart;
+    }
+
+    private void updateCommandState(int type) {
+        if (type == NL) {
+            atCommandStart = true;
+        } else if (type == KW_RUN) {
+            atCommandStart = true;
+        } else if (type != WS && type != COMMENT && type != SKIP) {
+            atCommandStart = false;
+        }
+    }
+
+    @Override
+    public void emit(org.antlr.v4.runtime.Token token) {
+        super.emit(token);
+        updateCommandState(token.getType());
+    }
+
     /** 扫描目标选择器的 [...] 部分，允许 NBT/列表里嵌套的方括号与引号。 */
     private void scanSelectorArguments() {
         if (_input.LA(1) != '[') return;
@@ -79,11 +102,11 @@ KW_OBJECTIVES : 'objectives' ;
 KW_PLAYERS    : 'players' ;
 KW_SCORE      : 'score' ;
 KW_MATCHES    : 'matches' ;
-COM_SAY       : 'say' -> pushMode(MESSAGE_MODE) ;
-COM_TELLRAW   : 'tellraw' -> pushMode(MESSAGE_MODE) ;
-COM_TITLE     : 'title' -> pushMode(MESSAGE_MODE) ;
+COM_SAY       : 'say' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
+COM_TELLRAW   : 'tellraw' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
+COM_TITLE     : 'title' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_GAMERULE  : 'gamerule' ;
-COM_TAG       : 'tag' -> pushMode(MESSAGE_MODE) ;
+COM_TAG       : 'tag' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_SUMMON    : 'summon' ;
 CH_MODIFY     : 'modify' ;
 CH_REMOVE     : 'remove' ;

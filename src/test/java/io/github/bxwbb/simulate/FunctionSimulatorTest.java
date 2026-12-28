@@ -198,6 +198,20 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void dataSnbtAcceptsMessageCommandWordsAsKeys() throws IOException {
+        Run run = run("""
+                data modify storage test:data item set value {Inventory:[{Slot:-106b,tag:{kalcifer:1}}],say:2,tellraw:3,title:4}
+                execute if data storage test:data item run say found
+                """);
+
+        assertEquals("{Inventory:[{Slot:-106b,tag:{kalcifer:1}}],say:2,tellraw:3,title:4}",
+                root(run, "test:data").require("item").toSnbt());
+        assertTrue(run.recorder().says.contains("found"), run.recorder().says.toString());
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals(2, run.simulator().getExecutedCommandCount());
+    }
+
+    @Test
     void dataModifyAppendEmptyListToNegativeLastListElement() throws IOException {
         Run run = run("""
                 data modify storage test:data stack set value [[1],[]]

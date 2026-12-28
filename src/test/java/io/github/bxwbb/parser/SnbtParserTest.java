@@ -120,4 +120,22 @@ class SnbtParserTest {
         assertTrue(snbt.contains("\"a.b\":-0.5d"));
         assertEquals(original, SnbtParser.parse(snbt));
     }
+
+    @Test
+    void parsesMessageCommandWordsAsSnbtKeys() {
+        NbtCompound root = assertInstanceOf(NbtCompound.class,
+                SnbtParser.parse("{Inventory:[{Slot:-106b,tag:{kalcifer:1}}]}"));
+        NbtList inventory = assertInstanceOf(NbtList.class, root.require("Inventory"));
+        NbtCompound item = assertInstanceOf(NbtCompound.class, inventory.get(0));
+        assertEquals(new NbtByte((byte) -106), item.require("Slot"));
+        NbtCompound tag = assertInstanceOf(NbtCompound.class, item.require("tag"));
+        assertEquals(new NbtInt(1), tag.require("kalcifer"));
+
+        NbtCompound keywords = assertInstanceOf(NbtCompound.class,
+                SnbtParser.parse("{tag:1,say:2,tellraw:3,title:4}"));
+        assertEquals(new NbtInt(1), keywords.require("tag"));
+        assertEquals(new NbtInt(2), keywords.require("say"));
+        assertEquals(new NbtInt(3), keywords.require("tellraw"));
+        assertEquals(new NbtInt(4), keywords.require("title"));
+    }
 }
