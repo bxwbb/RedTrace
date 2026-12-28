@@ -160,4 +160,36 @@ class HoverPreviewUiTest {
         assertTrue(replace.contains("\u001b[0m\u001b[48;2;30;30;46m"),
                 "JSON 高亮后仍应保持预览窗背景色：" + replace);
     }
+
+    @Test
+    void hoverPopupKeepsSyntaxHighlightingOnCoveredSourceLines() throws IOException {
+        Path main = write("pack/data/demo/function/overlay.mcfunction", """
+                function demo:lib/target
+                execute as @e[type=pig] run say "AFTER_POPUP"
+                say third
+                """);
+        write("pack/data/demo/function/lib/target.mcfunction", """
+                say alpha
+                say beta
+                """);
+        EmacsSession session = session(main);
+        session.selectedWindow().charOffset =
+                session.buffer().line(0).indexOf("demo:lib/target") + 2;
+        long start = 50_000L;
+        session.tickHover(start);
+        session.tickHover(start + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+        Screen shown = EmacsRenderer.render(session, 16, 100);
+        String covered = shown.lines().get(1);
+
+        assertTrue(shown.plainLine(1).contains("execute as"),
+                "弹窗左侧应保留被遮挡源行的前缀：" + shown.plainLine(1));
+        assertTrue(shown.plainLine(1).contains("AFTER_POPUP"),
+                "弹窗右侧应保留被遮挡源行的后缀：" + shown.plainLine(1));
+        assertTrue(shown.plainLine(1).contains("┌─ demo:lib/target"),
+                "预览弹窗仍应覆盖在源行上");
+        assertTrue(covered.contains("38;2;137;180;250;1mexecute"),
+                "被遮挡源行的前缀仍应保留命令高亮：" + covered);
+        assertTrue(covered.contains("38;2;166;227;161mAFTER_POPUP"),
+                "被遮挡源行的后缀仍应保留字符串高亮：" + covered);
+    }
 }

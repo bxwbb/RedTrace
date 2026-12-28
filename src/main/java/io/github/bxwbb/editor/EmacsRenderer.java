@@ -4,6 +4,7 @@ import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerStatus;
 
 import io.github.bxwbb.debug.StorageMutation;
+import org.jline.utils.AttributedCharSequence;
 import org.jline.utils.AttributedString;
 
 import java.nio.file.Path;
@@ -395,7 +396,7 @@ public final class EmacsRenderer {
         for (int row = 0; row < popup.size(); row++) {
             int screenRow = top + row;
             if (screenRow < 0 || screenRow >= rows - 1) break;
-            lines.set(screenRow, overlayRow(lines.get(screenRow), left, popup.get(row), width, columns));
+            lines.set(screenRow, overlayRow(lines.get(screenRow), left, popup.get(row), width));
         }
     }
 
@@ -433,11 +434,16 @@ public final class EmacsRenderer {
         return null;
     }
 
-    private static String overlayRow(String originalAnsi, int left, String overlayAnsi, int width, int columns) {
-        String plain = AttributedString.stripAnsi(originalAnsi);
-        String prefix = DisplayWidth.renderRange(plain, 0, left);
-        String suffix = DisplayWidth.renderRange(plain, left + width, Math.max(0, columns - left - width));
-        return prefix + overlayAnsi + suffix;
+    private static String overlayRow(String originalAnsi, int left, String overlayAnsi, int width) {
+        AttributedString original = AttributedString.fromAnsi(originalAnsi);
+        int totalColumns = original.columnLength();
+        int prefixEnd = Math.max(0, Math.min(left, totalColumns));
+        int suffixStart = Math.max(prefixEnd, Math.min(left + width, totalColumns));
+        String prefix = original.columnSubSequence(0, prefixEnd)
+                .toAnsi(0x1000000, AttributedCharSequence.ForceMode.None);
+        String suffix = original.columnSubSequence(suffixStart, totalColumns)
+                .toAnsi(0x1000000, AttributedCharSequence.ForceMode.None);
+        return prefix + RESET + overlayAnsi + RESET + suffix;
     }
 
     private record Body(List<String> rows, int cursorRow) {
