@@ -5,6 +5,7 @@ import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.GameContext;
+import io.github.bxwbb.simulate.ReferencedBlock;
 import io.github.bxwbb.simulate.Scoreboard;
 import io.github.bxwbb.simulate.TargetSelector;
 import io.github.bxwbb.storage.NbtString;
@@ -24,6 +25,7 @@ import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -507,6 +509,42 @@ class MinecraftServerCommandUiTest {
 
         assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
         assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()));
+    }
+
+    @Test
+    void normalRunLoadsReferencedBlockAndProbesServerBlockPredicate() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put("data get block 5 6 7", List.of(
+                "Chest has the following block data: {id:\"minecraft:chest\",Items:[]}"));
+        server.executeOutputLinesByCommand.put("scoreboard players get #rtbp rt_blk_probe",
+                List.of("#rtbp has 1 [rt_blk_probe]"));
+        session = session(write("block-condition-server.mcfunction",
+                "execute if block 5 6 7 minecraft:chest run say found\n"), server);
+
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.message().startsWith("Simulation finished"));
+
+        assertTrue(server.executedCommands.contains("data get block 5 6 7"),
+                server.executedCommands.toString());
+        assertTrue(server.executedCommands.contains("scoreboard players get #rtbp rt_blk_probe"),
+                server.executedCommands.toString());
+        assertTrue(server.sentCommands.contains("scoreboard objectives add rt_blk_probe dummy"),
+                server.sentCommands.toString());
+        assertTrue(server.sentCommands.stream().anyMatch(command ->
+                        command.startsWith("execute if block 5 6 7 minecraft:chest"
+                                + " run scoreboard players set #rtbp rt_blk_probe 1")),
+                server.sentCommands.toString());
+        assertTrue(server.sentCommands.contains("scoreboard objectives remove rt_blk_probe"),
+                server.sentCommands.toString());
+        assertTrue(server.sentCommands.contains("say found"), server.sentCommands.toString());
+        ReferencedBlock loaded = session.gameContextSnapshot()
+                .block("minecraft:overworld", 5, 6, 7);
+        assertNotNull(loaded);
+        assertEquals("minecraft:chest", loaded.type());
+        assertEquals(Boolean.TRUE, loaded.typeChecks().get("minecraft:chest"));
+        assertEquals(ReferencedBlock.BlockEntityState.PRESENT, loaded.blockEntityState());
+        assertTrue(loaded.nbt() != null && loaded.nbt().get("Items") != null);
     }
 
     @Test

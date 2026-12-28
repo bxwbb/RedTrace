@@ -117,6 +117,7 @@ KW_AS         : 'as' ;
 KW_AT         : 'at' ;
 KW_POSITIONED : 'positioned' ;
 KW_ENTITY     : 'entity' ;
+KW_BLOCK      : 'block' ;
 TILDE         : '~' ;
 
 // ---- 字面量 ----

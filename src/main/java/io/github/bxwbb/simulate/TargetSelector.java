@@ -29,15 +29,25 @@ public final class TargetSelector {
         ALL_ENTITIES, ALL_PLAYERS, NEAREST_PLAYER, RANDOM_PLAYER, EXECUTOR
     }
 
-    public record Source(double x, double y, double z, int executorIndex) {
-        public static final Source ORIGIN = new Source(0, 0, 0, -1);
+    public record Source(String dimension, double x, double y, double z, int executorIndex) {
+        public static final Source ORIGIN = new Source(
+                ReferencedBlock.DEFAULT_DIMENSION, 0, 0, 0, -1);
+
+        public Source(double x, double y, double z, int executorIndex) {
+            this(ReferencedBlock.DEFAULT_DIMENSION, x, y, z, executorIndex);
+        }
 
         public Source withExecutor(int index) {
-            return new Source(x, y, z, index);
+            return new Source(dimension, x, y, z, index);
         }
 
         public Source withPosition(double newX, double newY, double newZ) {
-            return new Source(newX, newY, newZ, executorIndex);
+            return new Source(dimension, newX, newY, newZ, executorIndex);
+        }
+
+        public Source withDimension(String newDimension) {
+            return new Source(ReferencedBlock.normalizeDimension(newDimension),
+                    x, y, z, executorIndex);
         }
     }
 

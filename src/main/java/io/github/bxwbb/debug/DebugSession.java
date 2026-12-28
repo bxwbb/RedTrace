@@ -548,6 +548,14 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         }
     }
 
+    /** 解析并缓存方块标签，供只读预演评估 if/unless block。 */
+    public List<String> resolveBlockTag(String rawId) {
+        synchronized (lock) {
+            requireReadableLocked();
+            return simulator.resolveBlockTag(rawId);
+        }
+    }
+
     /** 在暂停中替换当前调试会话的游戏上下文，后续命令会使用新状态。 */
     public void loadGameContext(GameContext gameContext) {
         synchronized (lock) {

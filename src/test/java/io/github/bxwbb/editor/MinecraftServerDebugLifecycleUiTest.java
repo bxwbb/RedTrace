@@ -7,6 +7,7 @@ import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleValue;
 import io.github.bxwbb.simulate.GameRules;
 import io.github.bxwbb.simulate.FormattedText;
+import io.github.bxwbb.simulate.ReferencedBlock;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
 import io.github.bxwbb.storage.NbtString;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -454,6 +456,45 @@ class MinecraftServerDebugLifecycleUiTest {
             assertTrue(jumped.lines().stream().anyMatch(line ->
                             line.contains(EmacsRenderer.DEBUG_TREE_SELECTED_STYLE) && line.contains(pigUuid)),
                     "跳转后实体树中的对应条目应可见并处于选中状态");
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
+    void debugStepPreviewEvaluatesBlockConditionsFromGameContext() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            Path file = write("if-block-preview.mcfunction",
+                    "execute if block 0 64 0 minecraft:stone run function demo:foo\n");
+            EmacsSession session = session(file, server);
+            session.loadGameContext(GameContext.blank().withBlocks(List.of(new ReferencedBlock(
+                    "minecraft:overworld", 0, 64, 0, "minecraft:stone", null, Map.of(),
+                    ReferencedBlock.BlockEntityState.UNKNOWN, null))));
+            session.resize(40, 160);
+
+            press(session, 'c', 'd');
+            session.handleKey(KeyEvent.ctrl('x'));
+            session.handleKey(KeyEvent.character(' '));
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.lineIndex() == 0);
+
+            press(session, 'c', 's');
+            assertTrue(session.message().contains("Next line calls a function"), session.message());
+            Screen preview = EmacsRenderer.render(session, 40, 160);
+            assertTrue(preview.lines().stream().anyMatch(line ->
+                            line.contains("if 子命令：通过")),
+                    "步进预演应显示方块条件通过：" + preview.lines());
+            assertTrue(preview.lines().stream().anyMatch(line ->
+                            line.contains("方块谓词：minecraft:stone")),
+                    "步进预演应显示方块谓词：" + preview.lines());
+            assertTrue(preview.lines().stream().anyMatch(line -> line.contains("run 子命令")),
+                    "方块条件通过后预演应显示 run 子命令：" + preview.lines());
         } finally {
             EditorLocalization.restore(snapshot);
         }

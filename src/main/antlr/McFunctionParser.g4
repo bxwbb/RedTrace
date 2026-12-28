@@ -174,7 +174,33 @@ terminalCondition
     : COM_DATA CH_STORAGE resourceLocation (nbt_expr | snbt)
     | KW_PREDICATE snbt
     | KW_ENTITY targetSelector
+    | KW_BLOCK position blockPredicate
     | KW_SCORE name name (scoreComparator name name | KW_MATCHES randomRange)
+    ;
+
+// Java 版方块谓词：方块 ID 或 #方块标签，后面可跟方块状态与方块实体 NBT。
+blockPredicate
+    : blockIdentifier blockStates? blockNbt?
+    ;
+
+blockIdentifier
+    : TAG_ID
+    | HASH_HOLDER
+    | resourceLocation
+    | name
+    ;
+
+blockStates
+    : LBRACK (blockStateEntry (COMMA blockStateEntry)*)? RBRACK
+    ;
+
+blockStateEntry
+    : (name | STRING) OP_SET snbt
+    ;
+
+// 只接受复合标签，避免把后面的 run 当成可选 NBT 谓词。
+blockNbt
+    : LBRACE (snbtPair (COMMA snbtPair)*)? RBRACE
     ;
 
 scoreComparator
@@ -249,7 +275,7 @@ name
     | KW_PREDICATE | KW_FUNCTION | KW_WITH | KW_STORE | KW_TRUE | KW_FALSE
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
-    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY | COM_TAG | HASH_HOLDER
+    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | HASH_HOLDER
     ;
 
 // ==================== 资源位置 ====================

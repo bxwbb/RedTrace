@@ -76,6 +76,7 @@ public final class FunctionSimulator {
     private final Random worldRandom = new Random(0x5EED_2026L);
     private final Map<String, RandomSequence> randomSequences = new LinkedHashMap<>();
     private final Map<String, List<String>> entityTypeTagCache = new HashMap<>();
+    private final Map<String, List<String>> blockTagCache = new HashMap<>();
     private long randomDefaultSeed;
     private boolean randomDefaultIncludeWorldSeed = true;
     private boolean randomDefaultIncludeSequenceId = true;
@@ -772,8 +773,19 @@ public final class FunctionSimulator {
 
     /** 从数据包 tags/entity_type 读取实体类型标签并展开嵌套标签，结果按实体类型 ID 去重。 */
     public List<String> resolveEntityTypeTag(String rawId) {
+        return resolveTypeTag(rawId, List.of("entity_type", "entity_types"),
+                entityTypeTagCache, "实体类型");
+    }
+
+    /** 从数据包 tags/block 读取方块标签并展开嵌套标签，结果按方块 ID 去重。 */
+    public List<String> resolveBlockTag(String rawId) {
+        return resolveTypeTag(rawId, List.of("block", "blocks"), blockTagCache, "方块");
+    }
+
+    private List<String> resolveTypeTag(String rawId, List<String> kinds,
+                                        Map<String, List<String>> cache, String label) {
         String id = rawId.contains(":") ? rawId : "minecraft:" + rawId;
-        List<String> cached = entityTypeTagCache.get(id);
+        List<String> cached = cache.get(id);
         if (cached != null) return cached;
         int separator = id.indexOf(':');
         String namespace = id.substring(0, separator);
@@ -781,7 +793,7 @@ public final class FunctionSimulator {
         Path packRoot = repository.packRoot();
         List<Path> candidates = new ArrayList<>();
         for (String dataRoot : List.of("data", "")) {
-            for (String kind : List.of("entity_type", "entity_types")) {
+            for (String kind : kinds) {
                 Path base = dataRoot.isEmpty() ? packRoot : packRoot.resolve(dataRoot);
                 candidates.add(base.resolve(namespace).resolve("tags").resolve(kind).resolve(pathName + ".json"));
             }
@@ -795,7 +807,7 @@ public final class FunctionSimulator {
             }
         }
         if (file == null) {
-            throw new CommandExecutionException("找不到实体类型标签：#" + id);
+            throw new CommandExecutionException("找不到" + label + "标签：#" + id);
         }
         NbtTag parsed;
         try {
@@ -803,10 +815,12 @@ public final class FunctionSimulator {
             if (text.startsWith("\uFEFF")) text = text.substring(1);
             parsed = SnbtParser.parse(text);
         } catch (IOException | RuntimeException exception) {
-            throw new CommandExecutionException("读取实体类型标签 #" + id + " 失败：" + messageOf(exception));
+            throw new CommandExecutionException("读取" + label + "标签 #" + id + " 失败："
+                    + messageOf(exception));
         }
         if (!(parsed instanceof NbtCompound compound) || !(compound.get("values") instanceof NbtList values)) {
-            throw new CommandExecutionException("实体类型标签 #" + id + " 必须是含 values 列表的 JSON 对象");
+            throw new CommandExecutionException(label + "标签 #" + id
+                    + " 必须是含 values 列表的 JSON 对象");
         }
         LinkedHashSet<String> result = new LinkedHashSet<>();
         for (int i = 0; i < values.size(); i++) {
@@ -821,11 +835,11 @@ public final class FunctionSimulator {
                     required = scalar.asLong() != 0;
                 }
             } else {
-                throw new CommandExecutionException("实体类型标签 #" + id + " 的 values 元素无效");
+                throw new CommandExecutionException(label + "标签 #" + id + " 的 values 元素无效");
             }
             try {
                 if (entryId.startsWith("#")) {
-                    result.addAll(resolveEntityTypeTag(entryId.substring(1)));
+                    result.addAll(resolveTypeTag(entryId.substring(1), kinds, cache, label));
                 } else {
                     result.add(entryId.contains(":") ? entryId : "minecraft:" + entryId);
                 }
@@ -834,7 +848,7 @@ public final class FunctionSimulator {
             }
         }
         List<String> resolved = List.copyOf(result);
-        entityTypeTagCache.put(id, resolved);
+        cache.put(id, resolved);
         return resolved;
     }
 
@@ -1961,6 +1975,7 @@ public final class FunctionSimulator {
                             finalCondition.KW_UNLESS() != null);
                     boolean unless = finalCondition.KW_UNLESS() != null;
                     boolean holds = unless ? !outcome.matches() : outcome.matches();
+                    if (outcome.unavailable()) holds = false;
                     CommandResult result = holds
                             ? CommandResult.success(unless ? 1 : outcome.resultCount())
                             : CommandResult.conditionFalse();
@@ -2051,6 +2066,7 @@ public final class FunctionSimulator {
             if (part.condition() != null) {
                 ConditionResult outcome = evaluateConditionForTrace(part.condition(), call, part.KW_UNLESS() != null);
                 boolean holds = part.KW_UNLESS() == null ? outcome.matches() : !outcome.matches();
+                if (outcome.unavailable()) holds = false;
                 if (!holds) {
                     emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
                     plans.add(new ExecutePlan(source, List.of(), CommandResult.conditionFalse(),
@@ -2283,6 +2299,7 @@ public final class FunctionSimulator {
             }
         }
         boolean holds = unless ? !outcome.matches() : outcome.matches();
+        if (outcome.unavailable()) holds = false;
         emitExecuteTrace(new ExecuteTrace((unless ? "unless" : "if") + " 子命令："
                 + (holds ? "通过" : "不通过"), details));
         return outcome;
@@ -2315,9 +2332,20 @@ public final class FunctionSimulator {
             } else if (condition.KW_ENTITY() != null) {
                 details.add(ExecuteTrace.leaf("实体选择器：" + condition.targetSelector().getText()));
                 details.add(ExecuteTrace.leaf("匹配结果：result=" + outcome.resultCount()));
+            } else if (condition.KW_BLOCK() != null) {
+                int[] position = resolveBlockPosition(condition.position());
+                details.add(ExecuteTrace.leaf("执行维度：" + source.dimension()));
+                details.add(ExecuteTrace.leaf("方块位置：" + position[0] + " "
+                        + position[1] + " " + position[2]));
+                details.add(ExecuteTrace.leaf("方块谓词："
+                        + condition.blockPredicate().getText()));
+                details.add(ExecuteTrace.leaf(outcome.unavailable()
+                        ? "匹配结果：未知（引用方块信息不足）"
+                        : "匹配结果：result=" + outcome.resultCount()));
             }
         }
         boolean holds = unless ? !outcome.matches() : outcome.matches();
+        if (outcome.unavailable()) holds = false;
         emitExecuteTrace(new ExecuteTrace((unless ? "unless" : "if") + " 子命令："
                 + (holds ? "通过" : "不通过"), details));
         return outcome;
@@ -2346,6 +2374,13 @@ public final class FunctionSimulator {
 
     private ConditionResult evaluateTerminalCondition(McFunctionParser.TerminalConditionContext condition,
                                                         CommandCall call) {
+        if (condition.KW_BLOCK() != null) {
+            Boolean matched = evaluateBlockCondition(condition);
+            if (matched == null) {
+                return new ConditionResult(false, 0, true);
+            }
+            return new ConditionResult(matched, matched ? 1 : 0);
+        }
         if (condition.KW_ENTITY() != null) {
             List<TargetSelector.Target> selected = selectTargets(condition.targetSelector().getText(), call);
             return new ConditionResult(!selected.isEmpty(), selected.size());
@@ -2412,7 +2447,81 @@ public final class FunctionSimulator {
         throw new CommandExecutionException("不支持的 execute 条件");
     }
 
-    private record ConditionResult(boolean matches, int resultCount) {
+    /**
+     * 对引用方块求值。方块尚未被引用时先记录坐标占位（其余字段未知），
+     * 再按当前执行维度查找；信息不足时按未通过处理，但不把未知结果写入谓词缓存。
+     */
+    private Boolean evaluateBlockCondition(McFunctionParser.TerminalConditionContext condition) {
+        BlockPredicate predicate = BlockPredicate.from(condition.blockPredicate());
+        int[] position = resolveBlockPosition(condition.position());
+        ReferencedBlock block = context.block(source.dimension(), position[0], position[1], position[2]);
+        if (block == null) {
+            block = new ReferencedBlock(source.dimension(), position[0], position[1], position[2],
+                    null, null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null);
+            context.putBlock(block);
+        }
+        if (block.blockEntityState() == ReferencedBlock.BlockEntityState.UNKNOWN) {
+            try {
+                Optional<ReferencedBlock> loaded = serverCommandMirror.loadBlockEntity(
+                        block.dimension(), block.x(), block.y(), block.z());
+                if (loaded.isPresent()) {
+                    ReferencedBlock fetched = loaded.get();
+                    block = new ReferencedBlock(block.dimension(), block.x(), block.y(), block.z(),
+                            block.type(), block.states(), block.typeChecks(),
+                            fetched.blockEntityState(), fetched.nbt());
+                    context.putBlock(block);
+                }
+            } catch (IOException exception) {
+                throw new CommandExecutionException(EditorLocalization.t(
+                        "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+            }
+        }
+        Boolean matched = predicate.matches(block, this::resolveBlockTag);
+        if (matched == null) {
+            try {
+                Optional<Boolean> probed = serverCommandMirror.testBlockPredicate(
+                        block.dimension(), block.x(), block.y(), block.z(), predicate);
+                if (probed.isPresent()) {
+                    matched = probed.get();
+                }
+            } catch (IOException exception) {
+                throw new CommandExecutionException(EditorLocalization.t(
+                        "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+            }
+        }
+        if (matched != null && !block.typeChecks().containsKey(predicate.cacheKey())) {
+            Map<String, Boolean> checks = new LinkedHashMap<>(block.typeChecks());
+            checks.put(predicate.cacheKey(), matched);
+            String knownType = block.type();
+            if (Boolean.TRUE.equals(matched) && !predicate.tag() && knownType == null) {
+                knownType = predicate.id();
+            }
+            context.putBlock(new ReferencedBlock(block.dimension(), block.x(), block.y(), block.z(),
+                    knownType, block.states(), checks, block.blockEntityState(), block.nbt()));
+        }
+        return matched;
+    }
+
+    private int[] resolveBlockPosition(McFunctionParser.PositionContext position) {
+        List<McFunctionParser.CoordinateContext> coordinates = position.coordinate();
+        double x = resolveCoordinate(coordinates.get(0), source.x());
+        double y = resolveCoordinate(coordinates.get(1), source.y());
+        double z = resolveCoordinate(coordinates.get(2), source.z());
+        return new int[]{blockCoordinate(x), blockCoordinate(y), blockCoordinate(z)};
+    }
+
+    private static int blockCoordinate(double value) {
+        double floored = Math.floor(value);
+        if (floored < Integer.MIN_VALUE || floored > Integer.MAX_VALUE) {
+            throw new CommandExecutionException("方块坐标超出 32 位整数范围：" + value);
+        }
+        return (int) floored;
+    }
+
+    private record ConditionResult(boolean matches, int resultCount, boolean unavailable) {
+        ConditionResult(boolean matches, int resultCount) {
+            this(matches, resultCount, false);
+        }
     }
 
     private StoreOperation parseStore(McFunctionParser.ExecPartContext part) {

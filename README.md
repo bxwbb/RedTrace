@@ -326,7 +326,7 @@ System.out.println(output.text());   // The game is frozen
 - `C-c C-r`（调试模式中）：以当前已保存的 `.mcfunction` 为主函数异步启动 `DebugSession`，输出仍进入右侧只读的 `*RedTrace Output*`，焦点留在源窗口。启动 `DebugSession` 前会启动 Minecraft 26.3 服务器；启动、自动冻结、gamerule 同步和实体快照流程见“Minecraft 服务器设置”小节，实体快照写入后调试会话才开始。调试模拟中每条在本地成功执行的最终命令（包括函数体内、`execute ... run`、`return run` 和宏展开后的命令）都会按执行顺序逐条同步发送到服务端；`execute`、`function`、`return` 这些容器只由本地调度，不会重复发送。`execute ... run` 中的叶子命令会按最终执行上下文发送为 `execute as <执行者UUID> [at <坐标实体UUID>] [positioned <最终坐标>] run <叶子命令>`，每个最终到达 `run` 的实体分支各发一条；`as`/`at` 匹配的每个实体会分别出现在对应命令中，`at` 之后被 `positioned` 覆盖时同时保留最终绝对坐标；函数体内和 `if/unless function` 条件中的叶子命令同样沿用所属 execute 上下文。条件、`store` 与函数调度仍只由本地解释器决定。服务器未安装、EULA 未同意、Java 不可用或无法创建服务器进程时，本次调试不会开始。与普通模式 `C-c C-r` 的区别是：它会读取 `C-x space` 设置的断点，并在断点处暂停。停止在入口或把命令错误当作暂停点都已关闭：`stopOnEntry=false`、`stopOnCommandError=false`，普通命令错误仍记录但继续运行。主控制台的调试会话使用 `pauseAfterCommand=true`：普通断点行先执行完成，再停在这一行，所以暂停行下方显示的就是这条指令刚才产生的摘要。**含函数调用的行是例外**：如果断点正好命中 `function` 或 `execute ... run function` 调用行，会先停在该行**执行前**（此时还没有执行被调函数，函数名已高亮，之后可按 `C-c i` 步入或 `C-c s` 执行整个函数）。
 - `C-c s`（先按 `Ctrl+C`，再按不带 Ctrl 的小写 `s`）：调试暂停时的“下一步”（step over）。从当前暂停行继续，执行下一行完成后停在该行；如果下一行是 `function` 调用，会**完整执行被调函数**（函数内部所有命令都会执行，聊天输出和 storage 变化都会保留），只是不进入被调函数内部逐行调试，执行完整个函数后停在调用者这一行。如果当前正停在尚未执行的函数调用行（断点命中或步入遇到），`C-c s` 也会完整执行该函数，并在调用行完成后暂停（此时摘要和 storage 变化会显示在这条调用行上）。没有暂停的会话时显示 `No active debug session`；运行中显示 `Program is running`。原来的 `C-c C-s` 需要使用 `Ctrl+S`，已被 Windows Terminal 在终端层吞掉，因此不再是正式快捷键；代码仅在会传递 Ctrl-S 的其他终端保留兼容。
 - `C-c i`（先按 `Ctrl+C`，再按不带 Ctrl 的小写 `i`）：调试暂停时的“步入”（step into）。从当前暂停行继续：如果下一行是 `function` 调用，会进入被调函数并打开它的 `.mcfunction`，在该函数第一行执行完成后暂停；`execute ... run function ...` 以及 `return run function ...` 嵌套调用同样会进入。**进入函数后可以继续步入更深层调用**：如果函数第一行（或步入过程中遇到的下一条目标命令）又是 `function` / `execute ... run function`，会先停在该调用行执行前，再按 `C-c i` 就继续进入下一层；按 `C-c s` 则整体执行该层函数并在该调用行完成后暂停。进入后 `C-c s` 在函数内部逐行执行，`C-c C-n` 继续到下一断点或结束；函数逐行执行完最后一行后回到调用者继续调试，整个调试结束后源窗口仍恢复原主函数缓冲区、光标和滚动位置。下一行不是函数调用时，步入执行它并在完成后停在该行。没有暂停的会话或运行中分别提示 `No active debug session` / `Program is running`。
-- 步进前预演：下一条可执行命令会调用函数时，按 `C-c s` 会先在暂停行下显示只读预演树，再提示 `下一行会调用函数：i 步入  s 步进  (C-g Cancel)`。预演使用当前游戏上下文的 storage、记分板、实体列表、当前执行来源（执行者下标和位置）以及数据包 `tags/entity_type` 中的实体类型标签，按分支求值 `if/unless`（含 `if/unless entity`）、`as/at/positioned` 和 `store`；`as` 节点列出匹配的调用者 UUID（带下划线超链接），该调用者分支后续的条件、store、嵌套子命令和 `run` 步骤都嵌在调用者节点下。`if/unless` 或 `as/at` 不成立、`as/at` 匹配 0 个实体时显示“分支执行中断：后续子命令不执行”，不会出现步入/步进提示，也不会显示“条件已通过”。含 `if/unless function` 或随机提供器时不做确定性预演，仍按原方式保守提示；按 `C-g` 取消预演会恢复原暂停行和 trace。
+- 步进前预演：下一条可执行命令会调用函数时，按 `C-c s` 会先在暂停行下显示只读预演树，再提示 `下一行会调用函数：i 步入  s 步进  (C-g Cancel)`。预演使用当前游戏上下文的 storage、计分板、实体列表、引用方块列表、当前执行来源（执行者下标、位置和维度）以及数据包 `tags/entity_type` 中的实体类型标签、`tags/block` 中的方块标签，按分支求值 `if/unless`（含 `if/unless entity` 和 `if/unless block`）、`as/at/positioned` 和 `store`；`if/unless block` 会显示执行维度、方块位置、方块谓词和匹配结果；`as` 节点列出匹配的调用者 UUID（带下划线超链接），该调用者分支后续的条件、store、嵌套子命令和 `run` 步骤都嵌在调用者节点下。`if/unless` 或 `as/at` 不成立、`as/at` 匹配 0 个实体时显示“分支执行中断：后续子命令不执行”，不会出现步入/步进提示，也不会显示“条件已通过”。含 `if/unless function` 或随机提供器时不做确定性预演，仍按原方式保守提示；按 `C-g` 取消预演会恢复原暂停行和 trace。
 - `C-c C-n`（或 `C-c n`）：调试暂停时继续执行到下一个断点行完成后暂停，或继续到程序结束。按下后当前行高亮、黄色箭头和摘要立即消失（此时没有暂停行）；若又命中下一个断点，只在新暂停行显示它的箭头、高亮和这条新暂停行的摘要。
 - `C-c C-q`：退出调试模式并取消仍活动的调试会话；高亮消失，源窗口恢复运行前的主函数缓冲区和光标，mode line 徽标恢复 `-- NORMAL --`；同时停止 Minecraft 服务器并清理运行文件。如果本来不在调试模式，显示 `Not in debug mode`。
 
@@ -787,6 +787,9 @@ execute <子命令>... (if|unless) <condition>
              | data storage <id> <SNBT>
              | predicate <SNBT>
              | function <id>
+             | block <pos> <block-predicate>
+
+<block-predicate> := <block-id>|<#block-tag> [ [state=value,...] ] [ {NBT} ]
 
 <type> := byte | short | int | long | float | double
 ```
@@ -801,6 +804,7 @@ execute <子命令>... (if|unless) <condition>
 - **`data storage <id> <path>`**：路径至少选中一个标签时为真；storage 不存在时为假。成功时的 result 是匹配数量。
 - **`data storage <id> <SNBT>`**：把 SNBT 与整个 storage 根复合标签匹配，模式是实际的子集：模式复合标签中出现的每个键都必须存在并递归匹配，实际可以有额外键。列表和数组要求长度相等、顺序一致；标量要求 NBT 类型和值都相等；布尔字面量 `true` / `false` 是 `1b` / `0b`。
 - **`function <id>`**：真正加载并执行该函数一次（它的聊天输出、数据修改等副作用都会保留），是否有返回值存在且返回值不为 0。`return 0`、`return fail`、Void 函数以及失败的 `return run` 都使条件为假；`return 7`、`return -1` 为真。`execute unless function` 对结果取反。
+- **`block <pos> <block-predicate>`**：按当前执行维度（当前模拟器默认主世界）在“游戏上下文 → 引用方块”中查找方块。`<pos>` 支持绝对坐标和 `~` 相对坐标，解析后向下取整为方块坐标；`<block-predicate>` 支持方块 ID、`#方块标签`，以及可选的 `[state=value,...]` 方块状态和 `{SNBT}` 方块实体 NBT 谓词；方块标签从数据包 `data/<namespace>/tags/block/`（兼容旧 `tags/blocks/`）递归读取。匹配成功后结尾条件 success/result=1；中间条件不成立会终止后续子命令。引用方块没有被加载、或类型/状态/NBT 信息不足时，按“条件不通过”处理，`unless block` 也不会因此通过，同时把该坐标记录为引用方块（占位信息保持未知）。已经确定的谓词结果会缓存到该方块的 `typeChecks`。在服务端路径中，方块实体状态未知时先通过 `/data get block` 读取 NBT；本地无法确定的类型/状态/NBT 谓词通过服务端 `execute if block ... run scoreboard players set ...` 和临时记分项探测真假并缓存，精确方块 ID 探测为真时还会补全 `type`。局部坐标 `^` 暂不支持（模拟器尚未建模执行旋转）。
 - **`store`** 可以出现多次，处理到它时先记录位置，不影响其他子命令；等最后一个结尾条件或 `run` 命令执行完后才写入：
   - `result` 写入内部命令的整数结果；`success` 写入 `1`（成功）或 `0`（失败或条件不成立）。如果内部命令是 **Void**（没有 success/result 输出，例如没有执行 `return` 的普通函数），则整个 `store` 不写入，目标保持原值（不存在则仍不存在）；例如 `execute store result storage t:d keep int 1 run function demo:void` 不会覆盖 `keep`。
   - 写入值 = `(result 或 success) × scale`，再按指定类型截断。`scale` 可以是普通整数或小数。
@@ -809,7 +813,7 @@ execute <子命令>... (if|unless) <condition>
   - `store` 的目标使用与 `data modify ... set` 相同的规则：纯键路径不存在会创建，带下标的路径必须已存在。
 - `execute` 自身的状态和结果来自结尾条件或内部命令；中途中断返回失败 0，结尾条件按上述匹配数量/1/0 输出。
 - `execute` 按 Java 版广度优先语义处理：先为所有命令上下文处理完 `if/unless`、`as/at/positioned` 和 `store` 记录，再执行 `run`，最后应用 `store`；因此某个分支 `run` 的内部副作用不会影响同一条 `execute` 其他分支的前置条件或选择器求值。
-- **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（内联 SNBT，见下）、`if/unless function`、`store result/success storage` 和 `run`，以及这些子命令的任意顺序/重复组合。已支持 `as/at/positioned` 上下文修饰与 `if/unless entity`；`align`、`anchored`、`facing`、`in`、`on`、`rotated`、`summon` 等上下文修饰，`store block/bossbar/entity/score`，以及 `biome`、`block`、`blocks`、`data block/entity`、`dimension`、`items`、`loaded`、`score`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。
+- **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（内联 SNBT，见下）、`if/unless function`、`if/unless block`、`store result/success storage` 和 `run`，以及这些子命令的任意顺序/重复组合。已支持 `as/at/positioned` 上下文修饰与 `if/unless entity`；`align`、`anchored`、`facing`、`in`、`on`、`rotated`、`summon` 等上下文修饰，`store block/bossbar/entity/score`，以及 `biome`、`blocks`、`data block/entity`、`dimension`、`items`、`loaded`、`score`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。`if block` 的局部坐标 `^` 也暂未实现。
 
 #### 内联谓词
 
@@ -955,6 +959,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- `execute if/unless block <pos> <block-predicate>` 已实现：按当前执行维度在引用方块中匹配方块 ID、`#方块标签`、可选方块状态 `[state=value,...]` 和方块实体 NBT 谓词；命令事件来源新增维度字段。绝对/相对坐标向下取整为方块坐标；未加载或类型/状态/NBT 信息不足时条件失败，`unless block` 也不会因此通过，同时把坐标记录为引用方块占位；已确定的谓词结果缓存到 `typeChecks`。服务端路径会通过 `/data get block` 读取未知的方块实体 NBT，并用临时记分项探测本地无法确定的方块谓词；精确方块 ID 探测成功时补全 `type`。支持用 `if/unless block` 作为结尾条件并返回 result=1/0；步进预演同步读取引用方块并显示执行维度、位置、谓词和匹配结果。局部坐标 `^` 暂未支持。
 - 游戏上下文新增“引用方块”列表（`List<ReferencedBlock>`），只保存命令引用到的方块；`GameContext` 新增 `blocks` 字段、`withBlocks` / `block` 访问方法，`MinecraftContext` 同步支持读取、替换、按维度和坐标查找与去重写入。`ReferencedBlock` 保存 `dimension`、`x`/`y`/`z`、可选精确 `type`、`states` 方块状态表（`null`/省略表示未知，空表表示确认无状态）、`typeChecks` 谓词真假缓存、`hasBlockEntity` 三态与方块实体 `nbt`；没有精确类型或没有缓存的谓词保持未知，不误判为不匹配。上下文 JSON 升级为 `version: 3` 并新增 `blocks` 数组，仍兼容读取 `version: 1`/`2`；调试树“游戏上下文”新增 `引用方块` 分支，按坐标显示并展开 `dimension`、`x`/`y`/`z`、`type`、`states`、`typeChecks`、`hasBlockEntity`、`nbt` 等全部非空字段。
 - `mts -us` 的计分板刷新改为同步全部计分项（包括 dummy 和原版统计准则），不再只刷新非 dummy 项；同时新增 `mts -u`（`update_all`）一次执行全部更新类别（当前为实体 + 全部计分项），并通过有序更新类别枚举让后续新增类别纳入同一全量更新流程。新增 `mts -u` 用法提示、全量刷新成功/失败消息及对应中英文文案。
 - 检测到玩家加入时自动执行一次 `-u` 全量更新：服务端进程新增原始输出行监听接口 `MinecraftServerLifecycle.setOutputListener(...)`，`EmacsSession` 从 `joined the game` 日志识别玩家加入；模拟线程运行时通过 `ServerCommandMirror.syncAtCommandBoundary(...)` 在下一条命令前安全刷新，暂停时走后台刷新并在 UI 线程写回，普通聊天或 `[Server]` 同名文本不会被误判。

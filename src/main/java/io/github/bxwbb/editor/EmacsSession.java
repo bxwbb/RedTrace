@@ -30,6 +30,8 @@ import io.github.bxwbb.debug.StorageMutation;
 import io.github.bxwbb.debug.TerminationInfo;
 import io.github.bxwbb.simulate.CommandCall;
 import io.github.bxwbb.simulate.CommandResult;
+import io.github.bxwbb.simulate.BlockPredicate;
+import io.github.bxwbb.simulate.ReferencedBlock;
 import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationOptions;
@@ -87,6 +89,8 @@ public final class EmacsSession {
     private static final String MINECRAFT_ENTITY_QUERY_COMMAND = "execute as @e run data get entity @s";
     private static final String MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND =
             "execute as @a run data get entity @s UUID";
+    private static final String BLOCK_PROBE_OBJECTIVE = "rt_blk_probe";
+    private static final String BLOCK_PROBE_HOLDER = "#rtbp";
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
@@ -138,6 +142,7 @@ public final class EmacsSession {
             new ConcurrentLinkedQueue<>();
     /** 服务端输出线程检测到玩家加入；由 UI 线程或模拟线程消费并执行一次全部更新。 */
     private final AtomicBoolean minecraftPlayerJoinUpdatePending = new AtomicBoolean();
+    private final Object referencedBlockProbeLock = new Object();
     private ExecutorService minecraftServerCommandExecutor;
     private boolean skipUnparsableLines;
     private EditorWindow markWindow;
@@ -1260,6 +1265,18 @@ public final class EmacsSession {
             public void syncAtCommandBoundary(MinecraftContext context) throws IOException {
                 syncPlayerJoinUpdateOnSimulationThread(context);
             }
+
+            @Override
+            public Optional<ReferencedBlock> loadBlockEntity(String dimension, int x, int y, int z)
+                    throws IOException {
+                return fetchReferencedBlockEntity(dimension, x, y, z);
+            }
+
+            @Override
+            public Optional<Boolean> testBlockPredicate(String dimension, int x, int y, int z,
+                                                        BlockPredicate predicate) throws IOException {
+                return probeReferencedBlockPredicate(dimension, x, y, z, predicate);
+            }
         };
     }
 
@@ -1278,6 +1295,82 @@ public final class EmacsSession {
         ServerScoreboardSnapshot snapshot = fetchServerFullSnapshot(lifecycle,
                 context.scoreboard().objectiveNames());
         applyServerScoreboardSnapshot(context, snapshot);
+    }
+
+    /** 通过 /data get block 读取引用方块的方块实体 NBT；无法确认时返回空 Optional。 */
+    private Optional<ReferencedBlock> fetchReferencedBlockEntity(String dimension, int x, int y, int z)
+            throws IOException {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return Optional.empty();
+        }
+        MinecraftServerCommandOutput output = lifecycle.execute(
+                blockDimensionCommand(dimension, "data get block " + x + " " + y + " " + z));
+        if (output.timedOut()) {
+            return Optional.empty();
+        }
+        for (String line : output.lines()) {
+            int brace = line.indexOf('{');
+            if (brace < 0) {
+                continue;
+            }
+            try {
+                NbtTag parsed = SnbtParser.parse(line.substring(brace).strip());
+                if (parsed instanceof NbtCompound nbt) {
+                    return Optional.of(new ReferencedBlock(dimension, x, y, z, null, null,
+                            Map.of(), ReferencedBlock.BlockEntityState.PRESENT, nbt));
+                }
+            } catch (RuntimeException ignored) {
+                // 非方块实体反馈或其他无关文本，继续检查后续行。
+            }
+        }
+        if (!output.lines().isEmpty()) {
+            return Optional.of(new ReferencedBlock(dimension, x, y, z, null, null,
+                    Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 在服务端探测 if block 的方块谓词。使用临时记分项保存 0/1 结果，避免依赖命令返回值；
+     * 所有设置命令用 send 排队，只有最后读取分数的命令需要等待文本反馈。
+     */
+    private Optional<Boolean> probeReferencedBlockPredicate(String dimension, int x, int y, int z,
+                                                             BlockPredicate predicate) throws IOException {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return Optional.empty();
+        }
+        synchronized (referencedBlockProbeLock) {
+            try {
+                lifecycle.send("scoreboard objectives add " + BLOCK_PROBE_OBJECTIVE + " dummy");
+                lifecycle.send("scoreboard players set " + BLOCK_PROBE_HOLDER + " "
+                        + BLOCK_PROBE_OBJECTIVE + " 0");
+                String normalizedDimension = ReferencedBlock.normalizeDimension(dimension);
+                String prefix = ReferencedBlock.DEFAULT_DIMENSION.equals(normalizedDimension)
+                        ? "execute " : "execute in " + normalizedDimension + " ";
+                lifecycle.send(prefix + "if block " + x + " " + y + " " + z + " "
+                        + predicate.cacheKey() + " run scoreboard players set "
+                        + BLOCK_PROBE_HOLDER + " " + BLOCK_PROBE_OBJECTIVE + " 1");
+                MinecraftServerCommandOutput output = lifecycle.execute(
+                        "scoreboard players get " + BLOCK_PROBE_HOLDER + " " + BLOCK_PROBE_OBJECTIVE);
+                Integer score = scoreFromServerFeedback(output.lines(), BLOCK_PROBE_OBJECTIVE);
+                return score == null ? Optional.empty() : Optional.of(score != 0);
+            } finally {
+                try {
+                    lifecycle.send("scoreboard objectives remove " + BLOCK_PROBE_OBJECTIVE);
+                } catch (IOException | RuntimeException ignored) {
+                    // 清理探测用临时记分项失败不应覆盖已经得到的谓词结果。
+                }
+            }
+        }
+    }
+
+    private static String blockDimensionCommand(String dimension, String command) {
+        String normalizedDimension = ReferencedBlock.normalizeDimension(dimension);
+        return ReferencedBlock.DEFAULT_DIMENSION.equals(normalizedDimension)
+                ? command
+                : "execute in " + normalizedDimension + " run " + command;
     }
 
     /**
@@ -3457,7 +3550,8 @@ public final class EmacsSession {
                     debugHighlightWindow.buffer.line(nextLine),
                     predictionContext.storage(), predictionContext.scoreboard(),
                     predictionContext.entities(), debugSession.getSourceSnapshot(),
-                    debugSession::resolveEntityTypeTag);
+                    debugSession::resolveEntityTypeTag, predictionContext.blocks(),
+                    debugSession::resolveBlockTag);
             if (preview.invokesFunction() && !preview.containsFunctionCondition()
                     && !preview.traces().isEmpty()) {
                 showDebugPreview(nextLine, preview.traces());
@@ -3621,7 +3715,8 @@ public final class EmacsSession {
             GameContext context = debugSession.getGameContext();
             return CommandInvocationPredictor.willInvokeFunction(text,
                     context.storage(), context.scoreboard(), context.entities(),
-                    debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag);
+                    debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
+                    context.blocks(), debugSession::resolveBlockTag);
         }
         return null;
     }

@@ -37,13 +37,24 @@ public final class CommandInvocationPredictor {
 
     public static boolean willInvokeFunction(String line, NbtStorage storage, Scoreboard scoreboard) {
         return willInvokeFunction(line, storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
-                tag -> List.of());
+                tag -> List.of(), List.of(), tag -> List.of());
     }
 
-    /** 使用当前游戏上下文的实体与执行来源预判是否会真正调用函数。 */
+    /** 兼容旧调用：不提供引用方块，方块谓词按信息不足保守处理。 */
     public static boolean willInvokeFunction(String line, NbtStorage storage, Scoreboard scoreboard,
                                              List<NbtCompound> entities, TargetSelector.Source source,
                                              Function<String, List<String>> entityTypeTagResolver) {
+        return willInvokeFunction(line, storage, scoreboard, entities, source, entityTypeTagResolver,
+                List.of(), tag -> List.of());
+    }
+
+    /** 使用当前游戏上下文的实体、引用方块、执行来源和标签解析器预判是否会真正调用函数。 */
+    public static boolean willInvokeFunction(String line, NbtStorage storage, Scoreboard scoreboard,
+                                             List<NbtCompound> entities,
+                                             TargetSelector.Source source,
+                                             Function<String, List<String>> entityTypeTagResolver,
+                                             List<ReferencedBlock> blocks,
+                                             Function<String, List<String>> blockTagResolver) {
         if (line == null || line.strip().isEmpty() || line.stripLeading().startsWith("#")) {
             return false;
         }
@@ -51,7 +62,8 @@ public final class CommandInvocationPredictor {
             var parsed = FunctionParser.parse("predict", line + "\n");
             if (parsed.lines().isEmpty()) return false;
             Outcome outcome = invocationOutcome(parsed.lines().getFirst().command(),
-                    storage, scoreboard, entities, source, entityTypeTagResolver);
+                    storage, scoreboard, entities, source, entityTypeTagResolver,
+                    blocks, blockTagResolver);
             return outcome == Outcome.INVOKED || outcome == Outcome.UNCERTAIN;
         } catch (RuntimeException exception) {
             return false;
@@ -65,13 +77,23 @@ public final class CommandInvocationPredictor {
      */
     public static Preview preview(String line, NbtStorage storage, Scoreboard scoreboard) {
         return preview(line, storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
-                tag -> List.of());
+                tag -> List.of(), List.of(), tag -> List.of());
     }
 
-    /** 使用当前游戏上下文的实体、执行来源和实体类型标签解析器生成完整预演树。 */
+    /** 兼容旧调用：不提供引用方块，方块谓词按信息不足保守处理。 */
     public static Preview preview(String line, NbtStorage storage, Scoreboard scoreboard,
                                   List<NbtCompound> entities, TargetSelector.Source source,
                                   Function<String, List<String>> entityTypeTagResolver) {
+        return preview(line, storage, scoreboard, entities, source, entityTypeTagResolver,
+                List.of(), tag -> List.of());
+    }
+
+    /** 使用当前游戏上下文的实体、引用方块、执行来源和标签解析器生成完整预演树。 */
+    public static Preview preview(String line, NbtStorage storage, Scoreboard scoreboard,
+                                  List<NbtCompound> entities, TargetSelector.Source source,
+                                  Function<String, List<String>> entityTypeTagResolver,
+                                  List<ReferencedBlock> blocks,
+                                  Function<String, List<String>> blockTagResolver) {
         if (line == null || line.strip().isEmpty() || line.stripLeading().startsWith("#")) {
             return new Preview(false, false, List.of());
         }
@@ -81,7 +103,7 @@ public final class CommandInvocationPredictor {
             McFunctionParser.CommandContext command = parsed.lines().getFirst().command();
             if (command.com_execute() == null) {
                 Outcome outcome = invocationOutcome(command, storage, scoreboard, entities, source,
-                        entityTypeTagResolver);
+                        entityTypeTagResolver, blocks, blockTagResolver);
                 if (outcome == Outcome.UNCERTAIN) {
                     return new Preview(true, true, List.of());
                 }
@@ -91,7 +113,7 @@ public final class CommandInvocationPredictor {
             }
             List<ExecuteTrace> children = new ArrayList<>();
             Outcome outcome = planExecuteParts(command.com_execute(), 0, storage, scoreboard,
-                    entities, source, entityTypeTagResolver, line, children);
+                    entities, source, entityTypeTagResolver, blocks, blockTagResolver, line, children);
             if (outcome == Outcome.UNCERTAIN) {
                 return new Preview(true, true, List.of());
             }
@@ -110,16 +132,18 @@ public final class CommandInvocationPredictor {
     private static Outcome invocationOutcome(McFunctionParser.CommandContext command,
                                              NbtStorage storage, Scoreboard scoreboard,
                                              List<NbtCompound> entities, TargetSelector.Source source,
-                                             Function<String, List<String>> entityTypeTagResolver) {
+                                             Function<String, List<String>> entityTypeTagResolver,
+                                             List<ReferencedBlock> blocks,
+                                             Function<String, List<String>> blockTagResolver) {
         if (command == null) return Outcome.NOT_INVOKED;
         if (command.com_function() != null) return Outcome.INVOKED;
         if (command.com_return() != null && command.com_return().KW_RUN() != null) {
             return invocationOutcome(command.com_return().command(), storage, scoreboard, entities,
-                    source, entityTypeTagResolver);
+                    source, entityTypeTagResolver, blocks, blockTagResolver);
         }
         if (command.com_execute() != null) {
             return planExecuteParts(command.com_execute(), 0, storage, scoreboard, entities, source,
-                    entityTypeTagResolver, "", new ArrayList<>());
+                    entityTypeTagResolver, blocks, blockTagResolver, "", new ArrayList<>());
         }
         return Outcome.NOT_INVOKED;
     }
@@ -128,6 +152,8 @@ public final class CommandInvocationPredictor {
                                              NbtStorage storage, Scoreboard scoreboard,
                                              List<NbtCompound> entities, TargetSelector.Source source,
                                              Function<String, List<String>> entityTypeTagResolver,
+                                             List<ReferencedBlock> blocks,
+                                             Function<String, List<String>> blockTagResolver,
                                              String sourceLine, List<ExecuteTrace> out) {
         List<McFunctionParser.ExecPartContext> parts = execute.execPart();
         for (int i = start; i < parts.size(); i++) {
@@ -140,7 +166,7 @@ public final class CommandInvocationPredictor {
                 McFunctionParser.TerminalConditionContext terminal = part.condition().terminalCondition();
                 List<ExecuteTrace> details = new ArrayList<>();
                 Boolean matched = evaluateWithDetails(terminal, storage, scoreboard, entities, source,
-                        entityTypeTagResolver, details);
+                        entityTypeTagResolver, blocks, blockTagResolver, details);
                 if (matched == null) {
                     return Outcome.UNCERTAIN;
                 }
@@ -177,7 +203,7 @@ public final class CommandInvocationPredictor {
                         double[] position = TargetSelector.position(target.entity());
                         Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard,
                                 entities, source.withPosition(position[0], position[1], position[2]),
-                                entityTypeTagResolver, sourceLine, out);
+                                entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out);
                         if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                         combined = combineOutcomes(combined, branch);
                     }
@@ -188,8 +214,8 @@ public final class CommandInvocationPredictor {
                 for (TargetSelector.Target target : targets) {
                     List<ExecuteTrace> branchTrace = new ArrayList<>();
                     Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard, entities,
-                            source.withExecutor(target.index()), entityTypeTagResolver, sourceLine,
-                            branchTrace);
+                            source.withExecutor(target.index()), entityTypeTagResolver, blocks,
+                            blockTagResolver, sourceLine, branchTrace);
                     if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
                     String uuid = callerUuid(target);
                     callers.add(new ExecuteTrace(callerLabel(target, uuid), branchTrace, uuid));
@@ -209,7 +235,7 @@ public final class CommandInvocationPredictor {
         }
         if (execute.command() != null) {
             Outcome inner = invocationOutcome(execute.command(), storage, scoreboard, entities, source,
-                    entityTypeTagResolver);
+                    entityTypeTagResolver, blocks, blockTagResolver);
             if (inner == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
             if (inner == Outcome.INVOKED) {
                 out.add(new ExecuteTrace("run 子命令", List.of(
@@ -258,6 +284,8 @@ public final class CommandInvocationPredictor {
                                                NbtStorage storage, Scoreboard scoreboard,
                                                List<NbtCompound> entities, TargetSelector.Source source,
                                                Function<String, List<String>> entityTypeTagResolver,
+                                               List<ReferencedBlock> blocks,
+                                               Function<String, List<String>> blockTagResolver,
                                                List<ExecuteTrace> details) {
         if (condition.KW_PREDICATE() != null) {
             NbtTag predicate = SnbtParser.build(condition.snbt());
@@ -271,7 +299,7 @@ public final class CommandInvocationPredictor {
             }
         }
         Boolean result = evaluateTerminal(condition, storage, scoreboard, entities, source,
-                entityTypeTagResolver);
+                entityTypeTagResolver, blocks, blockTagResolver);
         if (condition.COM_DATA() != null) {
             details.add(ExecuteTrace.leaf("NBT 存储：" + condition.resourceLocation().getText()));
             details.add(ExecuteTrace.leaf(condition.nbt_expr() != null
@@ -287,6 +315,15 @@ public final class CommandInvocationPredictor {
             details.add(ExecuteTrace.leaf("实体选择器：" + raw));
             int count = selectTargets(raw, entities, source, entityTypeTagResolver).size();
             details.add(ExecuteTrace.leaf("匹配结果：result=" + count));
+        } else if (condition.KW_BLOCK() != null) {
+            int[] position = resolveBlockPosition(condition.position(), source);
+            details.add(ExecuteTrace.leaf("执行维度：" + source.dimension()));
+            details.add(ExecuteTrace.leaf("方块位置：" + position[0] + " "
+                    + position[1] + " " + position[2]));
+            details.add(ExecuteTrace.leaf("方块谓词：" + condition.blockPredicate().getText()));
+            if (result != null) {
+                details.add(ExecuteTrace.leaf("匹配结果：result=" + (result ? 1 : 0)));
+            }
         }
         return result;
     }
@@ -294,7 +331,30 @@ public final class CommandInvocationPredictor {
     private static Boolean evaluateTerminal(McFunctionParser.TerminalConditionContext condition,
                                             NbtStorage storage, Scoreboard scoreboard,
                                             List<NbtCompound> entities, TargetSelector.Source source,
-                                            Function<String, List<String>> entityTypeTagResolver) {
+                                            Function<String, List<String>> entityTypeTagResolver,
+                                            List<ReferencedBlock> blocks,
+                                            Function<String, List<String>> blockTagResolver) {
+        if (condition.KW_BLOCK() != null) {
+            BlockPredicate predicate = BlockPredicate.from(condition.blockPredicate());
+            int[] position = resolveBlockPosition(condition.position(), source);
+            ReferencedBlock block = null;
+            if (blocks != null) {
+                for (ReferencedBlock candidate : blocks) {
+                    if (candidate.dimension().equals(source.dimension())
+                            && candidate.x() == position[0] && candidate.y() == position[1]
+                            && candidate.z() == position[2]) {
+                        block = candidate;
+                        break;
+                    }
+                }
+            }
+            if (block == null) {
+                return null;
+            }
+            Function<String, List<String>> resolver = blockTagResolver == null
+                    ? tag -> List.of() : blockTagResolver;
+            return predicate.matches(block, resolver);
+        }
         if (condition.COM_DATA() != null) {
             NbtCompound root = storage.findRoot(condition.resourceLocation().getText());
             if (condition.nbt_expr() != null) {
@@ -361,6 +421,23 @@ public final class CommandInvocationPredictor {
             return current + parseCoordinateNumber(coordinate.NUMBER().getText());
         }
         return parseCoordinateNumber(coordinate.getText());
+    }
+
+    private static int[] resolveBlockPosition(McFunctionParser.PositionContext position,
+                                              TargetSelector.Source source) {
+        List<McFunctionParser.CoordinateContext> coordinates = position.coordinate();
+        double x = resolveCoordinate(coordinates.get(0), source.x());
+        double y = resolveCoordinate(coordinates.get(1), source.y());
+        double z = resolveCoordinate(coordinates.get(2), source.z());
+        return new int[]{blockCoordinate(x), blockCoordinate(y), blockCoordinate(z)};
+    }
+
+    private static int blockCoordinate(double value) {
+        double floored = Math.floor(value);
+        if (floored < Integer.MIN_VALUE || floored > Integer.MAX_VALUE) {
+            throw new CommandExecutionException("方块坐标超出 32 位整数范围：" + value);
+        }
+        return (int) floored;
     }
 
     private static double parseCoordinateNumber(String text) {

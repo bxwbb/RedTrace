@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1499,6 +1500,106 @@ class FunctionSimulatorTest {
 
         assertEquals(3, boundaries.size(),
                 "顶层命令、function 调用行和函数体内每条命令行执行前都应调用边界钩子");
+    }
+
+    @Test
+    void executeIfBlockMatchesTypeStatesTagsNbtAndRecordsReferences() throws IOException {
+        Path pack = tempDir.resolve("block-condition-pack");
+        Files.createDirectories(pack.resolve("data/demo/tags/block"));
+        Files.writeString(pack.resolve("data/demo/tags/block/stairs.json"),
+                "{\"values\":[\"minecraft:oak_stairs\"]}", StandardCharsets.UTF_8);
+        Path main = writeFunction(pack, "demo:main", """
+                execute if block 0 64 0 minecraft:stone run say stone
+                execute if block 0 64 0 minecraft:dirt run say wrong
+                execute unless block 0 64 0 minecraft:dirt run say unless-dirt
+                execute if block 1 64 0 minecraft:oak_stairs[facing=north,half=bottom] run say stairs
+                execute if block 1 64 0 minecraft:oak_stairs[half=top] run say wrong-state
+                execute if block 1 64 0 #demo:stairs run say tagged
+                execute if block 2 64 0 minecraft:chest{Items:[]} run say chest
+                execute if block 3 64 0 minecraft:chest{Items:[]} run say no-entity
+                execute if block 4 64 0 minecraft:stone run say missing
+                execute unless block 4 64 0 minecraft:stone run say missing-unless
+                """);
+        MinecraftContext context = new MinecraftContext();
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 64, 0, "minecraft:stone",
+                null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 1, 64, 0,
+                "minecraft:oak_stairs", Map.of("facing", "north", "half", "bottom"), Map.of(),
+                ReferencedBlock.BlockEntityState.UNKNOWN, null));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 2, 64, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.PRESENT,
+                (NbtCompound) SnbtParser.parse("{id:\"minecraft:chest\",Items:[]}")));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 3, 64, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, main, null, recorder,
+                SimulationOptions.defaults());
+
+        simulator.run();
+
+        assertEquals(List.of("stone", "unless-dirt", "stairs", "tagged", "chest"),
+                recorder.says);
+        ReferencedBlock stone = context.block("minecraft:overworld", 0, 64, 0);
+        assertEquals(Boolean.TRUE, stone.typeChecks().get("minecraft:stone"));
+        assertEquals(Boolean.FALSE, stone.typeChecks().get("minecraft:dirt"));
+        ReferencedBlock missing = context.block("minecraft:overworld", 4, 64, 0);
+        assertNotNull(missing, "未被预加载的方块坐标也应被记录为引用方块");
+        assertNull(missing.type());
+        assertNull(missing.states());
+        assertTrue(missing.typeChecks().isEmpty());
+        assertEquals(ReferencedBlock.BlockEntityState.UNKNOWN, missing.blockEntityState());
+    }
+
+    @Test
+    void executeIfBlockSupportsFinalConditionRelativeCoordinatesAndFloors() throws IOException {
+        Path file = Files.createTempFile(tempDir, "ifblock-final-", ".mcfunction");
+        Files.writeString(file,
+                "execute positioned 2.9 64.1 -1.1 if block ~ ~ ~ minecraft:stone\n",
+                StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 2, 64, -2, "minecraft:stone",
+                null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder,
+                SimulationOptions.defaults());
+
+        simulator.run();
+
+        assertTrue(recorder.results.getFirst().success());
+        assertEquals(1, recorder.results.getFirst().result());
+    }
+
+    @Test
+    void invocationPredictorEvaluatesBlockConditionsUsingReferencedBlocks() {
+        MinecraftContext context = new MinecraftContext();
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 64, 0, "minecraft:stone",
+                null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null));
+        String trueCommand = "execute if block 0 64 0 minecraft:stone run function demo:foo";
+        String falseCommand = "execute if block 0 64 0 minecraft:dirt run function demo:foo";
+        String unknownCommand = "execute if block 5 64 0 minecraft:stone run function demo:foo";
+        Function<String, List<String>> tagResolver = tag -> List.of();
+
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(trueCommand,
+                context.storage(), context.scoreboard(), List.of(), TargetSelector.Source.ORIGIN,
+                tag -> List.of(), context.blocks(), tagResolver));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(falseCommand,
+                context.storage(), context.scoreboard(), List.of(), TargetSelector.Source.ORIGIN,
+                tag -> List.of(), context.blocks(), tagResolver));
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(unknownCommand,
+                context.storage(), context.scoreboard(), List.of(), TargetSelector.Source.ORIGIN,
+                tag -> List.of(), context.blocks(), tagResolver),
+                "方块数据不足时应保守询问，而不是断定函数不会执行");
+
+        var preview = CommandInvocationPredictor.preview(trueCommand, context.storage(),
+                context.scoreboard(), List.of(), TargetSelector.Source.ORIGIN, tag -> List.of(),
+                context.blocks(), tagResolver);
+        assertTrue(preview.invokesFunction());
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(preview.traces().getFirst(), labels);
+        assertTrue(labels.contains("执行维度：minecraft:overworld"), labels.toString());
+        assertTrue(labels.contains("方块位置：0 64 0"), labels.toString());
+        assertTrue(labels.contains("方块谓词：minecraft:stone"), labels.toString());
+        assertTrue(labels.contains("匹配结果：result=1"), labels.toString());
     }
 
     @Test

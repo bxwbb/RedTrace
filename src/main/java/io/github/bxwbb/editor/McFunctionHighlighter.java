@@ -30,7 +30,7 @@ final class McFunctionHighlighter {
             "result", "success", "add", "sub", "mul", "div", "mod", "fail", "roll", "reset",
             "score", "objectives", "players", "matches", "operation", "display", "string", "default", "integer",
             "byte", "short", "int", "long", "float", "double", "true", "false",
-            "as", "at", "positioned", "entity");
+            "as", "at", "positioned", "entity", "block");
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile(
             "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[bBsSlLfFdD]?");

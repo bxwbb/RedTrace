@@ -32,6 +32,24 @@ public interface ServerCommandMirror {
     }
 
     /**
+     * 读取一个引用方块的服务端方块实体数据。返回空 Optional 表示当前通道不支持或无法确定；
+     * 支持时返回的方块只需带有 hasBlockEntity 三态和 nbt，其他字段由调用方保留。
+     */
+    default Optional<ReferencedBlock> loadBlockEntity(String dimension, int x, int y, int z)
+            throws IOException {
+        return Optional.empty();
+    }
+
+    /**
+     * 在服务端对一个方块谓词求值，供本地无法确定类型/状态/NBT 时使用。
+     * 返回空 Optional 表示当前通道不支持探测。
+     */
+    default Optional<Boolean> testBlockPredicate(String dimension, int x, int y, int z,
+                                                 BlockPredicate predicate) throws IOException {
+        return Optional.empty();
+    }
+
+    /**
      * 在执行需要读取计分板的函数命令前同步服务端状态。默认不执行任何操作；调试模式用它
      * 刷新实体与非 dummy 计分项分数。抛出的 IOException 会作为当前命令的执行错误上报。
      */
