@@ -2167,7 +2167,7 @@ public final class FunctionSimulator {
         if (commandForkBudget <= 0) {
             throw new SimulationLimitException(
                     "命令上下文数量超过 max_command_forks 上限 " + commandForkLimit
-                            + "（仅在函数标签多目标调用与 execute as/at 分支中建模）");
+                            + "（仅在函数标签多目标调用与 execute as/at/positioned as 分支中建模）");
         }
         commandForkBudget--;
     }
@@ -2350,7 +2350,8 @@ public final class FunctionSimulator {
                 StoreOperation store = parseStore(part);
                 stores.add(store);
                 emitExecuteTrace(ExecuteTrace.leaf("store 子命令：" + describeStore(store)));
-            } else if (part.KW_AS() != null || part.KW_AT() != null) {
+            } else if ((part.KW_AS() != null || part.KW_AT() != null)
+                    && part.KW_POSITIONED() == null) {
                 boolean at = part.KW_AS() == null;
                 String raw = part.targetSelector().getText();
                 List<TargetSelector.Target> targets;
@@ -2416,13 +2417,48 @@ public final class FunctionSimulator {
                 }
                 return;
             } else if (part.KW_POSITIONED() != null) {
-                List<McFunctionParser.CoordinateContext> coordinates = part.position().coordinate();
-                double x = resolveCoordinate(coordinates.get(0), source.x());
-                double y = resolveCoordinate(coordinates.get(1), source.y());
-                double z = resolveCoordinate(coordinates.get(2), source.z());
-                source = source.withPosition(x, y, z);
-                executePositionOverridden = true;
-                emitExecuteTrace(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+                if (part.position() != null) {
+                    List<McFunctionParser.CoordinateContext> coordinates = part.position().coordinate();
+                    double x = resolveCoordinate(coordinates.get(0), source.x());
+                    double y = resolveCoordinate(coordinates.get(1), source.y());
+                    double z = resolveCoordinate(coordinates.get(2), source.z());
+                    source = source.withPosition(x, y, z);
+                    executePositionOverridden = true;
+                    emitExecuteTrace(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+                } else {
+                    String raw = part.targetSelector().getText();
+                    List<TargetSelector.Target> targets;
+                    try {
+                        targets = requireTargets(raw, call);
+                    } catch (TargetSelectionWarning warning) {
+                        emitExecuteTrace(ExecuteTrace.leaf(
+                                "positioned as 子命令：" + raw + "，匹配 0 个实体"));
+                        emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
+                        throw warning;
+                    }
+                    emitExecuteTrace(ExecuteTrace.leaf("positioned as 子命令：" + raw
+                            + "，匹配 " + targets.size() + " 个实体"));
+                    TargetSelector.Source previousSource = source;
+                    int previousAtEntityIndex = executeAtEntityIndex;
+                    boolean previousPositionOverridden = executePositionOverridden;
+                    try {
+                        // positioned as 只改变执行位置：不改变 @s 执行者，也不改变维度；
+                        // 所有目标位置先形成命令上下文分支，后续子命令和 run 最后才执行。
+                        for (TargetSelector.Target target : targets) {
+                            consumeCommandFork();
+                            double[] position = TargetSelector.position(target.entity());
+                            source = previousSource.withPosition(position[0], position[1], position[2]);
+                            executeAtEntityIndex = previousAtEntityIndex;
+                            executePositionOverridden = true;
+                            planExecute(execute, i + 1, new ArrayList<>(stores), plans, call, deferredAs);
+                        }
+                    } finally {
+                        source = previousSource;
+                        executeAtEntityIndex = previousAtEntityIndex;
+                        executePositionOverridden = previousPositionOverridden;
+                    }
+                    return;
+                }
             } else if (part.COM_SUMMON() != null) {
                 String entityType = normalizedEntityType(part.entityType().getText());
                 double x = source.x();

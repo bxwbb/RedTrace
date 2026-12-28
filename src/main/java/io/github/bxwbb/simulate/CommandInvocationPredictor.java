@@ -180,7 +180,8 @@ public final class CommandInvocationPredictor {
             } else if (part.KW_STORE() != null) {
                 out.add(ExecuteTrace.leaf("store 子命令：记录写入位置（"
                         + part.ID().getFirst().getText() + "）"));
-            } else if (part.KW_AS() != null || part.KW_AT() != null) {
+            } else if ((part.KW_AS() != null || part.KW_AT() != null)
+                    && part.KW_POSITIONED() == null) {
                 boolean at = part.KW_AS() == null;
                 String raw = part.targetSelector().getText();
                 List<TargetSelector.Target> targets = selectTargets(raw, entities, source,
@@ -225,12 +226,37 @@ public final class CommandInvocationPredictor {
                         + " 个实体", callers));
                 return combined;
             } else if (part.KW_POSITIONED() != null) {
-                List<McFunctionParser.CoordinateContext> coordinates = part.position().coordinate();
-                double x = resolveCoordinate(coordinates.get(0), source.x());
-                double y = resolveCoordinate(coordinates.get(1), source.y());
-                double z = resolveCoordinate(coordinates.get(2), source.z());
-                source = source.withPosition(x, y, z);
-                out.add(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+                if (part.position() != null) {
+                    List<McFunctionParser.CoordinateContext> coordinates = part.position().coordinate();
+                    double x = resolveCoordinate(coordinates.get(0), source.x());
+                    double y = resolveCoordinate(coordinates.get(1), source.y());
+                    double z = resolveCoordinate(coordinates.get(2), source.z());
+                    source = source.withPosition(x, y, z);
+                    out.add(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+                } else {
+                    String raw = part.targetSelector().getText();
+                    List<TargetSelector.Target> targets = selectTargets(raw, entities, source,
+                            entityTypeTagResolver);
+                    if (targets.isEmpty()) {
+                        out.add(ExecuteTrace.leaf(
+                                "positioned as 子命令：" + raw + "，匹配 0 个实体"));
+                        out.add(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
+                        return Outcome.NO_CALLERS;
+                    }
+                    out.add(ExecuteTrace.leaf("positioned as 子命令：" + raw
+                            + "，匹配 " + targets.size() + " 个实体"));
+                    Outcome combined = Outcome.NOT_INVOKED;
+                    for (TargetSelector.Target target : targets) {
+                        double[] position = TargetSelector.position(target.entity());
+                        Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard,
+                                entities,
+                                source.withPosition(position[0], position[1], position[2]),
+                                entityTypeTagResolver, blocks, blockTagResolver, sourceLine, out);
+                        if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
+                        combined = combineOutcomes(combined, branch);
+                    }
+                    return combined;
+                }
             } else if (part.COM_SUMMON() != null) {
                 out.add(ExecuteTrace.leaf("summon 子命令：" + part.entityType().getText()
                         + "，需要实际生成实体后才能继续预演"));

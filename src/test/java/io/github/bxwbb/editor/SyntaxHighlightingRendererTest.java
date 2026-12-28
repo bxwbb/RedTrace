@@ -23,6 +23,7 @@ class SyntaxHighlightingRendererTest {
     private static final String BLOCK_ID = "\u001b[38;2;148;226;213m";
     private static final String BLOCK_STATE = "\u001b[1;38;2;137;220;235m";
     private static final String ENTITY_ID = "\u001b[38;2;245;194;231m";
+    private static final String SELECTOR = "\u001b[38;2;148;226;213m";
 
     @TempDir
     Path tempDir;
@@ -197,5 +198,20 @@ class SyntaxHighlightingRendererTest {
         assertTrue(nbtRaw.contains(BLOCK_STATE + "CustomName"), nbtRaw);
         assertTrue(nbtRaw.contains(STRING + "'\"Probe\"'"), nbtRaw);
         assertTrue(nbtRaw.contains(NUMBER + "1b"), nbtRaw);
+    }
+
+    @Test
+    void positionedFormsRenderCoordinatesAndSelectorColors() throws IOException {
+        String line = "execute positioned ~ ~ ~ positioned as @e[type=pig] run say hi";
+        Path file = write("positioned.mcfunction", line + "\n");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(file));
+        Screen screen = EmacsRenderer.render(session, 8, 140);
+        String raw = screen.lines().getFirst();
+
+        assertTrue(raw.contains(KEYWORD + "positioned"), raw);
+        assertTrue(raw.contains(NUMBER + "~"), raw);
+        assertTrue(raw.contains(KEYWORD + "as"), raw);
+        assertTrue(raw.contains(SELECTOR + "@e[type=pig]"), raw);
+        assertEquals(linePrefix(session, 0) + line, screen.plainLine(0).stripTrailing());
     }
 }

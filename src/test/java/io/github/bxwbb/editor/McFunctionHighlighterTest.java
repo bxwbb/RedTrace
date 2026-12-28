@@ -110,6 +110,25 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsPositionedCoordinatesAndPositionedAsTargets() {
+        String line = "execute positioned ~1.5 ~-2 ~ positioned as @e[type=pig] run say hi";
+        int[] styles = McFunctionHighlighter.highlight(line);
+
+        int firstPositioned = line.indexOf("positioned");
+        assertStyle(styles, line, "positioned", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "~1.5", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "~", firstPositioned + "positioned ~1.5 ~-2 ".length(),
+                McFunctionHighlighter.NUMBER);
+        int secondPositioned = line.indexOf("positioned", firstPositioned + 1);
+        assertStyle(styles, line, "positioned", secondPositioned, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "as", secondPositioned, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@e[type=pig]", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+    }
+
+    @Test
     void highlightsTagCommandSelectorAndSubcommand() {
         String line = "tag @e[tag=farm,type=pig] add farm";
         int[] styles = McFunctionHighlighter.highlight(line);

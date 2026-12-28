@@ -162,7 +162,7 @@ execPart
     | KW_STORE ID KW_SCORE name name
     | KW_AS targetSelector
     | KW_AT targetSelector
-    | KW_POSITIONED position
+    | KW_POSITIONED (position | KW_AS targetSelector)
     | COM_SUMMON entityType
     ;
 
