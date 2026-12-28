@@ -192,9 +192,9 @@ public final class TargetSelector {
                     boolean negated = value.startsWith("!");
                     String id = negated ? value.substring(1) : value;
                     if (id.isBlank() || id.contains(" ")) throw new CommandExecutionException("type 需要实体类型 ID：" + value);
-                    parsed.typeIsTag = id.startsWith("#");
-                    parsed.type = parsed.typeIsTag ? id.substring(1) : normalizeId(id);
-                    parsed.typeNegated = negated;
+                    boolean typeIsTag = id.startsWith("#");
+                    parsed.typeFilters.add(new TypeFilter(
+                            typeIsTag ? id.substring(1) : normalizeId(id), negated, typeIsTag));
                 }
                 case "tag" -> {
                     boolean negated = value.startsWith("!");
@@ -202,8 +202,7 @@ public final class TargetSelector {
                     if (tag.isBlank() || tag.contains(" ")) {
                         throw new CommandExecutionException("tag 需要实体标签名：" + value);
                     }
-                    parsed.tag = tag;
-                    parsed.tagNegated = negated;
+                    parsed.tagFilters.add(new TagFilter(tag, negated));
                 }
                 case "nbt" -> {
                     boolean negated = value.startsWith("!");
@@ -217,8 +216,7 @@ public final class TargetSelector {
                     if (!(pattern instanceof NbtCompound compound)) {
                         throw new CommandExecutionException("nbt 选择器参数必须是复合标签：" + value);
                     }
-                    parsed.nbt = compound;
-                    parsed.nbtNegated = negated;
+                    parsed.nbtFilters.add(new NbtFilter(compound, negated));
                 }
                 case "limit" -> {
                     int limit;
@@ -253,13 +251,9 @@ public final class TargetSelector {
         Range distance;
         String x, y, z;
         Double dx, dy, dz;
-        String type;
-        boolean typeNegated;
-        boolean typeIsTag;
-        String tag;
-        boolean tagNegated;
-        NbtCompound nbt;
-        boolean nbtNegated;
+        final List<TypeFilter> typeFilters = new ArrayList<>();
+        final List<TagFilter> tagFilters = new ArrayList<>();
+        final List<NbtFilter> nbtFilters = new ArrayList<>();
         Integer limit;
         SortOrder sort;
 
@@ -315,20 +309,37 @@ public final class TargetSelector {
                     if (pos[0] < minX || pos[0] > maxX || pos[1] < minY || pos[1] > maxY
                             || pos[2] < minZ || pos[2] > maxZ) continue;
                 }
-                if (type != null) {
-                    String actual = normalizeId(entity.get("id") instanceof NbtString id ? id.value() : "");
+                String actualType = normalizeId(entity.get("id") instanceof NbtString id ? id.value() : "");
+                boolean accepted = true;
+                for (TypeFilter filter : typeFilters) {
                     boolean typeMatch;
-                    if (typeIsTag) {
-                        List<String> tagTypes = entityTypeTagResolver.apply(type);
+                    if (filter.tag()) {
+                        List<String> tagTypes = entityTypeTagResolver.apply(filter.id());
                         typeMatch = tagTypes != null && tagTypes.stream().map(TargetSelector::normalizeId)
-                                .anyMatch(actual::equals);
+                                .anyMatch(actualType::equals);
                     } else {
-                        typeMatch = actual.equals(type);
+                        typeMatch = actualType.equals(filter.id());
                     }
-                    if (typeMatch == typeNegated) continue;
+                    if (typeMatch == filter.negated()) {
+                        accepted = false;
+                        break;
+                    }
                 }
-                if (tag != null && hasTag(entity, tag) == tagNegated) continue;
-                if (nbt != null && NbtMatcher.matches(nbt, entity) == nbtNegated) continue;
+                if (!accepted) continue;
+                for (TagFilter filter : tagFilters) {
+                    if (hasTag(entity, filter.tag()) == filter.negated()) {
+                        accepted = false;
+                        break;
+                    }
+                }
+                if (!accepted) continue;
+                for (NbtFilter filter : nbtFilters) {
+                    if (NbtMatcher.matches(filter.pattern(), entity) == filter.negated()) {
+                        accepted = false;
+                        break;
+                    }
+                }
+                if (!accepted) continue;
                 result.add(target);
             }
             SortOrder order = sort != null ? sort : switch (variable) {
@@ -351,6 +362,15 @@ public final class TargetSelector {
         boolean contains(double value) {
             return value >= min && value <= max;
         }
+    }
+
+    private record TypeFilter(String id, boolean negated, boolean tag) {
+    }
+
+    private record TagFilter(String tag, boolean negated) {
+    }
+
+    private record NbtFilter(NbtCompound pattern, boolean negated) {
     }
 
     private static Range parseRange(String raw) {

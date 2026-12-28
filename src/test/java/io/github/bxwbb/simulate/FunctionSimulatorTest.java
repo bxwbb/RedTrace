@@ -1383,6 +1383,27 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void invocationPredictorAppliesAllRepeatedEntitySelectorFilters() {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:pig\",Tags:[\"other\"]}"),
+                entity("{id:\"minecraft:pig\",Tags:[\"hostile\",\"spawn_afijo_setup\"]}"),
+                entity("{id:\"minecraft:pig\",Tags:[\"hostile\"],Invulnerable:1b}"),
+                entity("{id:\"minecraft:pig\",Tags:[\"other\"]}")));
+        String selector = "@e[tag=hostile,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}]";
+        var preview = CommandInvocationPredictor.preview(
+                "execute as " + selector + " run function demo:foo",
+                context.storage(), context.scoreboard(), context.entities(),
+                TargetSelector.Source.ORIGIN, tag -> List.of());
+
+        assertEquals(0, preview.functionCallBranches(),
+                "没有实体同时拥有 hostile、未拥有 spawn_afijo_setup 且不满足 Invulnerable:1b");
+        assertFalse(preview.invokesFunction());
+        ExecuteTrace as = preview.traces().getFirst().children().getFirst();
+        assertEquals("as 子命令：" + selector + "，匹配 0 个实体", as.label());
+    }
+
+    @Test
     void invocationPredictorReportsInterruptedAsBranchWhenNoCallersMatch() {
         MinecraftContext context = new MinecraftContext();
         var storage = context.storage();
@@ -2079,5 +2100,9 @@ class FunctionSimulatorTest {
         assertEquals("demo:void_type", ((NbtString) custom.definition().get("type")).value());
         assertEquals(4, run.context().dimensions().size());
         assertNotNull(run.context().dimension("minecraft:overworld"));
+    }
+
+    private static NbtCompound entity(String snbt) {
+        return (NbtCompound) SnbtParser.parse(snbt);
     }
 }

@@ -91,6 +91,41 @@ class TargetSelectorTest {
                 TargetSelector.Source.ORIGIN)));
     }
 
+    @Test
+    void repeatedTagNbtAndTypeConditionsAreAllAnded() {
+        List<NbtCompound> tagEntities = List.of(
+                entity("{id:\"minecraft:pig\",Tags:[\"hostile\"]}"),
+                entity("{id:\"minecraft:pig\",Tags:[\"hostile\",\"spawn_afijo_setup\"]}"),
+                entity("{id:\"minecraft:pig\",Tags:[\"hostile\"],Invulnerable:1b}"),
+                entity("{id:\"minecraft:pig\",Tags:[\"other\"]}"),
+                entity("{id:\"minecraft:pig\",Tags:[\"other\"],Invulnerable:1b}"));
+
+        assertEquals(List.of(0), indexes(TargetSelector.select(
+                        "@e[tag=hostile,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}]",
+                        tagEntities, TargetSelector.Source.ORIGIN)),
+                "两个 tag 和 nbt 必须同时满足，不能只保留最后一个 tag");
+
+        List<NbtCompound> nbtEntities = List.of(
+                entity("{id:\"minecraft:pig\",data:{a:1},Invulnerable:0b}"),
+                entity("{id:\"minecraft:pig\",data:{a:1},Invulnerable:1b}"),
+                entity("{id:\"minecraft:pig\",data:{a:2},Invulnerable:0b}"));
+        assertEquals(List.of(0), indexes(TargetSelector.select(
+                        "@e[nbt={data:{a:1}},nbt=!{Invulnerable:1b}]",
+                        nbtEntities, TargetSelector.Source.ORIGIN)),
+                "重复 nbt 条件应同时匹配");
+
+        List<NbtCompound> typeEntities = List.of(
+                entity("{id:\"minecraft:pig\"}"),
+                entity("{id:\"minecraft:cow\"}"),
+                entity("{id:\"minecraft:zombie\"}"));
+        assertTrue(TargetSelector.select("@e[type=pig,type=cow]", typeEntities,
+                TargetSelector.Source.ORIGIN).isEmpty(),
+                "重复 type 条件必须同时满足，pig 不能匹配 type=cow");
+        assertEquals(List.of(0), indexes(TargetSelector.select(
+                        "@e[type=pig,type=!cow]", typeEntities, TargetSelector.Source.ORIGIN)),
+                "正向和反向 type 条件同时成立时才保留 pig");
+    }
+
     private record Run(MinecraftContext context, FunctionSimulator simulator, Recorder recorder, CommandResult result) {
     }
 
