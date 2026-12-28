@@ -42,6 +42,15 @@ public final class EmacsRenderer {
     /** 当前命令改变了该节点：未选中时整行红底白字，选中时保持白底但改为红字。 */
     static final String DEBUG_TREE_CHANGED_STYLE = "\u001b[48;2;183;28;28m\u001b[38;2;255;255;255m";
     static final String DEBUG_TREE_CHANGED_SELECTED_STYLE = "\u001b[48;2;255;255;255m\u001b[38;2;183;28;28m";
+    /** execute 树中可跳转到实体条目的 UUID：沿用所在行的背景，用亮青色下划线表示超链接。 */
+    static final String DEBUG_TREE_LINK_STYLE =
+            "\u001b[1;4;48;2;173;216;255m\u001b[38;2;0;105;140m";
+    private static final String DEBUG_TREE_SELECTED_LINK_STYLE =
+            "\u001b[1;4;48;2;255;255;255m\u001b[38;2;0;105;140m";
+    private static final String DEBUG_TREE_CHANGED_LINK_STYLE =
+            "\u001b[1;4;48;2;183;28;28m\u001b[38;2;255;255;255m";
+    private static final String DEBUG_TREE_CHANGED_SELECTED_LINK_STYLE =
+            "\u001b[1;4;48;2;255;255;255m\u001b[38;2;183;28;28m";
     /** 悬停函数链接时覆盖绘制的预览小窗口。 */
     private static final String HOVER_POPUP_BORDER_STYLE =
             "\u001b[1;48;2;30;30;46m\u001b[38;2;137;180;250m";
@@ -745,10 +754,27 @@ private static int lineNumberFieldWidth(EditorWindow window) {
             }
         }
         String label = DisplayWidth.fitWidth(row.label(), labelWidth);
+        String linkLabel = null;
+        String linkPadding = "";
+        if (row.linkTarget() != null) {
+            int naturalLabel = DisplayWidth.widthOf(row.label());
+            if (naturalLabel <= labelWidth) {
+                linkLabel = row.label();
+                linkPadding = " ".repeat(labelWidth - naturalLabel);
+            } else {
+                linkLabel = label;
+            }
+        }
         StringBuilder rendered = new StringBuilder();
         rendered.append(" ".repeat(gutterWidth)).append(rowStyle).append(prefix)
                 .append(tagBadgeStyle(row.type())).append(badge).append(RESET).append(rowStyle)
-                .append(' ').append(label);
+                .append(' ');
+        if (linkLabel != null) {
+            rendered.append(RESET).append(debugTreeLinkStyle(selected, changed))
+                    .append(linkLabel).append(RESET).append(rowStyle).append(linkPadding);
+        } else {
+            rendered.append(label);
+        }
         rendered.append(rowStyle);
         if (valueText != null && valueWidth > 0) {
             rendered.append(' ');
@@ -760,6 +786,13 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         }
         rendered.append(RESET);
         return rendered.toString();
+    }
+
+    private static String debugTreeLinkStyle(boolean selected, boolean changed) {
+        if (selected) {
+            return changed ? DEBUG_TREE_CHANGED_SELECTED_LINK_STYLE : DEBUG_TREE_SELECTED_LINK_STYLE;
+        }
+        return changed ? DEBUG_TREE_CHANGED_LINK_STYLE : DEBUG_TREE_LINK_STYLE;
     }
 
     /** 变化行始终显示旧值 → 新值（新增为“(不存在) → 新值”）；普通行显示标签当前值。 */

@@ -3533,6 +3533,13 @@ public final class EmacsSession {
 
     /** 跟随光标所在的函数名/函数标签链接（快捷键 C-c g）。 */
     private void followFunctionLink() {
+        if (debugStorageTreeNavigationActive()) {
+            String entityUuid = selectedDebugTreeLinkTarget();
+            if (entityUuid != null && !entityUuid.isBlank()) {
+                jumpToDebugEntity(entityUuid);
+                return;
+            }
+        }
         if (debugSessionActive()) {
             message = EditorLocalization.t("Cannot follow function links while debugging; finish or press C-c C-q");
             return;
@@ -3555,6 +3562,34 @@ public final class EmacsSession {
             rememberFindFileHistory(targetText);
             message = EditorLocalization.t("Jumped to function: %s", link.token());
         }
+    }
+
+    private String selectedDebugTreeLinkTarget() {
+        List<DebugStorageTree.Row> rows = debugStorageTreeAllRows();
+        int selectedIndex = selectedDebugTreeRowIndex();
+        if (selectedIndex < 0 || selectedIndex >= rows.size()) {
+            return null;
+        }
+        return rows.get(selectedIndex).linkTarget();
+    }
+
+    /** 从 execute 调用者 UUID 超链接跳到游戏上下文实体树中的对应条目。 */
+    private void jumpToDebugEntity(String uuid) {
+        String entityPath = debugStorageTree.entityPathByUuid(uuid);
+        if (entityPath == null) {
+            message = EditorLocalization.t("Entity not found in debug tree: %s", uuid);
+            return;
+        }
+        List<String> path = debugStorageTree.pathFromRoot(entityPath);
+        if (path.size() > 1) {
+            debugTreeExpanded.addAll(path.subList(0, path.size() - 1));
+        }
+        debugTreeSelectedPath = entityPath;
+        ensureDebugTreeSelectionVisible();
+        if (debugHighlightWindow != null) {
+            ensureCursorVisible(debugHighlightWindow);
+        }
+        message = EditorLocalization.t("Jumped to entity: %s", uuid);
     }
 
     private record FunctionLinkAtCursor(String token, Path target, int startOffset, int endOffset) {

@@ -90,6 +90,8 @@
     "Simulation finished: commands=%d; see %s":  "Simulation finished: commands=%d; see %s",
     "A simulation is already running":  "A simulation is already running",
     "Cannot edit while a simulation is running":  "Cannot edit while a simulation is running",
+    "Jumped to entity: %s":  "Jumped to entity: %s",
+    "Entity not found in debug tree: %s":  "Entity not found in debug tree: %s",
     "Simulation waiting for Minecraft server...":  "Simulation waiting for Minecraft server...",
     "Minecraft server unavailable; simulated locally: %s":  "Minecraft server unavailable; simulated locally: %s",
     "Minecraft server simulation failed; simulated locally: %s":  "Minecraft server simulation failed; simulated locally: %s",

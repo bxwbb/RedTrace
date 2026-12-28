@@ -1841,11 +1841,18 @@ public final class FunctionSimulator {
     private CommandResult executeExecute(McFunctionParser.Com_executeContext execute, CommandCall call) {
         TargetSelector.Source initialSource = source;
         List<ExecutePlan> plans = new ArrayList<>();
-        planExecute(execute, 0, new ArrayList<>(), plans, call);
+        List<DeferredAsTrace> deferredAs = new ArrayList<>();
+        try {
+            planExecute(execute, 0, new ArrayList<>(), plans, call, deferredAs);
+        } catch (RuntimeException exception) {
+            resolveDeferredAsTraces(deferredAs);
+            throw exception;
+        }
         if (execute.finalCondition() != null) {
             List<CommandResult> results = new ArrayList<>();
             List<List<StoreOperation>> pendingStores = new ArrayList<>();
             List<int[]> pendingValues = new ArrayList<>();
+            List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
             try {
                 for (ExecutePlan plan : plans) {
                     if (plan.immediateResult() != null) {
@@ -1853,6 +1860,7 @@ public final class FunctionSimulator {
                         continue;
                     }
                     source = plan.source();
+                    activeTraceNodes = plan.traceNodes();
                     McFunctionParser.FinalConditionContext finalCondition = execute.finalCondition();
                     ConditionResult outcome = evaluateTerminalConditionForTrace(finalCondition.terminalCondition(), call,
                             finalCondition.KW_UNLESS() != null);
@@ -1867,6 +1875,8 @@ public final class FunctionSimulator {
                 }
             } finally {
                 source = initialSource;
+                activeTraceNodes = previousTraceNodes;
+                resolveDeferredAsTraces(deferredAs);
             }
             for (int i = 0; i < pendingStores.size(); i++) {
                 applyStores(pendingStores.get(i), pendingValues.get(i)[0], pendingValues.get(i)[1]);
@@ -1908,7 +1918,7 @@ public final class FunctionSimulator {
                 runChildren.add(ExecuteTrace.leaf("运行命令：" + originalCommandText(call.command(), execute.command())));
                 runChildren.add(ExecuteTrace.leaf("执行结果：" + resultSummary(inner)
                         + (returnSignal != null ? "（return 立即结束当前函数）" : "")));
-                emitExecuteTrace(new ExecuteTrace("run 子命令", runChildren));
+                plan.traceNodes().add(new ExecuteTrace("run 子命令", runChildren));
                 if (inner.hasResult()) {
                     applyStores(plan.stores(), inner.success() ? 1 : 0, inner.result());
                 }
@@ -1920,13 +1930,14 @@ public final class FunctionSimulator {
             }
         } finally {
             source = initialSource;
+            resolveDeferredAsTraces(deferredAs);
         }
         if (returned != null) throw returned;
         return aggregateResults(results);
     }
 
     private record ExecutePlan(TargetSelector.Source source, List<StoreOperation> stores,
-                               CommandResult immediateResult) {
+                               CommandResult immediateResult, List<ExecuteTrace> traceNodes) {
     }
 
     /**
@@ -1934,7 +1945,8 @@ public final class FunctionSimulator {
      * 先为所有分支求值条件、选择器和 store，随后调用方才会执行 run。
      */
     private void planExecute(McFunctionParser.Com_executeContext execute, int start,
-                             List<StoreOperation> stores, List<ExecutePlan> plans, CommandCall call) {
+                             List<StoreOperation> stores, List<ExecutePlan> plans, CommandCall call,
+                             List<DeferredAsTrace> deferredAs) {
         List<McFunctionParser.ExecPartContext> parts = execute.execPart();
         for (int i = start; i < parts.size(); i++) {
             McFunctionParser.ExecPartContext part = parts.get(i);
@@ -1943,7 +1955,8 @@ public final class FunctionSimulator {
                 boolean holds = part.KW_UNLESS() == null ? outcome.matches() : !outcome.matches();
                 if (!holds) {
                     emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
-                    plans.add(new ExecutePlan(source, List.of(), CommandResult.conditionFalse()));
+                    plans.add(new ExecutePlan(source, List.of(), CommandResult.conditionFalse(),
+                            activeTraceNodes));
                     return;
                 }
             } else if (part.KW_STORE() != null) {
@@ -1954,19 +1967,42 @@ public final class FunctionSimulator {
                 boolean at = part.KW_AS() == null;
                 String raw = part.targetSelector().getText();
                 List<TargetSelector.Target> targets = requireTargets(raw, call);
-                emitExecuteTrace(ExecuteTrace.leaf((at ? "at" : "as") + " 子命令：" + raw
-                        + "，匹配 " + targets.size() + " 个实体"));
                 TargetSelector.Source previousSource = source;
+                if (at) {
+                    emitExecuteTrace(ExecuteTrace.leaf("at 子命令：" + raw
+                            + "，匹配 " + targets.size() + " 个实体"));
+                    try {
+                        for (TargetSelector.Target target : targets) {
+                            consumeCommandFork();
+                            double[] position = TargetSelector.position(target.entity());
+                            source = previousSource.withPosition(position[0], position[1], position[2]);
+                            planExecute(execute, i + 1, new ArrayList<>(stores), plans, call, deferredAs);
+                        }
+                    } finally {
+                        source = previousSource;
+                    }
+                    return;
+                }
+                List<ExecuteTrace> parentTrace = activeTraceNodes;
+                int placeholderIndex = parentTrace.size();
+                parentTrace.add(ExecuteTrace.leaf(""));
+                DeferredAsTrace deferred = new DeferredAsTrace(
+                        "as 子命令：" + raw + "，匹配 " + targets.size() + " 个实体",
+                        parentTrace, placeholderIndex);
+                deferredAs.add(deferred);
                 try {
                     for (TargetSelector.Target target : targets) {
                         consumeCommandFork();
-                        if (at) {
-                            double[] position = TargetSelector.position(target.entity());
-                            source = previousSource.withPosition(position[0], position[1], position[2]);
-                        } else {
-                            source = previousSource.withExecutor(target.index());
+                        source = previousSource.withExecutor(target.index());
+                        List<ExecuteTrace> branchTrace = new ArrayList<>();
+                        List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
+                        activeTraceNodes = branchTrace;
+                        try {
+                            planExecute(execute, i + 1, new ArrayList<>(stores), plans, call, deferredAs);
+                        } finally {
+                            activeTraceNodes = previousTraceNodes;
                         }
-                        planExecute(execute, i + 1, new ArrayList<>(stores), plans, call);
+                        deferred.branches().add(new AsTraceBranch(target, branchTrace));
                     }
                 } finally {
                     source = previousSource;
@@ -1983,7 +2019,43 @@ public final class FunctionSimulator {
                 throw new CommandExecutionException("不支持的 execute 子命令：" + part.getText());
             }
         }
-        plans.add(new ExecutePlan(source, List.copyOf(stores), null));
+        plans.add(new ExecutePlan(source, List.copyOf(stores), null, activeTraceNodes));
+    }
+
+    private record AsTraceBranch(TargetSelector.Target target, List<ExecuteTrace> traceNodes) {
+    }
+
+    private record DeferredAsTrace(String label, List<ExecuteTrace> parentTrace, int index,
+                                   List<AsTraceBranch> branches) {
+        DeferredAsTrace(String label, List<ExecuteTrace> parentTrace, int index) {
+            this(label, parentTrace, index, new ArrayList<>());
+        }
+    }
+
+    /**
+     * as 节点在规划阶段先占位，等所有分支完成规划并执行 run 后，再自底向上组装：
+     * 每个调用者节点包含该分支的后续子命令和 run 结果，UUID 作为可跳转目标。
+     */
+    private static void resolveDeferredAsTraces(List<DeferredAsTrace> deferredAs) {
+        for (int i = deferredAs.size() - 1; i >= 0; i--) {
+            DeferredAsTrace deferred = deferredAs.get(i);
+            List<ExecuteTrace> callers = new ArrayList<>();
+            for (AsTraceBranch branch : deferred.branches()) {
+                UUID uuid = entityUuid(branch.target().entity());
+                String label = uuid == null ? fallbackEntityTraceLabel(branch.target()) : uuid.toString();
+                callers.add(new ExecuteTrace(label, branch.traceNodes(),
+                        uuid == null ? null : uuid.toString()));
+            }
+            deferred.parentTrace().set(deferred.index(),
+                    new ExecuteTrace(deferred.label(), callers));
+        }
+    }
+
+    private static String fallbackEntityTraceLabel(TargetSelector.Target target) {
+        if (target.entity().get("id") instanceof NbtString id) {
+            return id.value();
+        }
+        return "[" + target.index() + "]";
     }
 
     private static CommandResult aggregateResults(List<CommandResult> results) {

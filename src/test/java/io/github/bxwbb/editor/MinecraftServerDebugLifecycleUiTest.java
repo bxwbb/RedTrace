@@ -401,6 +401,65 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
+    void executeAsTraceRendersLinkedCallerUuidsAndJumpsToEntityTreeEntry() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.readyOutputLines = List.of(
+                    "Pig has the following entity data: {id:\"minecraft:pig\","
+                            + "Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}",
+                    "Steve has the following entity data: {id:\"minecraft:player\","
+                            + "Pos:[1.0d,64.0d,2.0d],UUID:[I;1,2,3,4]}");
+            Path file = write("execute-as-trace.mcfunction",
+                    "execute as @e if entity @s run say hi\n");
+            EmacsSession session = session(file, server);
+            session.resize(40, 160);
+
+            press(session, 'c', 'd');
+            session.handleKey(KeyEvent.ctrl('x'));
+            session.handleKey(KeyEvent.character(' '));
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.lineIndex() == 0);
+
+            String pigUuid = "00000005-0000-0006-0000-000700000008";
+            Screen screen = EmacsRenderer.render(session, 40, 160);
+            int callerRow = -1;
+            for (int row = 0; row < screen.lines().size(); row++) {
+                if (screen.plainLine(row).contains(pigUuid)) {
+                    callerRow = row;
+                    break;
+                }
+            }
+            assertTrue(callerRow >= 0, "调试图应显示 as 调用者 UUID");
+            assertTrue(screen.lines().get(callerRow).contains(
+                            EmacsRenderer.DEBUG_TREE_LINK_STYLE + pigUuid),
+                    "调用者 UUID 应渲染为可跳转下划线:" + screen.lines().get(callerRow));
+
+            String callerPath = DebugExecuteTraceTree.ROOT_PATH + "/0/0/0";
+            for (int i = 0; i < 20 && !callerPath.equals(session.debugSelectedStorageTreePath()); i++) {
+                press(session, 'p');
+            }
+            assertEquals(callerPath, session.debugSelectedStorageTreePath());
+            session.handleKey(KeyEvent.ctrl('c'));
+            session.handleKey(KeyEvent.character('g'));
+
+            assertEquals(DebugStorageTree.ENTITIES_PATH + "/0",
+                    session.debugSelectedStorageTreePath());
+            assertEquals("Jumped to entity: " + pigUuid, session.message());
+            Screen jumped = EmacsRenderer.render(session, 40, 160);
+            assertTrue(jumped.lines().stream().anyMatch(line ->
+                            line.contains(EmacsRenderer.DEBUG_TREE_SELECTED_STYLE) && line.contains(pigUuid)),
+                    "跳转后实体树中的对应条目应可见并处于选中状态");
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
     void debugTellrawSendsToServerAndLogsFormattedSimulatedTextAtInfoLevel() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {

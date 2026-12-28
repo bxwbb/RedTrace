@@ -55,7 +55,7 @@ final class DebugStorageTree {
 
     /** 树中的一行；hasChildren/expanded 决定左侧箭头。 */
     record Row(String path, String label, TagType type, String valueText,
-               int depth, boolean hasChildren, boolean expanded) {
+               int depth, boolean hasChildren, boolean expanded, String linkTarget) {
     }
 
     private final Node root;
@@ -190,6 +190,36 @@ final class DebugStorageTree {
         return collectPath(root, targetPath, path) ? List.copyOf(path) : List.of();
     }
 
+    /** 按 UUID 查找当前实体树中的条目路径；找不到时返回 null。 */
+    String entityPathByUuid(String uuid) {
+        if (uuid == null || uuid.isBlank()) {
+            return null;
+        }
+        Node entities = findNode(root, ENTITIES_PATH);
+        if (entities == null) {
+            return null;
+        }
+        for (Node child : entities.children()) {
+            if (child.label().equals(uuid)) {
+                return child.path();
+            }
+        }
+        return null;
+    }
+
+    private static Node findNode(Node node, String targetPath) {
+        if (node.path().equals(targetPath)) {
+            return node;
+        }
+        for (Node child : node.children()) {
+            Node found = findNode(child, targetPath);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
     private static boolean collectPath(Node node, String targetPath, List<String> path) {
         path.add(node.path());
         if (node.path().equals(targetPath)) {
@@ -208,7 +238,7 @@ final class DebugStorageTree {
         boolean hasChildren = node.hasChildren();
         boolean expanded = hasChildren && expandedPaths.contains(node.path());
         rows.add(new Row(node.path(), node.label(), node.type(), node.valueText(),
-                depth, hasChildren, expanded));
+                depth, hasChildren, expanded, null));
         if (expanded) {
             for (Node child : node.children()) {
                 appendVisible(rows, child, depth + 1, expandedPaths);

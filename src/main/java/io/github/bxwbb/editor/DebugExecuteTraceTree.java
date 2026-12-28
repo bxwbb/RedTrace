@@ -42,7 +42,7 @@ final class DebugExecuteTraceTree {
         boolean expanded = hasChildren && expandedPaths.contains(path);
         rows.add(new DebugStorageTree.Row(path, node.label(),
                 hasChildren ? DebugStorageTree.TagType.COMPOUND : DebugStorageTree.TagType.STRING,
-                null, depth, hasChildren, expanded));
+                null, depth, hasChildren, expanded, node.linkTarget()));
         if (expanded) {
             for (int i = 0; i < node.children().size(); i++) {
                 append(rows, node.children().get(i), path + "/" + i, depth + 1, expandedPaths);

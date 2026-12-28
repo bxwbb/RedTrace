@@ -90,6 +90,8 @@
     "Simulation finished: commands=%d; see %s":  "模拟结束：执行了 %d 条命令；详情见 %s",
     "A simulation is already running":  "已有模拟正在运行",
     "Cannot edit while a simulation is running":  "模拟运行期间无法编辑",
+    "Jumped to entity: %s":  "已跳转到实体：%s",
+    "Entity not found in debug tree: %s":  "调试树中找不到实体：%s",
     "Simulation waiting for Minecraft server...":  "模拟正在等待 Minecraft 服务端...",
     "Minecraft server unavailable; simulated locally: %s":  "Minecraft 服务端不可用，已改用本地模拟：%s",
     "Minecraft server simulation failed; simulated locally: %s":  "Minecraft 服务端模拟失败，已改用本地模拟：%s",

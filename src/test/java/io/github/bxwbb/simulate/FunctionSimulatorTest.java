@@ -1234,6 +1234,47 @@ class FunctionSimulatorTest {
         }
     }
 
+    @Test
+    void executeAsTraceGroupsBranchesUnderLinkedCallerUuids() throws IOException {
+        Path file = Files.createTempFile(tempDir, "as-trace-", ".mcfunction");
+        Files.writeString(file, "execute as @e if entity @s run say hi\n", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:pig\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}"),
+                (NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}")));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder,
+                SimulationOptions.defaults());
+
+        simulator.run();
+
+        List<ExecuteTrace> traces = recorder.executeTraces.getFirst();
+        assertEquals(1, traces.size());
+        ExecuteTrace root = traces.getFirst();
+        assertEquals("execute 执行结果：成功，result=2", root.label());
+        assertEquals(1, root.children().size(), "as 分支应分组，不再平铺到 execute 结果下");
+        ExecuteTrace as = root.children().getFirst();
+        assertEquals("as 子命令：@e，匹配 2 个实体", as.label());
+        assertNull(as.linkTarget());
+        assertEquals(2, as.children().size());
+        assertCallerTrace(as.children().get(0), "00000005-0000-0006-0000-000700000008");
+        assertCallerTrace(as.children().get(1), "00000001-0000-0002-0000-000300000004");
+        assertEquals(2, recorder.says.size());
+        assertEquals(0, simulator.getFailedCommandCount(), recorder.errors.toString());
+    }
+
+    private static void assertCallerTrace(ExecuteTrace caller, String uuid) {
+        assertEquals(uuid, caller.label());
+        assertEquals(uuid, caller.linkTarget(), "调用者节点应链接到实体 UUID");
+        assertEquals(2, caller.children().size(), "调用者下应保留其余子命令和 run 节点");
+        assertEquals("if 子命令：通过", caller.children().get(0).label());
+        assertEquals("run 子命令", caller.children().get(1).label());
+        assertEquals("运行命令：say hi", caller.children().get(1).children().get(0).label());
+        assertEquals("执行结果：成功，result=1", caller.children().get(1).children().get(1).label());
+    }
+
     private static void collectTraceLabels(ExecuteTrace node, List<String> labels) {
         labels.add(node.label());
         for (ExecuteTrace child : node.children()) {
