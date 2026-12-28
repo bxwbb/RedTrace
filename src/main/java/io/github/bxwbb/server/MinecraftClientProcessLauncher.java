@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -26,6 +27,7 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
 
     private final Path applicationDir;
     private final String version;
+    private final Map<Long, Process> launchedProcesses = new ConcurrentHashMap<>();
 
     public MinecraftClientProcessLauncher(Path applicationDir) {
         this.applicationDir = Objects.requireNonNull(applicationDir, "applicationDir")
@@ -69,19 +71,42 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
         builder.redirectErrorStream(true);
         builder.redirectOutput(logFile.toFile());
         Process process = builder.start();
+        MinecraftClientLaunch launch =
+                new MinecraftClientLaunch(name, process.pid(), address, logFile);
+        launchedProcesses.put(launch.pid(), process);
+        return launch;
+    }
+
+    @Override
+    public void verifyStartup(MinecraftClientLaunch launch) throws IOException {
+        Process process = launchedProcesses.get(launch.pid());
+        if (process == null) {
+            return;
+        }
         try {
             if (process.waitFor(STARTUP_CHECK_MILLIS, TimeUnit.MILLISECONDS)) {
-                String tail = logTail(logFile, 20);
+                if (!launchedProcesses.remove(launch.pid(), process)) {
+                    // 客户端已被主动关闭；不应再报告为启动失败。
+                    return;
+                }
+                String tail = logTail(launch.logFile(), 20);
                 throw new IOException("Minecraft client exited immediately (exit code "
                         + process.exitValue() + ")"
                         + (tail.isBlank() ? "" : ": " + tail));
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            process.destroy();
+            close(launch);
             throw new IOException("Interrupted while starting Minecraft client", exception);
         }
-        return new MinecraftClientLaunch(name, process.pid(), address, logFile);
+    }
+
+    @Override
+    public void close(MinecraftClientLaunch launch) {
+        Process process = launchedProcesses.remove(launch.pid());
+        if (process != null && process.isAlive()) {
+            process.destroy();
+        }
     }
 
     static List<String> buildCommand(NbtCompound metadata, Path minecraftDir, String version,

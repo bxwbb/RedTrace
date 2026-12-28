@@ -3,6 +3,7 @@ package io.github.bxwbb.editor;
 import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftClientLaunch;
+import io.github.bxwbb.server.MinecraftClientLauncher;
 import io.github.bxwbb.server.MinecraftServerSettings;
 import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.simulate.FunctionSimulator;
@@ -492,6 +493,35 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void systemChatPlayerJoinIn263FormatRefreshesAllEntities() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("player-join-263.mcfunction", "say paused\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+
+        String join = "[00:13:04] [Server thread/INFO]: System chat: BXWBB joined the game";
+        server.emitOutputLine(join);
+        pumpUntil(() -> session.message()
+                .equals("Refreshed all Minecraft server state: 1 entities, 0 objectives, 0 scores"));
+
+        assertTrue(server.executedCommands.contains(ENTITY_QUERY), server.executedCommands.toString());
+        assertTrue(EmacsSession.isMinecraftPlayerJoinLine(join));
+        assertFalse(EmacsSession.isMinecraftPlayerJoinLine(
+                "[00:13:04] [Server thread/INFO]: System chat: <Steve> joined the game"));
+        assertFalse(EmacsSession.isMinecraftPlayerJoinLine(
+                "[00:13:04] [Server thread/INFO]: System chat: [Server] joined the game"));
+        assertTrue(EmacsSession.isMinecraftPlayerLeaveLine(
+                "[00:13:04] [Server thread/INFO]: System chat: BXWBB left the game"));
+        assertTrue(EmacsSession.isMinecraftPlayerLeaveLine(
+                "[00:13:04] [Server thread/INFO]: BXWBB lost connection: Disconnected"));
+        assertFalse(EmacsSession.isMinecraftPlayerLeaveLine(
+                "[00:13:04] [Server thread/INFO]: <BXWBB> left the game"));
+        assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()));
+    }
+
+    @Test
     void updateAllWithoutObjectivesStillRefreshesEntities() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
@@ -787,6 +817,74 @@ class MinecraftServerCommandUiTest {
                 .equals("Minecraft client launch failed: client offline"));
         assertTrue(outputText().contains("[错误] Minecraft client launch failed: client offline"));
         assertEquals(DebugState.PAUSED, session.debugSession().getState());
+    }
+
+    @Test
+    void joiningCommandLaunchedClientReceivesOperatorButOtherPlayersDoNot() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("join-client-op.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+        session.setMinecraftClientLauncher((name, settings, language) ->
+                new MinecraftClientLaunch(name, 4242L, "127.0.0.1:25565",
+                        tempDir.resolve("client.log")));
+
+        invokeExtendedCommand("mts -j \"Alex_2\"");
+        pumpUntil(() -> session.message().startsWith("Started Minecraft client Alex_2"));
+        server.emitOutputLine("[00:13:04] [Server thread/INFO]: System chat: Steve joined the game");
+        server.emitOutputLine("[00:13:04] [Server thread/INFO]: System chat: alex_2 joined the game");
+        pumpUntil(() -> server.sentCommands.contains("op Alex_2"));
+
+        assertFalse(server.sentCommands.contains("op Steve"), server.sentCommands.toString());
+        assertEquals(1, server.sentCommands.stream().filter("op Alex_2"::equals).count());
+    }
+
+    @Test
+    void commandLaunchedClientsCloseWhenPlayersLeaveAndWhenDebugStops() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("join-client-close.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+        List<MinecraftClientLaunch> launched = new ArrayList<>();
+        List<MinecraftClientLaunch> closed = new ArrayList<>();
+        session.setMinecraftClientLauncher(new MinecraftClientLauncher() {
+            @Override
+            public MinecraftClientLaunch launch(String playerName, MinecraftServerSettings settings,
+                                                String language) {
+                MinecraftClientLaunch launch = new MinecraftClientLaunch(playerName,
+                        4242L + launched.size(), "127.0.0.1:25565",
+                        tempDir.resolve(playerName + ".log"));
+                launched.add(launch);
+                return launch;
+            }
+
+            @Override
+            public void close(MinecraftClientLaunch launch) {
+                closed.add(launch);
+            }
+        });
+
+        invokeExtendedCommand("mts -j \"BXWBB\"");
+        pumpUntil(() -> session.message().equals(
+                "Started Minecraft client BXWBB (pid=4242), joining 127.0.0.1:25565"));
+        invokeExtendedCommand("mts -j \"Alex_2\"");
+        pumpUntil(() -> session.message().equals(
+                "Started Minecraft client Alex_2 (pid=4243), joining 127.0.0.1:25565"));
+        server.emitOutputLine("[00:13:04] [Server thread/INFO]: System chat: Steve left the game");
+        session.tickMinecraftServer();
+        assertTrue(closed.isEmpty(), "外部玩家离开不应关闭命令启动的客户端");
+
+        server.emitOutputLine("[00:13:04] [Server thread/INFO]: BXWBB lost connection: Disconnected");
+        pumpUntil(() -> closed.size() == 1);
+        assertEquals("BXWBB", closed.getFirst().playerName());
+        server.emitOutputLine("[00:13:04] [Server thread/INFO]: System chat: BXWBB left the game");
+        session.tickMinecraftServer();
+        assertEquals(1, closed.size(), "同一次退出产生的两条离开日志不应重复关闭");
+
+        press(session, 'c', 'q');
+        assertEquals(2, closed.size());
+        assertEquals(List.of("BXWBB", "Alex_2"),
+                closed.stream().map(MinecraftClientLaunch::playerName).toList());
     }
 
     private void startDebugAndPauseAtFirstBreakpoint() throws InterruptedException {

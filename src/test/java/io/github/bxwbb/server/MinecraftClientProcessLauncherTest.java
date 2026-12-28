@@ -155,6 +155,15 @@ class MinecraftClientProcessLauncherTest {
     }
 
     @Test
+    void closeIgnoresLaunchRecordsThatWereNotStartedByThisLauncher() {
+        MinecraftClientProcessLauncher launcher = new MinecraftClientProcessLauncher(tempDir);
+        launcher.close(new MinecraftClientLaunch("BXWBB", ProcessHandle.current().pid(),
+                "127.0.0.1:25565", tempDir.resolve("client.log")));
+        assertTrue(ProcessHandle.current().isAlive(),
+                "关闭操作绝不能向不是由启动器持有的进程发送终止请求");
+    }
+
+    @Test
     void clientDirectoryDefaultsBesideTheJarAndSupportsRelativeOrAbsolutePaths() throws IOException {
         Path application = tempDir.resolve("app");
         Path defaultDirectory = application.resolve("minecraft-client");

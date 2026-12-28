@@ -63,7 +63,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -145,10 +147,17 @@ public final class EmacsSession {
     private MinecraftServerSettings activeMinecraftServerSettings;
     private MinecraftClientLauncher minecraftClientLauncher;
     private ExecutorService minecraftClientExecutor;
+    private final List<MinecraftClientLaunch> minecraftClientLaunches = new CopyOnWriteArrayList<>();
+    private final Object minecraftClientLaunchLock = new Object();
+    private volatile boolean minecraftClientClosed;
     private final ConcurrentLinkedQueue<MinecraftClientOutcome> minecraftClientOutcomes =
             new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<MinecraftServerCommandResult> minecraftServerCommandResults =
             new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<MinecraftPlayerEvent> minecraftPlayerEvents =
+            new ConcurrentLinkedQueue<>();
+    private final Set<String> minecraftJoinedPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<String> minecraftOperatorGrantedPlayers = ConcurrentHashMap.newKeySet();
     /** 服务端输出线程检测到玩家加入；由 UI 线程或模拟线程消费并执行一次全部更新。 */
     private final AtomicBoolean minecraftPlayerJoinUpdatePending = new AtomicBoolean();
     private final Object referencedBlockProbeLock = new Object();
@@ -197,6 +206,13 @@ public final class EmacsSession {
     }
 
     private record MinecraftClientOutcome(String playerName, MinecraftClientLaunch launch, String error) {
+    }
+
+    private enum MinecraftPlayerEventKind {
+        JOIN, LEAVE
+    }
+
+    private record MinecraftPlayerEvent(MinecraftPlayerEventKind kind, String playerName) {
     }
 
     private enum ServerSimulationPhase {
@@ -1091,16 +1107,31 @@ public final class EmacsSession {
         this.serverLifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
     }
 
-    /** 服务端输出线程只记录“玩家加入”这一事实，真正刷新在 UI 线程或模拟线程的安全点执行。 */
+    /** 服务端输出线程只记录玩家加入/离开事件；刷新和关闭在 UI 线程或模拟线程的安全点执行。 */
     private void onMinecraftServerOutputLine(String line) {
-        if (isMinecraftPlayerJoinLine(line)) {
+        MinecraftPlayerEvent event = parseMinecraftPlayerEvent(line);
+        if (event == null) {
+            return;
+        }
+        if (event.kind() == MinecraftPlayerEventKind.JOIN) {
             minecraftPlayerJoinUpdatePending.set(true);
         }
+        minecraftPlayerEvents.add(event);
     }
 
     static boolean isMinecraftPlayerJoinLine(String line) {
+        MinecraftPlayerEvent event = parseMinecraftPlayerEvent(line);
+        return event != null && event.kind() == MinecraftPlayerEventKind.JOIN;
+    }
+
+    static boolean isMinecraftPlayerLeaveLine(String line) {
+        MinecraftPlayerEvent event = parseMinecraftPlayerEvent(line);
+        return event != null && event.kind() == MinecraftPlayerEventKind.LEAVE;
+    }
+
+    private static MinecraftPlayerEvent parseMinecraftPlayerEvent(String line) {
         if (line == null) {
-            return false;
+            return null;
         }
         String text = line.strip();
         if (text.startsWith("[")) {
@@ -1116,15 +1147,46 @@ public final class EmacsSession {
         if (marker >= 0) {
             text = text.substring(marker + 3).strip();
         }
-        String suffix = " joined the game";
-        if (!text.endsWith(suffix)) {
-            return false;
+        if (text.startsWith("System chat:")) {
+            text = text.substring("System chat:".length()).stripLeading();
         }
-        String name = text.substring(0, text.length() - suffix.length()).strip();
+        String suffix = " joined the game";
+        if (text.endsWith(suffix)) {
+            String name = text.substring(0, text.length() - suffix.length()).strip();
+            return isValidMinecraftPlayerEventName(name)
+                    ? new MinecraftPlayerEvent(MinecraftPlayerEventKind.JOIN, name)
+                    : null;
+        }
+        suffix = " left the game";
+        if (text.endsWith(suffix)) {
+            String name = text.substring(0, text.length() - suffix.length()).strip();
+            return isValidMinecraftPlayerEventName(name)
+                    ? new MinecraftPlayerEvent(MinecraftPlayerEventKind.LEAVE, name)
+                    : null;
+        }
+        int lostConnection = text.indexOf(" lost connection:");
+        if (lostConnection > 0) {
+            String name = text.substring(0, lostConnection).strip();
+            return isValidMinecraftPlayerEventName(name)
+                    ? new MinecraftPlayerEvent(MinecraftPlayerEventKind.LEAVE, name)
+                    : null;
+        }
+        return null;
+    }
+
+    private static boolean isValidMinecraftPlayerEventName(String name) {
         if (name.isEmpty() || name.startsWith("[") || name.startsWith("<") || name.endsWith(">")) {
             return false;
         }
-        return !name.contains("] ") && !name.contains(": ");
+        if (name.contains("] ") || name.contains(": ")) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            if (Character.isWhitespace(name.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void startMinecraftServerForDebug(DebugSession debugSession) throws IOException {
@@ -1140,7 +1202,8 @@ public final class EmacsSession {
         Path applicationDir = EditorLocalization.applicationDirectory();
         MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
-            minecraftPlayerJoinUpdatePending.set(false);
+            closeAllMinecraftClients();
+            clearMinecraftPlayerEvents();
             lifecycle.setReadyCommands(debugServerReadyCommands());
             lifecycle.setReadyOutputListener(readyListener);
             lifecycle.setOutputListener(this::onMinecraftServerOutputLine);
@@ -1660,13 +1723,29 @@ public final class EmacsSession {
         message = EditorLocalization.t("Starting Minecraft client %s...", playerName);
         try {
             minecraftClientExecutor().submit(() -> {
+                MinecraftClientLauncher clientLauncher = minecraftClientLauncher();
+                MinecraftClientLaunch launch = null;
                 try {
-                    MinecraftClientLaunch launch = minecraftClientLauncher().launch(
+                    launch = clientLauncher.launch(
                             playerName, settings, EditorLocalization.currentLanguage());
-                    minecraftClientOutcomes.add(new MinecraftClientOutcome(playerName, launch, null));
+                    if (!registerMinecraftClientLaunch(launch)) {
+                        closeLaunchedMinecraftClient(clientLauncher, launch);
+                        return;
+                    }
+                    clientLauncher.verifyStartup(launch);
+                    if (!minecraftClientClosed) {
+                        minecraftClientOutcomes.add(
+                                new MinecraftClientOutcome(playerName, launch, null));
+                    }
                 } catch (IOException | RuntimeException exception) {
-                    minecraftClientOutcomes.add(
-                            new MinecraftClientOutcome(playerName, null, detailOf(exception)));
+                    if (launch != null) {
+                        minecraftClientLaunches.remove(launch);
+                        closeLaunchedMinecraftClient(clientLauncher, launch);
+                    }
+                    if (!minecraftClientClosed) {
+                        minecraftClientOutcomes.add(
+                                new MinecraftClientOutcome(playerName, null, detailOf(exception)));
+                    }
                 }
             });
         } catch (RuntimeException exception) {
@@ -1686,6 +1765,114 @@ public final class EmacsSession {
     /** 测试替身入口：替换实际安装并启动 Minecraft 客户端的实现。 */
     void setMinecraftClientLauncher(MinecraftClientLauncher launcher) {
         this.minecraftClientLauncher = Objects.requireNonNull(launcher, "launcher");
+    }
+
+    private boolean registerMinecraftClientLaunch(MinecraftClientLaunch launch) {
+        synchronized (minecraftClientLaunchLock) {
+            if (minecraftClientClosed) {
+                return false;
+            }
+            minecraftClientLaunches.add(launch);
+            return true;
+        }
+    }
+
+    private void closeLaunchedMinecraftClient(MinecraftClientLauncher launcher,
+                                              MinecraftClientLaunch launch) {
+        try {
+            launcher.close(launch);
+        } catch (RuntimeException ignored) {
+            // 关闭失败不能阻止会话停止或继续关闭其他已启动客户端。
+        }
+    }
+
+    private void closeMinecraftClientsNamed(String playerName) {
+        if (minecraftClientLaunches.isEmpty()) {
+            return;
+        }
+        MinecraftClientLauncher launcher = minecraftClientLauncher();
+        for (MinecraftClientLaunch launch : minecraftClientLaunches) {
+            if (!launch.playerName().equalsIgnoreCase(playerName)) {
+                continue;
+            }
+            if (minecraftClientLaunches.remove(launch)) {
+                closeLaunchedMinecraftClient(launcher, launch);
+            }
+        }
+    }
+
+    private void closeAllMinecraftClients() {
+        List<MinecraftClientLaunch> launches;
+        synchronized (minecraftClientLaunchLock) {
+            if (minecraftClientLaunches.isEmpty()) {
+                return;
+            }
+            launches = new ArrayList<>(minecraftClientLaunches);
+            minecraftClientLaunches.clear();
+        }
+        MinecraftClientLauncher launcher = minecraftClientLauncher();
+        for (MinecraftClientLaunch launch : launches) {
+            closeLaunchedMinecraftClient(launcher, launch);
+        }
+    }
+
+    private void clearMinecraftPlayerEvents() {
+        minecraftPlayerJoinUpdatePending.set(false);
+        minecraftPlayerEvents.clear();
+        minecraftJoinedPlayers.clear();
+        minecraftOperatorGrantedPlayers.clear();
+    }
+
+    private void handleMinecraftPlayerEvent(MinecraftPlayerEvent event) {
+        String key = minecraftPlayerKey(event.playerName());
+        if (event.kind() == MinecraftPlayerEventKind.JOIN) {
+            minecraftJoinedPlayers.add(key);
+            for (MinecraftClientLaunch launch : minecraftClientLaunches) {
+                if (launch.playerName().equalsIgnoreCase(event.playerName())) {
+                    grantMinecraftClientOperator(launch);
+                }
+            }
+        } else {
+            minecraftJoinedPlayers.remove(key);
+            closeMinecraftClientsNamed(event.playerName());
+        }
+    }
+
+    private void grantMinecraftClientOperatorIfJoined(MinecraftClientLaunch launch) {
+        if (minecraftJoinedPlayers.contains(minecraftPlayerKey(launch.playerName()))) {
+            grantMinecraftClientOperator(launch);
+        }
+    }
+
+    private void grantMinecraftClientOperator(MinecraftClientLaunch launch) {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return;
+        }
+        String key = minecraftPlayerKey(launch.playerName());
+        if (!minecraftOperatorGrantedPlayers.add(key)) {
+            return;
+        }
+        try {
+            minecraftServerCommandExecutor().submit(() -> {
+                try {
+                    if (lifecycle != serverLifecycle
+                            || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+                        minecraftOperatorGrantedPlayers.remove(key);
+                        return;
+                    }
+                    lifecycle.send("op " + launch.playerName());
+                } catch (IOException | RuntimeException exception) {
+                    minecraftOperatorGrantedPlayers.remove(key);
+                }
+            });
+        } catch (RuntimeException exception) {
+            minecraftOperatorGrantedPlayers.remove(key);
+        }
+    }
+
+    private static String minecraftPlayerKey(String playerName) {
+        return playerName.toLowerCase(java.util.Locale.ROOT);
     }
 
     private ExecutorService minecraftClientExecutor() {
@@ -1901,6 +2088,7 @@ public final class EmacsSession {
             return;
         }
         MinecraftClientLaunch launch = outcome.launch();
+        grantMinecraftClientOperatorIfJoined(launch);
         String notice = EditorLocalization.t("Started Minecraft client %s (pid=%d), joining %s",
                 launch.playerName(), launch.pid(), launch.address());
         addDebugOutputLine(FormattedText.plain(notice + " | log: " + launch.logFile())
@@ -2036,16 +2224,22 @@ public final class EmacsSession {
 
     /** 返回需要追加到 echo area 的错误；成功时返回空串。 */
     private String stopMinecraftServerForDebug() {
-        minecraftPlayerJoinUpdatePending.set(false);
+        closeAllMinecraftClients();
+        clearMinecraftPlayerEvents();
         MinecraftServerLifecycle lifecycle = serverLifecycle;
         if (lifecycle == null) {
             return "";
         }
+        String stopError = null;
         try {
             lifecycle.stop();
         } catch (IOException | RuntimeException exception) {
-            return EditorLocalization.t("Minecraft server failed to stop: %s",
+            stopError = EditorLocalization.t("Minecraft server failed to stop: %s",
                     localizedServerDetail(exception));
+        }
+        clearMinecraftPlayerEvents();
+        if (stopError != null) {
+            return stopError;
         }
         try {
             lifecycle.cleanupGeneratedFiles();
@@ -2093,6 +2287,14 @@ public final class EmacsSession {
             message = EditorLocalization.t("Minecraft server stopped unexpectedly: %s", notice);
         }
         MinecraftServerLifecycle lifecycle = serverLifecycle;
+        MinecraftPlayerEvent playerEvent;
+        while ((playerEvent = minecraftPlayerEvents.poll()) != null) {
+            handleMinecraftPlayerEvent(playerEvent);
+        }
+        if (!minecraftClientLaunches.isEmpty()
+                && (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING)) {
+            closeAllMinecraftClients();
+        }
         if (minecraftPlayerJoinUpdatePending.get()
                 && lifecycle != null && lifecycle.status() == MinecraftServerStatus.RUNNING
                 && !simulationThreadActive()
@@ -2124,10 +2326,15 @@ public final class EmacsSession {
 
     /** 关闭会话持有的调试会话与 Minecraft 服务器；用于应用退出时的最后清理。 */
     public void close() {
+        synchronized (minecraftClientLaunchLock) {
+            minecraftClientClosed = true;
+        }
         serverSimulationPhase = ServerSimulationPhase.IDLE;
         serverSimulationMainFile = null;
         serverSimulationOutcomes.clear();
         terminateActiveDebugSession(false);
+        closeAllMinecraftClients();
+        clearMinecraftPlayerEvents();
         if (minecraftServerCommandExecutor != null) {
             minecraftServerCommandExecutor.shutdownNow();
             minecraftServerCommandExecutor = null;
