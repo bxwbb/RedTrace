@@ -26,6 +26,46 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsBlockTestSubcommandCoordinatesAndPredicate() {
+        String line = "execute unless block ~ ~1.5 ~-2 minecraft:oak_log"
+                + "[axis=y,waterlogged=true]{Stage:0b} run say no";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "unless", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "~", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "~1.5", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "minecraft:oak_log", 0, McFunctionHighlighter.BLOCK_ID);
+        assertStyle(styles, line, "axis", 0, McFunctionHighlighter.BLOCK_STATE);
+        int axisValue = line.indexOf("axis=") + "axis=".length();
+        assertStyle(styles, line, "y", axisValue, McFunctionHighlighter.STRING);
+        assertStyle(styles, line, "waterlogged", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "true", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "Stage", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "0b", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+
+        String tagLine = "execute if block 0 64 0 #minecraft:logs[axis=y] run say found";
+        int[] tagStyles = McFunctionHighlighter.highlight(tagLine);
+        assertStyle(tagStyles, tagLine, "#minecraft:logs", 0, McFunctionHighlighter.BLOCK_ID);
+        assertStyle(tagStyles, tagLine, "axis", 0, McFunctionHighlighter.BLOCK_STATE);
+        int tagAxisValue = tagLine.indexOf("axis=") + "axis=".length();
+        assertStyle(tagStyles, tagLine, "y", tagAxisValue, McFunctionHighlighter.STRING);
+        assertStyle(tagStyles, tagLine, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(tagStyles, tagLine, "say", 0, McFunctionHighlighter.COMMAND);
+
+        // 用户常直接翻阅条件片段；即使没写 execute，也按同一套方块谓词规则着色。
+        String fragment = "unless block ~ ~ ~ water";
+        int[] fragmentStyles = McFunctionHighlighter.highlight(fragment);
+        assertStyle(fragmentStyles, fragment, "unless", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fragmentStyles, fragment, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fragmentStyles, fragment, "~", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(fragmentStyles, fragment, "water", 0, McFunctionHighlighter.BLOCK_ID);
+    }
+
+    @Test
     void highlightsTagCommandSelectorAndSubcommand() {
         String line = "tag @e[tag=farm,type=pig] add farm";
         int[] styles = McFunctionHighlighter.highlight(line);

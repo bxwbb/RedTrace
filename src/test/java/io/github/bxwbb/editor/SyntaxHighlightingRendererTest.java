@@ -20,6 +20,8 @@ class SyntaxHighlightingRendererTest {
     private static final String NUMBER = "\u001b[38;2;250;179;135m";
     private static final String COMMENT = "\u001b[38;2;127;132;156m";
     private static final String MACRO = "\u001b[38;2;249;226;175m";
+    private static final String BLOCK_ID = "\u001b[38;2;148;226;213m";
+    private static final String BLOCK_STATE = "\u001b[1;38;2;137;220;235m";
 
     @TempDir
     Path tempDir;
@@ -155,5 +157,21 @@ class SyntaxHighlightingRendererTest {
                 "字符串被软换行拆开后两段仍应保留高亮：" + raw);
         assertTrue(screen.cursorRow() > 0, "光标应落在换行后的视觉行");
         assertTrue(screen.cursorColumn() >= gutter && screen.cursorColumn() < 24);
+    }
+
+    @Test
+    void blockTestSubcommandRendersCoordinateBlockAndStateColors() throws IOException {
+        String line = "execute unless block ~ ~ ~ water[level=0] run say no";
+        Path file = write("block.mcfunction", line + "\n");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(file));
+        Screen screen = EmacsRenderer.render(session, 8, 120);
+        String raw = screen.lines().getFirst();
+
+        assertTrue(raw.contains(KEYWORD + "block"), raw);
+        assertTrue(raw.contains(NUMBER + "~"), raw);
+        assertTrue(raw.contains(BLOCK_ID + "water"), raw);
+        assertTrue(raw.contains(BLOCK_STATE + "level"), raw);
+        assertTrue(raw.contains(NUMBER + "0"), raw);
+        assertEquals(linePrefix(session, 0) + line, screen.plainLine(0).stripTrailing());
     }
 }

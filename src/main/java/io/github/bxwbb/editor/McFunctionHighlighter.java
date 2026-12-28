@@ -21,6 +21,8 @@ final class McFunctionHighlighter {
     static final int CRITERIA = 10;
     static final int GAME_RULE = 11;
     static final int TAG_NAME = 12;
+    static final int BLOCK_ID = 13;
+    static final int BLOCK_STATE = 14;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
     "scoreboard", "gamerule", "tag");
@@ -36,6 +38,8 @@ final class McFunctionHighlighter {
             "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[bBsSlLfFdD]?");
     private static final Pattern RANGE_PATTERN = Pattern.compile(
             "[+-]?\\d+\\.\\.[+-]?\\d+|[+-]?\\d+\\.\\.|\\.\\.[+-]?\\d+|\\.\\.");
+    private static final Pattern COORDINATE_PATTERN = Pattern.compile(
+            "~[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)?|[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)");
     private static final Pattern SELECTOR_TYPE_TAG = Pattern.compile(
             "[\\[,]\\s*type\\s*=\\s*!?(#[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+)");
 
@@ -53,7 +57,7 @@ final class McFunctionHighlighter {
         boolean atCommandStart = true;
         boolean inExecute = false;
         boolean expectFunctionName = false;
-        boolean expectConditionFunctionKeyword = false;
+        boolean expectConditionKeyword = false;
         boolean expectGameRuleName = false;
         boolean expectTagTarget = false;
         boolean expectTagAction = false;
@@ -218,22 +222,28 @@ final class McFunctionHighlighter {
                 }
                 if (word.equals("run") && inExecute) {
                     atCommandStart = true;
-                    expectConditionFunctionKeyword = false;
+                    expectConditionKeyword = false;
                     Arrays.fill(styles, start, index, KEYWORD);
                     continue;
                 }
+                boolean startsCommandWord = atCommandStart;
                 atCommandStart = false;
                 firstCommand = false;
-                if (inExecute && (word.equals("if") || word.equals("unless"))) {
-                    expectConditionFunctionKeyword = true;
+                if ((inExecute || startsCommandWord) && (word.equals("if") || word.equals("unless"))) {
+                    expectConditionKeyword = true;
                     Arrays.fill(styles, start, index, KEYWORD);
                     continue;
                 }
-                if (expectConditionFunctionKeyword) {
-                    expectConditionFunctionKeyword = false;
+                if (expectConditionKeyword) {
+                    expectConditionKeyword = false;
                     if (word.equals("function")) {
                         Arrays.fill(styles, start, index, COMMAND);
                         expectFunctionName = true;
+                        continue;
+                    }
+                    if (word.equals("block")) {
+                        Arrays.fill(styles, start, index, KEYWORD);
+                        index = highlightBlockPredicate(line, styles, index);
                         continue;
                     }
                 }
@@ -252,6 +262,206 @@ final class McFunctionHighlighter {
             index++;
         }
         return styles;
+    }
+
+    /** `if/unless block <pos> <block_predicate>` 的坐标、方块 ID/标签、方块状态与方块 NBT。 */
+    private static int highlightBlockPredicate(String line, int[] styles, int afterKeyword) {
+        int cursor = afterKeyword;
+        for (int coordinate = 0; coordinate < 3; coordinate++) {
+            cursor = skipSpaces(line, cursor);
+            int end = scanCoordinate(line, cursor);
+            if (end == cursor) {
+                return afterKeyword;
+            }
+            Arrays.fill(styles, cursor, end, NUMBER);
+            cursor = end;
+        }
+        cursor = skipSpaces(line, cursor);
+        int identifierStart = cursor;
+        int identifierEnd = scanBlockIdentifier(line, identifierStart);
+        if (identifierEnd == identifierStart) {
+            return afterKeyword;
+        }
+        boolean macro = scanMacro(line, identifierStart) == identifierEnd;
+        Arrays.fill(styles, identifierStart, identifierEnd, macro ? MACRO : BLOCK_ID);
+        cursor = identifierEnd;
+
+        int statesStart = skipSpaces(line, cursor);
+        if (statesStart < line.length() && line.charAt(statesStart) == '[') {
+            int statesEnd = highlightBlockStates(line, styles, statesStart);
+            if (statesEnd > statesStart) {
+                cursor = statesEnd;
+            }
+        }
+
+        int nbtStart = skipSpaces(line, cursor);
+        if (nbtStart < line.length() && line.charAt(nbtStart) == '{') {
+            int nbtEnd = scanMatching(line, nbtStart, '{', '}');
+            if (nbtEnd > nbtStart) {
+                highlightSnbtTokens(line, styles, nbtStart, nbtEnd);
+                cursor = nbtEnd;
+            }
+        }
+        return cursor;
+    }
+
+    /** 扫描一个坐标 token；不匹配坐标语法时返回 start。 */
+    private static int scanCoordinate(String line, int start) {
+        if (start >= line.length()) return start;
+        Matcher matcher = COORDINATE_PATTERN.matcher(line);
+        matcher.region(start, line.length());
+        if (!matcher.lookingAt()) return start;
+        int end = matcher.end();
+        if (end < line.length() && isWordChar(line.charAt(end))) return start;
+        return end;
+    }
+
+    private static int scanBlockIdentifier(String line, int start) {
+        int end = start;
+        while (end < line.length()) {
+            char c = line.charAt(end);
+            if (Character.isWhitespace(c) || c == '[' || c == '{' || c == ']' || c == '}' || c == ',') {
+                break;
+            }
+            end++;
+        }
+        return end;
+    }
+
+    /** 扫描并着色方块状态方括号；返回闭合 `]` 之后的位置。 */
+    private static int highlightBlockStates(String line, int[] styles, int start) {
+        int end = scanMatching(line, start, '[', ']');
+        if (end <= start) return start;
+        int limit = end - 1;
+        int index = start + 1;
+        while (index < limit) {
+            index = skipSpaces(line, index);
+            if (index >= limit) break;
+            if (line.charAt(index) == ',') {
+                index++;
+                continue;
+            }
+            int nameStart = index;
+            char first = line.charAt(index);
+            if (first == '"' || first == '\'') {
+                index = Math.min(scanString(line, index, first), limit);
+            } else {
+                while (index < limit) {
+                    char c = line.charAt(index);
+                    if (Character.isWhitespace(c) || c == '=' || c == ',') break;
+                    index++;
+                }
+            }
+            if (index == nameStart) {
+                index++;
+                continue;
+            }
+            Arrays.fill(styles, nameStart, index, BLOCK_STATE);
+            int equals = skipSpaces(line, index);
+            if (equals < limit && line.charAt(equals) == '=') {
+                int valueStart = skipSpaces(line, equals + 1);
+                int valueEnd = scanBlockStateValueEnd(line, valueStart, limit);
+                highlightSnbtTokens(line, styles, valueStart, valueEnd);
+                index = valueEnd;
+            } else {
+                index = equals;
+            }
+            index = skipSpaces(line, index);
+            if (index < limit && line.charAt(index) == ',') {
+                index++;
+            }
+        }
+        return end;
+    }
+
+    private static int scanBlockStateValueEnd(String line, int start, int limit) {
+        int depth = 0;
+        int index = start;
+        while (index < limit) {
+            char c = line.charAt(index);
+            if (c == '"' || c == '\'') {
+                index = Math.min(scanString(line, index, c), limit);
+                continue;
+            }
+            if (c == '{' || c == '[') {
+                depth++;
+            } else if (c == '}' || c == ']') {
+                depth = Math.max(0, depth - 1);
+            } else if (c == ',' && depth == 0) {
+                return index;
+            }
+            index++;
+        }
+        return limit;
+    }
+
+    /** 扫描括号并跳过引号中的括号；未闭合时返回到行尾。 */
+    private static int scanMatching(String line, int start, char open, char close) {
+        int depth = 0;
+        int index = start;
+        while (index < line.length()) {
+            char c = line.charAt(index);
+            if (c == '"' || c == '\'') {
+                index = scanString(line, index, c);
+                continue;
+            }
+            if (c == open) {
+                depth++;
+            } else if (c == close) {
+                depth--;
+                if (depth == 0) return index + 1;
+            }
+            index++;
+        }
+        return line.length();
+    }
+
+    /** 对 SNBT 片段着色：字符串绿、数字桃、布尔紫、宏淡黄；裸名称按字符串处理。 */
+    private static void highlightSnbtTokens(String line, int[] styles, int start, int end) {
+        int index = start;
+        while (index < end) {
+            char c = line.charAt(index);
+            if (c == '"' || c == '\'') {
+                int stop = Math.min(scanString(line, index, c), end);
+                Arrays.fill(styles, index, stop, STRING);
+                index = stop;
+                continue;
+            }
+            if (c == '$' && index + 1 < end && line.charAt(index + 1) == '(') {
+                int stop = scanMacro(line, index);
+                if (stop > index && stop <= end) {
+                    Arrays.fill(styles, index, stop, MACRO);
+                    index = stop;
+                    continue;
+                }
+            }
+            if (isNumberStart(line, index)
+                    && (index == start || !isWordChar(line.charAt(index - 1)))) {
+                Matcher matcher = NUMBER_PATTERN.matcher(line);
+                matcher.region(index, end);
+                if (matcher.lookingAt()) {
+                    int stop = matcher.end();
+                    if (stop == end || !isWordChar(line.charAt(stop))) {
+                        Arrays.fill(styles, index, stop, NUMBER);
+                        index = stop;
+                        continue;
+                    }
+                }
+            }
+            if (isWordChar(c)) {
+                int stop = index;
+                while (stop < end && isWordChar(line.charAt(stop))) stop++;
+                String word = line.substring(index, stop);
+                int lookahead = skipSpaces(line, stop);
+                boolean key = lookahead < end && line.charAt(lookahead) == ':';
+                Arrays.fill(styles, index, stop,
+                        key ? BLOCK_STATE
+                                : word.equals("true") || word.equals("false") ? KEYWORD : STRING);
+                index = stop;
+                continue;
+            }
+            index++;
+        }
     }
 
     /** `scoreboard objectives add <objective> <criteria> [<displayName>]` 使用专属着色。 */
