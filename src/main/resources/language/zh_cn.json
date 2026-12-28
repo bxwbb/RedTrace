@@ -2,6 +2,7 @@
     "Selected window is not in the layout":  "选中的窗口不在当前布局中",
     "C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save":  "C-x- 2/3 分割 o 切换窗口 0/1 删除 {/} 调宽 ^/- 调高 + 平衡 C-f 打开 s 保存",
     "Buffer is read-only":  "缓冲区只读",
+    "Executor":  "执行者",
     "Bot":  "底部",
     "End of buffer":  "缓冲区末尾",
     "Opened %s":  "已打开 %s",

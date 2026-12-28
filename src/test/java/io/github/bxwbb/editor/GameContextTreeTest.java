@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GameContextTreeTest {
@@ -147,5 +148,39 @@ class GameContextTreeTest {
                 && row.path().equals(DebugStorageTree.ENTITIES_PATH + "/1")));
         assertTrue(rows.stream().anyMatch(row -> row.label().equals("[2]")
                 && row.path().equals(DebugStorageTree.ENTITIES_PATH + "/2")));
+    }
+
+    @Test
+    void debugTreeMarksExecutorWithoutChangingEntityLabelOrPath() {
+        String firstUuid = "00000001-0000-0002-0000-000300000004";
+        String secondUuid = "00000005-0000-0006-0000-000700000008";
+        GameContext context = GameContext.blank().withEntities(List.of(
+                (io.github.bxwbb.storage.NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:player\",UUID:[I;1,2,3,4]}"),
+                (io.github.bxwbb.storage.NbtCompound) SnbtParser.parse(
+                        "{id:\"minecraft:pig\",UUID:[I;5,6,7,8]}")));
+        Set<String> expanded = new HashSet<>(List.of(
+                DebugStorageTree.ROOT_PATH,
+                DebugStorageTree.ENTITIES_PATH));
+
+        DebugStorageTree marked = DebugStorageTree.from(context, 1);
+        List<DebugStorageTree.Row> rows = marked.visibleRows(expanded);
+
+        DebugStorageTree.Row executor = rows.stream()
+                .filter(row -> row.path().equals(DebugStorageTree.ENTITIES_PATH + "/1"))
+                .findFirst().orElseThrow();
+        assertEquals(secondUuid, executor.label(), "执行者标记不能改写 UUID 标签");
+        assertEquals("Executor", executor.valueText());
+        assertEquals(DebugStorageTree.ENTITIES_PATH + "/1", marked.entityPathByUuid(secondUuid));
+
+        DebugStorageTree.Row other = rows.stream()
+                .filter(row -> row.path().equals(DebugStorageTree.ENTITIES_PATH + "/0"))
+                .findFirst().orElseThrow();
+        assertEquals(firstUuid, other.label());
+        assertNull(other.valueText(), "非执行者不应带标记");
+
+        assertTrue(DebugStorageTree.from(context, -1).visibleRows(expanded).stream()
+                        .allMatch(row -> row.valueText() == null),
+                "没有执行者时实体行不应有标记");
     }
 }

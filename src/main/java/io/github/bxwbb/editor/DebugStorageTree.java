@@ -87,6 +87,14 @@ final class DebugStorageTree {
 
     /** 调试界面树：游戏上下文 -> 存储 / 计分板 / 游戏规则 / 实体 / 维度 / 引用方块。 */
     static DebugStorageTree from(GameContext context) {
+        return from(context, -1);
+    }
+
+    /**
+     * 同上；{@code executorIndex} 是当前执行来源在实体列表中的下标，负数表示没有执行者。
+     * 只给对应实体的右侧值栏加“执行者”标记，实体 UUID/路径保持不变。
+     */
+    static DebugStorageTree from(GameContext context, int executorIndex) {
         List<Node> rootChildren = new ArrayList<>();
         rootChildren.add(new Node(STORAGE_PATH, EditorLocalization.t("Storage"), TagType.COMPOUND, null,
                 storageNodes(context.storage(), STORAGE_PATH)));
@@ -108,7 +116,8 @@ final class DebugStorageTree {
             String path = ENTITIES_PATH + "/" + i;
             NbtCompound entity = entityList.get(i);
             String label = entityLabel(entity, i);
-            entities.add(new Node(path, label, TagType.COMPOUND, null, children(path, entity)));
+            String marker = i == executorIndex ? EditorLocalization.t("Executor") : null;
+            entities.add(new Node(path, label, TagType.COMPOUND, marker, children(path, entity)));
         }
         rootChildren.add(new Node(ENTITIES_PATH, EditorLocalization.t("Entities"), TagType.COMPOUND, null,
                 List.copyOf(entities)));

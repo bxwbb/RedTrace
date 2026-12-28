@@ -60,6 +60,48 @@ class DebugRunUiTest {
         type(session, " ");
     }
 
+    @Test
+    void debugEntityTreeMarksCurrentExecutor() throws Exception {
+        Path file = write("pack/data/demo/function/executor-marker.mcfunction", "say hi\n");
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.readyOutputLines = List.of(
+                "Alice has the following entity data: "
+                        + "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}",
+                "Pig has the following entity data: "
+                        + "{id:\"minecraft:pig\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(file));
+        session.setMinecraftServerLifecycle(server);
+        session.resize(24, 80);
+        press(session, 'c', 'd');
+        ctrlXSpace(session);
+        try {
+            press(session, 'c', 'r');
+            pumpForPauseAt(session, 0);
+            pressEnter(session);
+            for (int i = 0; i < 4; i++) {
+                press(session, 'n');
+            }
+            assertEquals(DebugStorageTree.ENTITIES_PATH,
+                    session.debugSelectedStorageTreePath());
+            pressEnter(session);
+
+            List<String> lines = plainLines(EmacsRenderer.render(session, 24, LAYOUT_COLUMNS));
+            String playerUuid = "00000001-0000-0002-0000-000300000004";
+            String pigUuid = "00000005-0000-0006-0000-000700000008";
+            assertTrue(lines.stream().anyMatch(line ->
+                            line.contains(playerUuid) && line.contains("Executor")),
+                    "当前执行者行应带 Executor 标记：" + lines);
+            assertTrue(lines.stream().anyMatch(line ->
+                            line.contains(pigUuid) && !line.contains("Executor")),
+                    "非执行者实体不应带 Executor 标记：" + lines);
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+        }
+    }
+
     private static String text(EditorBuffer buffer) {
         StringBuilder builder = new StringBuilder();
         for (int i = 0; i < buffer.lineCount(); i++) {

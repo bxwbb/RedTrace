@@ -1,6 +1,7 @@
 {
     "C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save":  "C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save",
     "Buffer is read-only":  "Buffer is read-only",
+    "Executor":  "Executor",
     "Bot":  "Bot",
     "End of buffer":  "End of buffer",
     "Opened %s":  "Opened %s",

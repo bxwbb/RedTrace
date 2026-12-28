@@ -3570,7 +3570,13 @@ public final class EmacsSession {
     /** 暂停时抓取当前 storage 的只读快照；展开状态和选中路径在同一调试会话中保留。 */
     private void rebuildDebugStorageTree() {
         try {
-            debugStorageTree = DebugStorageTree.from(debugSession.getGameContext());
+            int executorIndex = -1;
+            try {
+                executorIndex = debugSession.getSourceSnapshot().executorIndex();
+            } catch (RuntimeException ignored) {
+                // 非暂停状态或来源不可读时不标记执行者；树本身仍可显示。
+            }
+            debugStorageTree = DebugStorageTree.from(debugSession.getGameContext(), executorIndex);
         } catch (RuntimeException exception) {
             debugStorageTree = DebugStorageTree.empty();
         }

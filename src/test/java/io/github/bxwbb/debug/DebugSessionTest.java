@@ -323,6 +323,8 @@ class DebugSessionTest {
                     "当前分支暂存树应列出各调用者：" + firstLabels);
             assertTrue(firstLabels.contains("等待选择：i 步入 / s 步进"),
                     "当前待选分支应标出等待选择：" + firstLabels);
+            assertEquals(0, session.getSourceSnapshot().executorIndex(),
+                    "第一个分支暂停时当前执行者是首个调用者");
 
             session.stepInto();
             StopInfo insideFirst = awaitStop(session);
@@ -349,6 +351,8 @@ class DebugSessionTest {
                     "第二个分支暂停时应显示第一个分支的真实 run 节点：" + secondLabels);
             assertTrue(secondLabels.stream().anyMatch(label -> label.startsWith("执行结果：")),
                     "已完成分支应保留执行结果：" + secondLabels);
+            assertEquals(1, session.getSourceSnapshot().executorIndex(),
+                    "第二个分支暂停时当前执行者应切换到第二个调用者");
 
             session.stepOver();
             StopInfo finished = awaitStop(session);
