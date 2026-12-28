@@ -30,6 +30,7 @@ class ExecutePositionedAsTest {
         final List<CommandResult> results = new ArrayList<>();
         final List<String> errors = new ArrayList<>();
         final List<String> warnings = new ArrayList<>();
+        final List<List<ExecuteTrace>> executeTraces = new ArrayList<>();
 
         @Override
         public void onFormattedSay(FormattedText message, SourceLocation location) {
@@ -40,6 +41,12 @@ class ExecutePositionedAsTest {
         public void afterCommand(CommandCall call, CommandResult result) {
             results.add(result);
             if (result.error() != null) errors.add(result.error());
+        }
+
+        @Override
+        public void afterCommand(CommandCall call, CommandResult result, List<ExecuteTrace> traces) {
+            afterCommand(call, result);
+            executeTraces.add(traces);
         }
 
         @Override
@@ -177,5 +184,31 @@ class ExecutePositionedAsTest {
         assertFalse(CommandInvocationPredictor.preview(noMatch,
                 context.storage(), context.scoreboard(), context.entities(),
                 TargetSelector.Source.ORIGIN, tagResolver, List.of(), tagResolver).invokesFunction());
+    }
+
+    @Test
+    void positionedTraceAndPreviewKeepSpacesBetweenCoordinates() throws IOException {
+        MinecraftContext context = contextWithTargets();
+        Run run = run(context, "execute positioned 8 5 7 run say hi\n", ServerCommandMirror.NOOP);
+        List<String> labels = new ArrayList<>();
+        for (ExecuteTrace trace : run.recorder().executeTraces.getFirst()) {
+            collectTraceLabels(trace, labels);
+        }
+        assertTrue(labels.contains("positioned 子命令：8 5 7"), labels.toString());
+        assertFalse(labels.stream().anyMatch(label -> label.contains("positioned 子命令：857")),
+                labels.toString());
+
+        Function<String, List<String>> tagResolver = tag -> List.of();
+        String command = "execute positioned 8 5 7 run say hi";
+        var preview = CommandInvocationPredictor.preview(command, context.storage(),
+                context.scoreboard(), context.entities(), TargetSelector.Source.ORIGIN,
+                tagResolver, List.of(), tagResolver);
+        List<String> previewLabels = new ArrayList<>();
+        for (ExecuteTrace trace : preview.traces()) {
+            collectTraceLabels(trace, previewLabels);
+        }
+        assertTrue(previewLabels.contains("positioned 子命令：8 5 7"), previewLabels.toString());
+        assertFalse(previewLabels.stream().anyMatch(label -> label.contains("positioned 子命令：857")),
+                previewLabels.toString());
     }
 }

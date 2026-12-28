@@ -2424,7 +2424,8 @@ public final class FunctionSimulator {
                     double z = resolveCoordinate(coordinates.get(2), source.z());
                     source = source.withPosition(x, y, z);
                     executePositionOverridden = true;
-                    emitExecuteTrace(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+                    emitExecuteTrace(ExecuteTrace.leaf("positioned 子命令："
+                            + originalCommandText(call.command(), part.position())));
                 } else {
                     String raw = part.targetSelector().getText();
                     List<TargetSelector.Target> targets;

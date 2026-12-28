@@ -232,7 +232,8 @@ public final class CommandInvocationPredictor {
                     double y = resolveCoordinate(coordinates.get(1), source.y());
                     double z = resolveCoordinate(coordinates.get(2), source.z());
                     source = source.withPosition(x, y, z);
-                    out.add(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+                    out.add(ExecuteTrace.leaf("positioned 子命令："
+                            + FunctionSimulator.originalCommandText(sourceLine, part.position())));
                 } else {
                     String raw = part.targetSelector().getText();
                     List<TargetSelector.Target> targets = selectTargets(raw, entities, source,
