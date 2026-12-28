@@ -24,6 +24,8 @@ class SyntaxHighlightingRendererTest {
     private static final String BLOCK_STATE = "\u001b[1;38;2;137;220;235m";
     private static final String ENTITY_ID = "\u001b[38;2;245;194;231m";
     private static final String SELECTOR = "\u001b[38;2;148;226;213m";
+    private static final String SELECTOR_KEY = "\u001b[38;2;203;166;247m";
+    private static final String SELECTOR_VALUE = "\u001b[38;2;166;227;161m";
 
     @TempDir
     Path tempDir;
@@ -211,7 +213,9 @@ class SyntaxHighlightingRendererTest {
         assertTrue(raw.contains(KEYWORD + "positioned"), raw);
         assertTrue(raw.contains(NUMBER + "~"), raw);
         assertTrue(raw.contains(KEYWORD + "as"), raw);
-        assertTrue(raw.contains(SELECTOR + "@e[type=pig]"), raw);
+        assertTrue(raw.contains(SELECTOR + "@e"), raw);
+        assertTrue(raw.contains(SELECTOR_KEY + "type"), raw);
+        assertTrue(raw.contains(SELECTOR_VALUE + "pig"), raw);
         assertEquals(linePrefix(session, 0) + line, screen.plainLine(0).stripTrailing());
     }
 }

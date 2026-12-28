@@ -138,6 +138,46 @@ class TargetSelectorTest {
                 "选择器 nbt 条件中的 tag 是普通 NBT 键，不应被当作会进入消息模式的 tag 命令");
     }
 
+    @Test
+    void gamemodeFiltersPlayersWithRepeatedPositiveAndNegativeConditions() throws IOException {
+        List<NbtCompound> entities = List.of(
+                entity("{id:\"minecraft:player\",playerGameType:0,Pos:[0.0d,0.0d,0.0d]}"),
+                entity("{id:\"minecraft:player\",playerGameType:1,Pos:[1.0d,0.0d,0.0d]}"),
+                entity("{id:\"minecraft:player\",playerGameType:2,Pos:[2.0d,0.0d,0.0d]}"),
+                entity("{id:\"minecraft:player\",playerGameType:3,Pos:[3.0d,0.0d,0.0d]}"),
+                entity("{id:\"minecraft:pig\",playerGameType:0,Pos:[4.0d,0.0d,0.0d]}"),
+                entity("{id:\"minecraft:player\",Pos:[5.0d,0.0d,0.0d]}"));
+        TargetSelector.Source origin = TargetSelector.Source.ORIGIN;
+
+        assertEquals(List.of(0, 5), indexes(TargetSelector.select(
+                "@a[gamemode=survival]", entities, origin)), "缺失 playerGameType 时按生存模式处理");
+        assertEquals(List.of(1), indexes(TargetSelector.select(
+                "@a[gamemode=creative]", entities, origin)));
+        assertEquals(List.of(2), indexes(TargetSelector.select(
+                "@a[gamemode=adventure]", entities, origin)));
+        assertEquals(List.of(3), indexes(TargetSelector.select(
+                "@a[gamemode=spectator]", entities, origin)));
+        assertEquals(List.of(1, 3), indexes(TargetSelector.select(
+                "@a[gamemode=!survival,gamemode=!adventure]", entities, origin)),
+                "多个反选条件必须全部满足");
+        assertEquals(List.of(0, 5), indexes(TargetSelector.select(
+                "@e[gamemode=survival]", entities, origin)), "gamemode 参数自动过滤非玩家");
+        assertEquals(List.of(1, 2, 3), indexes(TargetSelector.select(
+                "@e[gamemode=!survival]", entities, origin)),
+                "即使使用反选，非玩家目标也不会被选中");
+
+        CommandExecutionException invalid = assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@a[gamemode=default]"));
+        assertTrue(invalid.getMessage().contains("gamemode"), invalid.getMessage());
+
+        MinecraftContext context = new MinecraftContext();
+        context.entities(entities);
+        Run run = run(context, "execute as @a[gamemode=creative] run say creative\n");
+        assertEquals(1, run.recorder().says.stream().filter("creative"::equals).count(),
+                run.recorder().says.toString());
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
     private record Run(MinecraftContext context, FunctionSimulator simulator, Recorder recorder, CommandResult result) {
     }
 

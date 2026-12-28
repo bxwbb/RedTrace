@@ -14,10 +14,15 @@ class McFunctionHighlighterTest {
         int[] styles = McFunctionHighlighter.highlight(line);
         assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
         assertStyle(styles, line, "as", 0, McFunctionHighlighter.KEYWORD);
-        assertStyle(styles, line, "@e[type=!", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "!", line.indexOf("type=!") + 5,
+                McFunctionHighlighter.SELECTOR_VALUE);
         assertStyle(styles, line, "#luisb1202:no_hostil", 0, McFunctionHighlighter.FUNCTION_NAME);
-        assertStyle(styles, line, ",tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}]", 0,
-                McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "tag", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "!spawn_afijo_setup", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(styles, line, "nbt", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "!{Invulnerable:1b}", 0, McFunctionHighlighter.SELECTOR_VALUE);
         assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
         assertStyle(styles, line, "function", 0, McFunctionHighlighter.COMMAND);
         assertStyle(styles, line, "luisb1202:afijos/setup_spawn", 0, McFunctionHighlighter.FUNCTION_NAME);
@@ -123,7 +128,9 @@ class McFunctionHighlighterTest {
         int secondPositioned = line.indexOf("positioned", firstPositioned + 1);
         assertStyle(styles, line, "positioned", secondPositioned, McFunctionHighlighter.KEYWORD);
         assertStyle(styles, line, "as", secondPositioned, McFunctionHighlighter.KEYWORD);
-        assertStyle(styles, line, "@e[type=pig]", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
         assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
         assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
     }
@@ -133,7 +140,12 @@ class McFunctionHighlighterTest {
         String line = "tag @e[tag=farm,type=pig] add farm";
         int[] styles = McFunctionHighlighter.highlight(line);
         assertStyle(styles, line, "tag", 0, McFunctionHighlighter.COMMAND);
-        assertStyle(styles, line, "@e[tag=farm,type=pig]", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "tag", line.indexOf("[tag=") + 1,
+                McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "farm", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
         int add = line.lastIndexOf(" add");
         assertEquals(McFunctionHighlighter.KEYWORD, styles[add + 1],
                 "tag 的 add 子命令应高亮为关键字");
@@ -141,7 +153,10 @@ class McFunctionHighlighterTest {
 
         String remove = "tag @e[tag=farm] remove farm";
         int[] removeStyles = McFunctionHighlighter.highlight(remove);
-        assertStyle(removeStyles, remove, "@e[tag=farm]", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(removeStyles, remove, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(removeStyles, remove, "tag", remove.indexOf("[tag=") + 1,
+                McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(removeStyles, remove, "farm", 0, McFunctionHighlighter.SELECTOR_VALUE);
         int removeIndex = remove.lastIndexOf(" remove");
         assertStyle(removeStyles, remove, "remove", removeIndex + 1, McFunctionHighlighter.KEYWORD);
         assertStyle(removeStyles, remove, "farm", removeIndex + 1, McFunctionHighlighter.TAG_NAME);
@@ -198,7 +213,10 @@ class McFunctionHighlighterTest {
         assertStyle(styles, line, "scoreboard", 0, McFunctionHighlighter.COMMAND);
         assertStyle(styles, line, "players", 0, McFunctionHighlighter.KEYWORD);
         assertStyle(styles, line, "set", 0, McFunctionHighlighter.KEYWORD);
-        assertStyle(styles, line, "@a[type=player]", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "@a", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "player", line.indexOf("type=player") + 5,
+                McFunctionHighlighter.SELECTOR_VALUE);
         assertStyle(styles, line, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
         assertEquals(McFunctionHighlighter.OBJECTIVE, styles[line.indexOf("run")],
                 "vmr.run 中的 run 属于 scoreboard objective 名称");
@@ -446,9 +464,12 @@ class McFunctionHighlighterTest {
 
         String selector = "data get entity @e[type=!#minecraft:pigs,tag=test] Health";
         int[] selectorStyles = McFunctionHighlighter.highlight(selector);
-        assertStyle(selectorStyles, selector, "@e[type=!", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(selectorStyles, selector, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(selectorStyles, selector, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
         assertStyle(selectorStyles, selector, "#minecraft:pigs", 0,
                 McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(selectorStyles, selector, "tag", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(selectorStyles, selector, "test", 0, McFunctionHighlighter.SELECTOR_VALUE);
         assertStyle(selectorStyles, selector, "Health", 0, McFunctionHighlighter.BLOCK_STATE);
 
         String quoted = "data get entity \"Piggy\" Health";
@@ -564,5 +585,33 @@ class McFunctionHighlighterTest {
         assertStyle(storeStyles, store, "0", 0, McFunctionHighlighter.NUMBER);
         assertStyle(storeStyles, store, "value", 0, McFunctionHighlighter.BLOCK_STATE);
         assertStyle(storeStyles, store, "2.5", 0, McFunctionHighlighter.NUMBER);
+    }
+
+    @Test
+    void highlightsSelectorVariableKeysAndValuesSeparately() {
+        String line = "execute as @e[type=!#minecraft:pigs,gamemode=!spectator,"
+                + "distance=..5,sort=nearest,nbt={Inventory:[{Slot:-106b,tag:{kalcifer:1}}]}]"
+                + " run say found";
+        int[] styles = McFunctionHighlighter.highlight(line);
+
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "as", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "#minecraft:pigs", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(styles, line, "gamemode", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "!spectator", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(styles, line, "distance", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "..5", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(styles, line, "sort", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "nearest", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(styles, line, "nbt", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "{Inventory:[{Slot:-106b,tag:{kalcifer:1}}]}", 0,
+                McFunctionHighlighter.SELECTOR_VALUE);
+        assertEquals(McFunctionHighlighter.PLAIN, styles[line.indexOf('[')]);
+        assertEquals(McFunctionHighlighter.PLAIN, styles[line.indexOf('=')]);
+        assertEquals(McFunctionHighlighter.PLAIN, styles[line.indexOf(',')]);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
     }
 }

@@ -24,6 +24,8 @@ final class McFunctionHighlighter {
     static final int BLOCK_ID = 13;
     static final int BLOCK_STATE = 14;
     static final int ENTITY_ID = 15;
+    static final int SELECTOR_KEY = 16;
+    static final int SELECTOR_VALUE = 17;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
     "scoreboard", "gamerule", "tag", "summon");
@@ -41,8 +43,8 @@ final class McFunctionHighlighter {
             "[+-]?\\d+\\.\\.[+-]?\\d+|[+-]?\\d+\\.\\.|\\.\\.[+-]?\\d+|\\.\\.");
     private static final Pattern COORDINATE_PATTERN = Pattern.compile(
             "~[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)?|[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)");
-    private static final Pattern SELECTOR_TYPE_TAG = Pattern.compile(
-            "[\\[,]\\s*type\\s*=\\s*!?(#[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+)");
+    private static final Pattern SELECTOR_TYPE_TAG_VALUE = Pattern.compile(
+            "#[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+");
     private static final Pattern DATA_COMMAND = Pattern.compile(
             "\\bdata\\s+(get|remove|merge|modify|storage)\\b");
 
@@ -113,18 +115,13 @@ final class McFunctionHighlighter {
                 atCommandStart = false;
                 continue;
             }
-            if (c == '@' && index + 1 < length && "aeprs".indexOf(line.charAt(index + 1)) >= 0) {
+            if (isSelectorStart(line, index)) {
                 int end = scanSelector(line, index);
                 if (expectTagTarget) {
                     expectTagTarget = false;
                     expectTagAction = true;
                 }
-                Arrays.fill(styles, index, end, SELECTOR);
-                Matcher typeTagMatcher = SELECTOR_TYPE_TAG.matcher(line);
-                typeTagMatcher.region(index, end);
-                while (typeTagMatcher.find()) {
-                    Arrays.fill(styles, typeTagMatcher.start(1), typeTagMatcher.end(1), FUNCTION_NAME);
-                }
+                highlightSelector(line, styles, index, end);
                 index = end;
                 continue;
             }
@@ -982,10 +979,14 @@ final class McFunctionHighlighter {
         Arrays.fill(styles, skipSpaces(line, playersEnd), setEnd, KEYWORD);
         index = skipSpaces(line, setEnd);
         int targetStart = index;
-        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
-        if (index == targetStart) return false;
-        String target = line.substring(targetStart, index);
-        Arrays.fill(styles, targetStart, index, target.startsWith("@") ? SELECTOR : OBJECTIVE);
+        if (isSelectorStart(line, targetStart)) {
+            index = scanSelector(line, targetStart);
+            highlightSelector(line, styles, targetStart, index);
+        } else {
+            while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+            if (index == targetStart) return false;
+            Arrays.fill(styles, targetStart, index, OBJECTIVE);
+        }
         index = skipSpaces(line, index);
         int objectiveStart = index;
         while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
@@ -1039,6 +1040,113 @@ final class McFunctionHighlighter {
             }
         }
         return length;
+    }
+
+    private static boolean isSelectorStart(String line, int index) {
+        return index + 1 < line.length() && line.charAt(index) == '@'
+                && "aeprs".indexOf(line.charAt(index + 1)) >= 0;
+    }
+
+    /**
+     * 为选择器着色：@e 等变量一种颜色，[key=value] 中的键、值分别着色。
+     * 括号、逗号、等号保持普通文本；type=#... 的实体类型标签继续使用函数链接样式。
+     */
+    private static void highlightSelector(String line, int[] styles, int start, int end) {
+        Arrays.fill(styles, start, end, PLAIN);
+        int bracket = -1;
+        for (int index = start; index < end; index++) {
+            if (line.charAt(index) == '[') {
+                bracket = index;
+                break;
+            }
+        }
+        if (bracket < 0) {
+            Arrays.fill(styles, start, end, SELECTOR);
+            return;
+        }
+        Arrays.fill(styles, start, bracket, SELECTOR);
+        int limit = end;
+        if (end > bracket && line.charAt(end - 1) == ']') limit = end - 1;
+        int index = bracket + 1;
+        while (index < limit) {
+            index = skipSpaces(line, index);
+            if (index >= limit) break;
+            if (line.charAt(index) == ',') {
+                index++;
+                continue;
+            }
+            int keyStart = index;
+            while (index < limit && isWordChar(line.charAt(index))) index++;
+            int keyEnd = index;
+            int equals = skipSpaces(line, keyEnd);
+            if (keyEnd == keyStart || equals >= limit || line.charAt(equals) != '=') {
+                index = Math.max(index, keyStart + 1);
+                continue;
+            }
+            Arrays.fill(styles, keyStart, keyEnd, SELECTOR_KEY);
+            boolean typeKey = keyEnd - keyStart == 4
+                    && line.regionMatches(true, keyStart, "type", 0, 4);
+            int valueStart = skipSpaces(line, equals + 1);
+            int valueEnd = scanSelectorValueEnd(line, valueStart, limit);
+            int trimmedEnd = valueEnd;
+            while (trimmedEnd > valueStart
+                    && Character.isWhitespace(line.charAt(trimmedEnd - 1))) {
+                trimmedEnd--;
+            }
+            if (trimmedEnd > valueStart) {
+                Arrays.fill(styles, valueStart, trimmedEnd, SELECTOR_VALUE);
+                if (typeKey) {
+                    int tagStart = valueStart;
+                    if (line.charAt(tagStart) == '!') tagStart++;
+                    Matcher tagMatcher = SELECTOR_TYPE_TAG_VALUE.matcher(line);
+                    tagMatcher.region(tagStart, trimmedEnd);
+                    if (tagMatcher.lookingAt() && tagMatcher.end() == trimmedEnd) {
+                        Arrays.fill(styles, tagStart, trimmedEnd, FUNCTION_NAME);
+                    }
+                }
+            }
+            index = valueEnd;
+        }
+    }
+
+    /** 扫描选择器中的一个参数值，遇到顶层逗号或外层 ] 为止。 */
+    private static int scanSelectorValueEnd(String line, int start, int limit) {
+        int square = 0;
+        int curly = 0;
+        int paren = 0;
+        char quote = 0;
+        boolean escaped = false;
+        int index = start;
+        while (index < limit) {
+            char c = line.charAt(index);
+            if (quote != 0) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == quote) quote = 0;
+                index++;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '[') {
+                square++;
+            } else if (c == ']') {
+                if (square == 0 && curly == 0 && paren == 0) break;
+                if (square > 0) square--;
+            } else if (c == '{') {
+                curly++;
+            } else if (c == '}') {
+                if (curly > 0) curly--;
+            } else if (c == '(') {
+                paren++;
+            } else if (c == ')') {
+                if (paren > 0) paren--;
+            } else if (c == ',' && square == 0 && curly == 0 && paren == 0) {
+                break;
+            }
+            index++;
+        }
+        return index;
     }
 
     /** 识别 $(key) 宏占位符；格式不合法时返回 start。 */

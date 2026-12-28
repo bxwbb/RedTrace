@@ -201,6 +201,8 @@ final class DisplayWidth {
             case McFunctionHighlighter.BLOCK_ID -> "\u001b[38;2;148;226;213m"; // 青绿 #94E2D5
             case McFunctionHighlighter.BLOCK_STATE -> "\u001b[1;38;2;137;220;235m"; // 亮天蓝 #89DCEB
             case McFunctionHighlighter.ENTITY_ID -> "\u001b[38;2;245;194;231m"; // 粉色 #F5C2E7
+            case McFunctionHighlighter.SELECTOR_KEY -> "\u001b[38;2;203;166;247m"; // 淡紫 #CBA6F7
+            case McFunctionHighlighter.SELECTOR_VALUE -> "\u001b[38;2;166;227;161m"; // 柔和绿 #A6E3A1
             default -> "";
         };
         return "\u001b[0m" + code;

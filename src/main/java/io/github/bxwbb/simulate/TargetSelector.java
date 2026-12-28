@@ -21,7 +21,8 @@ import java.util.function.Function;
 /**
  * 目标选择器（当前实体数据的纯数据子集）。
  *
- * <p>支持 @e、@a、@p、@r、@s；支持 distance、x/y/z、dx/dy/dz、type、nbt、limit、sort。
+ * <p>支持 @e、@a、@p、@r、@s；支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、
+ * gamemode、limit、sort。
  * 标签、队伍、分数、名称、谓词、旋转等参数暂不实现并明确拒绝。</p>
  */
 public final class TargetSelector {
@@ -218,6 +219,19 @@ public final class TargetSelector {
                     }
                     parsed.nbtFilters.add(new NbtFilter(compound, negated));
                 }
+                case "gamemode" -> {
+                    boolean negated = value.startsWith("!");
+                    String modeName = negated ? value.substring(1) : value;
+                    int mode = switch (modeName) {
+                        case "survival" -> 0;
+                        case "creative" -> 1;
+                        case "adventure" -> 2;
+                        case "spectator" -> 3;
+                        default -> throw new CommandExecutionException(
+                                "gamemode 只能是 survival、creative、adventure 或 spectator：" + value);
+                    };
+                    parsed.gameModeFilters.add(new GameModeFilter(mode, negated));
+                }
                 case "limit" -> {
                     int limit;
                     try {
@@ -236,7 +250,8 @@ public final class TargetSelector {
                     default -> throw new CommandExecutionException("sort 只能是 nearest、furthest、random 或 arbitrary：" + value);
                 };
                 default -> throw new CommandExecutionException(
-                        "目标选择器参数尚未实现：" + key + "（当前支持 distance、x/y/z、dx/dy/dz、type、nbt、limit、sort）");
+                        "目标选择器参数尚未实现：" + key
+                                + "（当前支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、gamemode、limit、sort）");
             }
         }
         return parsed;
@@ -254,6 +269,7 @@ public final class TargetSelector {
         final List<TypeFilter> typeFilters = new ArrayList<>();
         final List<TagFilter> tagFilters = new ArrayList<>();
         final List<NbtFilter> nbtFilters = new ArrayList<>();
+        final List<GameModeFilter> gameModeFilters = new ArrayList<>();
         Integer limit;
         SortOrder sort;
 
@@ -340,6 +356,18 @@ public final class TargetSelector {
                     }
                 }
                 if (!accepted) continue;
+                if (!gameModeFilters.isEmpty()) {
+                    if (!isPlayer(entity)) continue;
+                    int gameMode = playerGameMode(entity);
+                    if (gameMode < 0) continue;
+                    for (GameModeFilter filter : gameModeFilters) {
+                        if ((gameMode == filter.mode()) == filter.negated()) {
+                            accepted = false;
+                            break;
+                        }
+                    }
+                    if (!accepted) continue;
+                }
                 result.add(target);
             }
             SortOrder order = sort != null ? sort : switch (variable) {
@@ -371,6 +399,18 @@ public final class TargetSelector {
     }
 
     private record NbtFilter(NbtCompound pattern, boolean negated) {
+    }
+
+    private record GameModeFilter(int mode, boolean negated) {
+    }
+
+    /** 玩家 NBT 的 playerGameType：0 生存、1 创造、2 冒险、3 旁观；缺失按生存处理。 */
+    private static int playerGameMode(NbtCompound entity) {
+        NbtTag tag = entity.get("playerGameType");
+        if (tag == null) return 0;
+        if (!(tag instanceof NbtScalar scalar) || tag instanceof NbtString) return -1;
+        long value = scalar.asLong();
+        return value >= 0 && value <= 3 ? (int) value : -1;
     }
 
     private static Range parseRange(String raw) {

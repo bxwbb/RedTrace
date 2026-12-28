@@ -1057,6 +1057,8 @@ private static int lineNumberFieldWidth(EditorWindow window) {
             case McFunctionHighlighter.BLOCK_ID -> DEBUG_SELECTOR_STYLE;
             case McFunctionHighlighter.BLOCK_STATE -> DEBUG_OBJECTIVE_STYLE;
             case McFunctionHighlighter.ENTITY_ID -> DEBUG_ENTITY_ID_STYLE;
+            case McFunctionHighlighter.SELECTOR_KEY -> DEBUG_KEYWORD_STYLE;
+            case McFunctionHighlighter.SELECTOR_VALUE -> DEBUG_STRING_STYLE;
             default -> DEBUG_LINE_HIGHLIGHT_STYLE;
         };
         return RESET + tokenStyle;
