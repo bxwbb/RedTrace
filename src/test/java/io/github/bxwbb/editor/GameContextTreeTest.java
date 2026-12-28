@@ -30,13 +30,18 @@ class GameContextTreeTest {
         Map<String, Boolean> typeChecks = new LinkedHashMap<>();
         typeChecks.put("#minecraft:beds", false);
         typeChecks.put("minecraft:chest", true);
+        Map<String, String> states = new LinkedHashMap<>();
+        states.put("facing", "north");
+        states.put("type", "single");
+        states.put("waterlogged", "false");
         GameContext context = new GameContext(storage, scoreboard, 0)
                 .withGameRule("keep_inventory", GameRuleValue.of(true))
                 .withGameRule("random_tick_speed", GameRuleValue.of(5))
                 .withEntities(List.of((io.github.bxwbb.storage.NbtCompound) SnbtParser.parse(
                         "{id:\"minecraft:pig\",Pos:[0.0d,64.0d,0.0d],Rotation:[90.0f,0.0f],UUID:[I;1,2,3,4]}")))
                 .withBlocks(List.of(new ReferencedBlock("minecraft:overworld", 27, 12, -20,
-                        "minecraft:chest", typeChecks, ReferencedBlock.BlockEntityState.PRESENT,
+                        "minecraft:chest", states, typeChecks,
+                        ReferencedBlock.BlockEntityState.PRESENT,
                         (NbtCompound) SnbtParser.parse(
                                 "{id:\"minecraft:chest\",Items:[],LootTable:\"minecraft:chests/simple_dungeon\"}"))));
         String blockPath = DebugStorageTree.BLOCKS_PATH + "/minecraft:overworld/27/12/-20";
@@ -54,6 +59,7 @@ class GameContextTreeTest {
                 DebugStorageTree.DIMENSIONS_PATH + "/minecraft:overworld",
                 DebugStorageTree.BLOCKS_PATH,
                 blockPath,
+                blockPath + "/states",
                 blockPath + "/typeChecks",
                 blockPath + "/nbt"));
         List<DebugStorageTree.Row> rows = DebugStorageTree.from(context).visibleRows(expanded);
@@ -99,6 +105,14 @@ class GameContextTreeTest {
         assertTrue(rows.stream().anyMatch(row -> row.label().equals("type")
                 && row.path().equals(blockPath + "/type")
                 && row.valueText().equals("minecraft:chest")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("states")
+                && row.path().equals(blockPath + "/states")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("facing")
+                && row.path().equals(blockPath + "/states/facing")
+                && row.valueText().equals("north")));
+        assertTrue(rows.stream().anyMatch(row -> row.label().equals("waterlogged")
+                && row.path().equals(blockPath + "/states/waterlogged")
+                && row.valueText().equals("false")));
         assertTrue(rows.stream().anyMatch(row -> row.label().equals("#minecraft:beds")
                 && row.path().equals(blockPath + "/typeChecks/#minecraft:beds")
                 && row.valueText().equals("false")));

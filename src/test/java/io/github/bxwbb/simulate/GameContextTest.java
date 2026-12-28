@@ -174,19 +174,23 @@ class GameContextTest {
         Map<String, Boolean> chestChecks = new LinkedHashMap<>();
         chestChecks.put("#minecraft:beds", false);
         chestChecks.put("minecraft:chest", true);
+        Map<String, String> chestStates = new LinkedHashMap<>();
+        chestStates.put("facing", "north");
+        chestStates.put("type", "single");
+        chestStates.put("waterlogged", "false");
         NbtCompound chestNbt = (NbtCompound) SnbtParser.parse("""
                 {id:"minecraft:chest",Items:[],LootTable:"minecraft:chests/simple_dungeon"}
                 """);
         ReferencedBlock chest = new ReferencedBlock("minecraft:overworld", 27, 12, -20,
-                "minecraft:chest", chestChecks, ReferencedBlock.BlockEntityState.PRESENT,
-                chestNbt);
+                "minecraft:chest", chestStates, chestChecks,
+                ReferencedBlock.BlockEntityState.PRESENT, chestNbt);
         Map<String, Boolean> unknownChecks = new LinkedHashMap<>();
         unknownChecks.put("#minecraft:beds", true);
         unknownChecks.put("minecraft:red_bed", false);
         ReferencedBlock unknownType = new ReferencedBlock("overworld", 0, 64, 0, null,
-                unknownChecks, ReferencedBlock.BlockEntityState.UNKNOWN, null);
+                null, unknownChecks, ReferencedBlock.BlockEntityState.UNKNOWN, null);
         ReferencedBlock noEntity = new ReferencedBlock("minecraft:the_nether", -1, 70, 3,
-                null, Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null);
+                null, Map.of(), Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null);
         GameContext context = GameContext.blank().withBlocks(List.of(chest, unknownType, noEntity));
         assertTrue(GameContext.blank().blocks().isEmpty());
         assertEquals("minecraft:overworld", unknownType.dimension());
@@ -197,11 +201,13 @@ class GameContextTest {
         Path file = tempDir.resolve("blocks.json");
         GameContextFiles.save(file, context);
         String json = Files.readString(file);
-        assertTrue(json.contains("\"version\": 2"), json);
+        assertTrue(json.contains("\"version\": 3"), json);
         assertTrue(json.contains("\"blocks\": ["), json);
         assertTrue(json.contains("\"hasBlockEntity\": true"), json);
         assertTrue(json.contains("\"hasBlockEntity\": false"), json);
         assertTrue(json.contains("\"typeChecks\": {\"#minecraft:beds\": false, \"minecraft:chest\": true}"), json);
+        assertTrue(json.contains("\"states\": {\"facing\": \"north\", \"type\": \"single\", \"waterlogged\": \"false\"}"), json);
+        assertTrue(json.contains("\"states\": {}"), json);
         assertFalse(json.contains("\"type\": \"\""), json);
 
         GameContext loaded = GameContextFiles.load(file);
@@ -209,16 +215,22 @@ class GameContextTest {
         ReferencedBlock loadedChest = loaded.block("minecraft:overworld", 27, 12, -20);
         assertNotNull(loadedChest);
         assertEquals("minecraft:chest", loadedChest.type());
+        assertEquals(chestStates, loadedChest.states());
+        assertTrue(loadedChest.statesKnown());
         assertEquals(chestChecks, loadedChest.typeChecks());
         assertEquals(ReferencedBlock.BlockEntityState.PRESENT, loadedChest.blockEntityState());
         assertEquals(chest.nbt().toSnbt(), loadedChest.nbt().toSnbt());
         ReferencedBlock loadedUnknown = loaded.block("minecraft:overworld", 0, 64, 0);
         assertNotNull(loadedUnknown);
         assertNull(loadedUnknown.type());
+        assertNull(loadedUnknown.states());
+        assertFalse(loadedUnknown.statesKnown());
         assertEquals(unknownChecks, loadedUnknown.typeChecks());
         assertEquals(ReferencedBlock.BlockEntityState.UNKNOWN, loadedUnknown.blockEntityState());
         ReferencedBlock loadedNoEntity = loaded.block("minecraft:the_nether", -1, 70, 3);
         assertNotNull(loadedNoEntity);
+        assertTrue(loadedNoEntity.statesKnown());
+        assertTrue(loadedNoEntity.states().isEmpty());
         assertEquals(ReferencedBlock.BlockEntityState.ABSENT, loadedNoEntity.blockEntityState());
 
         chestNbt.put("id", new NbtString("minecraft:barrel"));
@@ -265,6 +277,13 @@ class GameContextTest {
         Files.writeString(file, """
                 {"format":"RedTraceGameContext","version":2,"blocks":[
                   {"x":1,"y":2,"z":3,"typeChecks":{"minecraft:chest":"yes"}}
+                ]}
+                """);
+        assertThrows(IOException.class, () -> GameContextFiles.load(file));
+
+        Files.writeString(file, """
+                {"format":"RedTraceGameContext","version":3,"blocks":[
+                  {"x":1,"y":2,"z":3,"states":{"facing":1}}
                 ]}
                 """);
         assertThrows(IOException.class, () -> GameContextFiles.load(file));

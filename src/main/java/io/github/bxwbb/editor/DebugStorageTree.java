@@ -148,6 +148,16 @@ final class DebugStorageTree {
             children.add(new Node(path + "/type", "type", TagType.STRING,
                     block.type(), List.of()));
         }
+        if (block.states() != null) {
+            String statesPath = path + "/states";
+            List<Node> states = new ArrayList<>();
+            for (Map.Entry<String, String> entry : block.states().entrySet()) {
+                states.add(new Node(statesPath + "/" + escapeKey(entry.getKey()),
+                        entry.getKey(), TagType.STRING, entry.getValue(), List.of()));
+            }
+            children.add(new Node(statesPath, "states", TagType.COMPOUND, null,
+                    List.copyOf(states)));
+        }
         if (!block.typeChecks().isEmpty()) {
             String checksPath = path + "/typeChecks";
             List<Node> checks = new ArrayList<>();

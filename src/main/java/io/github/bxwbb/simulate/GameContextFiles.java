@@ -27,7 +27,7 @@ import java.util.Map;
  */
 public final class GameContextFiles {
     public static final String FORMAT = "RedTraceGameContext";
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
     public static final String DEFAULT_FILE_NAME = "game_context.json";
 
     private GameContextFiles() {
@@ -50,7 +50,7 @@ public final class GameContextFiles {
             String format = stringOrNull(root, "format");
             if (!FORMAT.equals(format)) throw new IOException("不是 RedTrace 游戏上下文文件：缺少 format=" + FORMAT);
             long version = numberOrNull(root, "version") == null ? 0 : numberOrNull(root, "version");
-            if (version != 1 && version != VERSION) {
+            if (version < 1 || version > VERSION) {
                 throw new IOException("不支持的游戏上下文版本：" + version);
             }
             long ticks = numberOrNull(root, "gameTicks") == null ? 0 : numberOrNull(root, "gameTicks");
@@ -212,6 +212,22 @@ public final class GameContextFiles {
                             throw new IOException("引用方块列表第 " + i + " 项 type 必须是字符串");
                         }
                     }
+                    Map<String, String> states = null;
+                    NbtTag statesValue = block.get("states");
+                    if (statesValue != null) {
+                        if (!(statesValue instanceof NbtCompound statesCompound)) {
+                            throw new IOException("引用方块列表第 " + i + " 项 states 必须是对象");
+                        }
+                        states = new LinkedHashMap<>();
+                        for (String property : statesCompound.keys()) {
+                            NbtTag stateValue = statesCompound.get(property);
+                            if (!(stateValue instanceof NbtString stateString)) {
+                                throw new IOException("引用方块列表第 " + i + " 项 states 的值必须是字符串："
+                                        + property);
+                            }
+                            states.put(property, stateString.value());
+                        }
+                    }
                     Map<String, Boolean> typeChecks = new LinkedHashMap<>();
                     NbtTag checksValue = block.get("typeChecks");
                     if (checksValue != null) {
@@ -259,7 +275,7 @@ public final class GameContextFiles {
                     }
                     try {
                         blocks.add(new ReferencedBlock(dimension, x.intValue(), y.intValue(),
-                                z.intValue(), type, typeChecks, entityState, blockEntityNbt));
+                                z.intValue(), type, states, typeChecks, entityState, blockEntityNbt));
                     } catch (IllegalArgumentException exception) {
                         throw new IOException("引用方块列表第 " + i + " 项无效："
                                 + exception.getMessage(), exception);
@@ -321,6 +337,17 @@ public final class GameContextFiles {
             fields.add("\"z\": " + block.z());
             if (block.type() != null) {
                 fields.add("\"type\": " + quote(block.type()));
+            }
+            if (block.states() != null) {
+                StringBuilder states = new StringBuilder("\"states\": {");
+                boolean firstState = true;
+                for (Map.Entry<String, String> entry : block.states().entrySet()) {
+                    if (!firstState) states.append(", ");
+                    firstState = false;
+                    states.append(quote(entry.getKey())).append(": ").append(quote(entry.getValue()));
+                }
+                states.append('}');
+                fields.add(states.toString());
             }
             if (!block.typeChecks().isEmpty()) {
                 StringBuilder checks = new StringBuilder("\"typeChecks\": {");
