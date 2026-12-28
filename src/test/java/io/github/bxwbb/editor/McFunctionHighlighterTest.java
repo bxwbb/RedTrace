@@ -230,8 +230,8 @@ class McFunctionHighlighterTest {
         assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
         assertStyle(styles, line, "\"hello\"", 0, McFunctionHighlighter.STRING);
         assertStyle(styles, line, "1", 0, McFunctionHighlighter.NUMBER);
-        assertEquals(McFunctionHighlighter.PLAIN, styles[line.indexOf("demo:data")]);
-        assertEquals(McFunctionHighlighter.PLAIN, styles[line.indexOf("list[")]);
+        assertStyle(styles, line, "demo:data", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "list", 0, McFunctionHighlighter.BLOCK_STATE);
 
         String literal = "data modify storage t:d n set value {s:\"a#b\", c:1.5f, flag:true} # tail";
         int[] literalStyles = McFunctionHighlighter.highlight(literal);
@@ -244,7 +244,7 @@ class McFunctionHighlighterTest {
         assertStyle(literalStyles, literal, "1.5f", 0, McFunctionHighlighter.NUMBER);
         assertStyle(literalStyles, literal, "true", 0, McFunctionHighlighter.KEYWORD);
         assertStyle(literalStyles, literal, "# tail", 0, McFunctionHighlighter.PLAIN);
-        assertEquals(McFunctionHighlighter.PLAIN, literalStyles[literal.indexOf("t:d")]);
+        assertStyle(literalStyles, literal, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
 
         String commentLine = "# execute is only a comment \"string\" 123";
         int[] commentStyles = McFunctionHighlighter.highlight(commentLine);
@@ -411,5 +411,158 @@ class McFunctionHighlighterTest {
         for (int i = message.indexOf(' '); i < message.length(); i++) {
             assertEquals(McFunctionHighlighter.STRING, messageStyles[i]);
         }
+    }
+
+    @Test
+    void highlightsDataTargetsPathsSnbtActionsAndConditions() {
+        String storage = "data get storage t:d stack[0].value 2.5";
+        int[] storageStyles = McFunctionHighlighter.highlight(storage);
+        assertStyle(storageStyles, storage, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(storageStyles, storage, "get", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(storageStyles, storage, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(storageStyles, storage, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(storageStyles, storage, "stack", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(storageStyles, storage, "0", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(storageStyles, storage, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(storageStyles, storage, "2.5", 0, McFunctionHighlighter.NUMBER);
+
+        String block = "data get block ~ 70 ~-2 Items[0].id";
+        int[] blockStyles = McFunctionHighlighter.highlight(block);
+        assertStyle(blockStyles, block, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(blockStyles, block, "~", block.indexOf("~"), McFunctionHighlighter.NUMBER);
+        assertStyle(blockStyles, block, "70", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(blockStyles, block, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(blockStyles, block, "Items", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(blockStyles, block, "0", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(blockStyles, block, "id", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String entity = "data get entity 00000005-0000-0006-0000-000700000008 Health 2.5";
+        int[] entityStyles = McFunctionHighlighter.highlight(entity);
+        assertStyle(entityStyles, entity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(entityStyles, entity, "00000005-0000-0006-0000-000700000008", 0,
+                McFunctionHighlighter.SELECTOR);
+        assertStyle(entityStyles, entity, "Health", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(entityStyles, entity, "2.5", 0, McFunctionHighlighter.NUMBER);
+
+        String selector = "data get entity @e[type=!#minecraft:pigs,tag=test] Health";
+        int[] selectorStyles = McFunctionHighlighter.highlight(selector);
+        assertStyle(selectorStyles, selector, "@e[type=!", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(selectorStyles, selector, "#minecraft:pigs", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(selectorStyles, selector, "Health", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String quoted = "data get entity \"Piggy\" Health";
+        int[] quotedStyles = McFunctionHighlighter.highlight(quoted);
+        assertStyle(quotedStyles, quoted, "\"Piggy\"", 0, McFunctionHighlighter.STRING);
+        assertStyle(quotedStyles, quoted, "Health", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String remove = "data remove storage t:d list[0,2,-1].value";
+        int[] removeStyles = McFunctionHighlighter.highlight(remove);
+        assertStyle(removeStyles, remove, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(removeStyles, remove, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(removeStyles, remove, "list", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(removeStyles, remove, "2", remove.indexOf("2"), McFunctionHighlighter.NUMBER);
+        assertStyle(removeStyles, remove, "-1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(removeStyles, remove, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String merge = "data merge storage t:d {nested:{value:1},flag:true}";
+        int[] mergeStyles = McFunctionHighlighter.highlight(merge);
+        assertStyle(mergeStyles, merge, "merge", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(mergeStyles, merge, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(mergeStyles, merge, "nested", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(mergeStyles, merge, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(mergeStyles, merge, "1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(mergeStyles, merge, "flag", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(mergeStyles, merge, "true", 0, McFunctionHighlighter.KEYWORD);
+
+        String snbt = "data modify storage t:d data.value.set set value "
+                + "{data:{get:1},value:2,list:[1,2],flag:true}";
+        int[] snbtStyles = McFunctionHighlighter.highlight(snbt);
+        assertStyle(snbtStyles, snbt, "modify", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(snbtStyles, snbt, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(snbtStyles, snbt, "data", snbt.indexOf("data.value"), McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "value", snbt.indexOf("value.set"), McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "set", snbt.indexOf("value.set") + 6,
+                McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "set", snbt.indexOf(".set set") + 5,
+                McFunctionHighlighter.KEYWORD);
+        assertStyle(snbtStyles, snbt, "data", snbt.indexOf("{data:"), McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "get", snbt.indexOf("get:"), McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "value", snbt.indexOf("value:2"), McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "list", snbt.indexOf("list:"), McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "flag", snbt.indexOf("flag:"), McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(snbtStyles, snbt, "true", 0, McFunctionHighlighter.KEYWORD);
+
+        String compute = "data modify storage t:d n set compute default integer {value:5}";
+        int[] computeStyles = McFunctionHighlighter.highlight(compute);
+        assertStyle(computeStyles, compute, "n", compute.indexOf("t:d n") + 4,
+                McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(computeStyles, compute, "set", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeStyles, compute, "compute", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeStyles, compute, "default", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeStyles, compute, "integer", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeStyles, compute, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(computeStyles, compute, "5", 0, McFunctionHighlighter.NUMBER);
+
+        String insert = "data modify storage t:d list insert 0 value {x:1}";
+        int[] insertStyles = McFunctionHighlighter.highlight(insert);
+        assertStyle(insertStyles, insert, "insert", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(insertStyles, insert, "0", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(insertStyles, insert, "value", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(insertStyles, insert, "x", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String from = "data modify storage t:d n set from storage t:s src.path";
+        int[] fromStyles = McFunctionHighlighter.highlight(from);
+        assertStyle(fromStyles, from, "set", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fromStyles, from, "from", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fromStyles, from, "storage", from.indexOf("from storage"),
+                McFunctionHighlighter.KEYWORD);
+        assertStyle(fromStyles, from, "t:s", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(fromStyles, from, "src", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(fromStyles, from, "path", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String slice = "data modify storage t:d s set string storage t:s text 1 3";
+        int[] sliceStyles = McFunctionHighlighter.highlight(slice);
+        assertStyle(sliceStyles, slice, "string", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(sliceStyles, slice, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(sliceStyles, slice, "t:s", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(sliceStyles, slice, "text", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(sliceStyles, slice, "1", slice.indexOf("text 1") + 5,
+                McFunctionHighlighter.NUMBER);
+        assertStyle(sliceStyles, slice, "3", 0, McFunctionHighlighter.NUMBER);
+
+        String condition = "execute if data storage t:d list[1].value run say ok";
+        int[] conditionStyles = McFunctionHighlighter.highlight(condition);
+        assertStyle(conditionStyles, condition, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(conditionStyles, condition, "if", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(conditionStyles, condition, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(conditionStyles, condition, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(conditionStyles, condition, "list", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(conditionStyles, condition, "1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(conditionStyles, condition, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(conditionStyles, condition, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(conditionStyles, condition, "say", 0, McFunctionHighlighter.COMMAND);
+
+        String conditionSnbt = "execute unless data storage t:d {value:1} run say ok";
+        int[] conditionSnbtStyles = McFunctionHighlighter.highlight(conditionSnbt);
+        assertStyle(conditionSnbtStyles, conditionSnbt, "unless", 0,
+                McFunctionHighlighter.KEYWORD);
+        assertStyle(conditionSnbtStyles, conditionSnbt, "value", 0,
+                McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(conditionSnbtStyles, conditionSnbt, "1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(conditionSnbtStyles, conditionSnbt, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(conditionSnbtStyles, conditionSnbt, "say", 0, McFunctionHighlighter.COMMAND);
+
+        String store = "execute store result storage t:o count int 1 run data get storage t:d stats[0].value 2.5";
+        int[] storeStyles = McFunctionHighlighter.highlight(store);
+        assertStyle(storeStyles, store, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(storeStyles, store, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(storeStyles, store, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(storeStyles, store, "get", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(storeStyles, store, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(storeStyles, store, "stats", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(storeStyles, store, "0", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(storeStyles, store, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(storeStyles, store, "2.5", 0, McFunctionHighlighter.NUMBER);
     }
 }

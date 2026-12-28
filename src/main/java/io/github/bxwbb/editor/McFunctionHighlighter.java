@@ -43,6 +43,8 @@ final class McFunctionHighlighter {
             "~[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)?|[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)");
     private static final Pattern SELECTOR_TYPE_TAG = Pattern.compile(
             "[\\[,]\\s*type\\s*=\\s*!?(#[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+)");
+    private static final Pattern DATA_COMMAND = Pattern.compile(
+            "\\bdata\\s+(get|remove|merge|modify|storage)\\b");
 
     private McFunctionHighlighter() {
     }
@@ -275,6 +277,7 @@ final class McFunctionHighlighter {
             }
             index++;
         }
+        highlightDataCommands(line, styles);
         return styles;
     }
 
@@ -524,6 +527,366 @@ final class McFunctionHighlighter {
             }
             index++;
         }
+    }
+
+    /**
+     * 对 data get/remove/merge/modify 及其 execute if/unless data 条件做专属着色。
+     * 通用扫描先完成命令、字符串、数字、宏和注释识别，这里只覆盖 data 参数中需要更精确语义的 token。
+     */
+    private static void highlightDataCommands(String line, int[] styles) {
+        Matcher matcher = DATA_COMMAND.matcher(line);
+        while (matcher.find()) {
+            if (styles[matcher.start()] != COMMAND
+                    || !isDataCommandPosition(line, matcher.start())) {
+                continue;
+            }
+            int subcommandStart = matcher.start(1);
+            int subcommandEnd = matcher.end(1);
+            Arrays.fill(styles, subcommandStart, subcommandEnd, KEYWORD);
+            highlightDataArguments(line, styles, matcher.group(1), subcommandEnd,
+                    isDataCondition(line, matcher.start()));
+        }
+    }
+
+    /** data 必须是行首命令，或 execute/return 链中 run、if、unless 后面的命令。 */
+    private static boolean isDataCommandPosition(String line, int start) {
+        int index = start - 1;
+        while (index >= 0 && Character.isWhitespace(line.charAt(index))) index--;
+        if (index < 0) return true;
+        int end = index + 1;
+        while (index >= 0 && isWordChar(line.charAt(index))) index--;
+        String previous = line.substring(index + 1, end);
+        return previous.equals("run") || previous.equals("if") || previous.equals("unless");
+    }
+
+    private static boolean isDataCondition(String line, int dataStart) {
+        int index = dataStart - 1;
+        while (index >= 0 && Character.isWhitespace(line.charAt(index))) index--;
+        if (index < 0) return false;
+        int end = index + 1;
+        while (index >= 0 && isWordChar(line.charAt(index))) index--;
+        String previous = line.substring(index + 1, end);
+        return previous.equals("if") || previous.equals("unless");
+    }
+
+    private static void highlightDataArguments(String line, int[] styles, String subcommand,
+                                               int afterSubcommand, boolean condition) {
+        int cursor = skipSpaces(line, afterSubcommand);
+        switch (subcommand) {
+            case "storage" -> {
+                // execute if/unless data storage <source> <path>：没有 get 子命令。
+                cursor = highlightDataStorageId(line, styles, cursor);
+                highlightDataPathOrSnbt(line, styles, cursor, condition);
+            }
+            case "get" -> {
+                int targetStart = cursor;
+                int targetEnd = scanDataWord(line, targetStart);
+                if (targetEnd == targetStart) return;
+                String target = line.substring(targetStart, targetEnd);
+                if (!target.equals("block") && !target.equals("entity")
+                        && !target.equals("storage")) {
+                    return;
+                }
+                Arrays.fill(styles, targetStart, targetEnd, KEYWORD);
+                cursor = targetEnd;
+                if (target.equals("block")) {
+                    int coordinatesEnd = highlightCoordinates(line, styles, cursor);
+                    if (coordinatesEnd > cursor) cursor = coordinatesEnd;
+                } else if (target.equals("entity")) {
+                    cursor = highlightDataEntityTarget(line, styles, cursor);
+                } else {
+                    cursor = highlightDataStorageId(line, styles, cursor);
+                }
+                cursor = highlightDataPathOrSnbt(line, styles, cursor, condition);
+                if (!condition) {
+                    highlightDataNumber(line, styles, cursor);
+                }
+            }
+            case "remove" -> {
+                cursor = highlightDataKeyword(line, styles, cursor, "storage");
+                if (cursor < 0) return;
+                cursor = highlightDataStorageId(line, styles, cursor);
+                highlightDataPath(line, styles, cursor);
+            }
+            case "merge" -> {
+                cursor = highlightDataKeyword(line, styles, cursor, "storage");
+                if (cursor < 0) return;
+                cursor = highlightDataStorageId(line, styles, cursor);
+                highlightDataSnbt(line, styles, cursor);
+            }
+            case "modify" -> {
+                cursor = highlightDataKeyword(line, styles, cursor, "storage");
+                if (cursor < 0) return;
+                cursor = highlightDataStorageId(line, styles, cursor);
+                cursor = highlightDataPath(line, styles, cursor);
+                highlightDataAction(line, styles, cursor);
+            }
+            default -> {
+            }
+        }
+    }
+
+    private static int highlightDataAction(String line, int[] styles, int start) {
+        int actionStart = skipSpaces(line, start);
+        int actionEnd = scanDataWord(line, actionStart);
+        if (actionEnd == actionStart) return start;
+        String action = line.substring(actionStart, actionEnd);
+        if (!action.equals("set") && !action.equals("merge") && !action.equals("append")
+                && !action.equals("prepend") && !action.equals("insert")
+                && !action.equals("compute")) {
+            return start;
+        }
+        Arrays.fill(styles, actionStart, actionEnd, KEYWORD);
+        if (!action.equals("insert") && !action.equals("compute")) {
+            return highlightDataSource(line, styles, actionEnd);
+        }
+        if (action.equals("insert")) {
+            int indexEnd = highlightDataNumber(line, styles, actionEnd);
+            if (indexEnd == actionEnd) return actionEnd;
+            return highlightDataSource(line, styles, indexEnd);
+        }
+        int operatorStart = skipSpaces(line, actionEnd);
+        int operatorEnd = scanDataWord(line, operatorStart);
+        if (operatorEnd == operatorStart) return actionEnd;
+        Arrays.fill(styles, operatorStart, operatorEnd, KEYWORD);
+        return highlightDataSource(line, styles, operatorEnd);
+    }
+
+    private static int highlightDataSource(String line, int[] styles, int start) {
+        int keywordStart = skipSpaces(line, start);
+        int keywordEnd = scanDataWord(line, keywordStart);
+        if (keywordEnd == keywordStart) return start;
+        String keyword = line.substring(keywordStart, keywordEnd);
+        switch (keyword) {
+            case "value" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                return highlightDataSnbt(line, styles, keywordEnd);
+            }
+            case "from" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                int cursor = highlightDataKeyword(line, styles, keywordEnd, "storage");
+                if (cursor < 0) return keywordEnd;
+                cursor = highlightDataStorageId(line, styles, cursor);
+                return highlightDataPath(line, styles, cursor);
+            }
+            case "string" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                int cursor = highlightDataKeyword(line, styles, keywordEnd, "storage");
+                if (cursor < 0) return keywordEnd;
+                cursor = highlightDataStorageId(line, styles, cursor);
+                cursor = highlightDataPath(line, styles, cursor);
+                for (int part = 0; part < 2; part++) {
+                    int numberEnd = highlightDataNumber(line, styles, cursor);
+                    if (numberEnd == cursor) break;
+                    cursor = numberEnd;
+                }
+                return cursor;
+            }
+            case "compute" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                int cursor = highlightDataKeyword(line, styles, keywordEnd, "default");
+                if (cursor < 0) return keywordEnd;
+                int kindStart = skipSpaces(line, cursor);
+                int kindEnd = scanDataWord(line, kindStart);
+                if (kindEnd > kindStart) {
+                    Arrays.fill(styles, kindStart, kindEnd, KEYWORD);
+                    cursor = kindEnd;
+                }
+                return highlightDataSnbt(line, styles, cursor);
+            }
+            default -> {
+                return start;
+            }
+        }
+    }
+
+    private static int highlightDataKeyword(String line, int[] styles, int start,
+                                            String expected) {
+        int keywordStart = skipSpaces(line, start);
+        int keywordEnd = scanDataWord(line, keywordStart);
+        if (keywordEnd == keywordStart
+                || !line.substring(keywordStart, keywordEnd).equals(expected)) {
+            return -1;
+        }
+        Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+        return keywordEnd;
+    }
+
+    private static int highlightDataStorageId(String line, int[] styles, int start) {
+        int identifierStart = skipSpaces(line, start);
+        if (identifierStart >= line.length()) return identifierStart;
+        char first = line.charAt(identifierStart);
+        if (first == '"' || first == '\'') {
+            int end = scanString(line, identifierStart, first);
+            Arrays.fill(styles, identifierStart, end, STRING);
+            return end;
+        }
+        if (first == '$' && identifierStart + 1 < line.length()
+                && line.charAt(identifierStart + 1) == '(') {
+            int end = scanMacro(line, identifierStart);
+            if (end > identifierStart) {
+                Arrays.fill(styles, identifierStart, end, MACRO);
+                return end;
+            }
+        }
+        int identifierEnd = identifierStart;
+        while (identifierEnd < line.length()
+                && !Character.isWhitespace(line.charAt(identifierEnd))) {
+            identifierEnd++;
+        }
+        if (identifierEnd == identifierStart) return identifierStart;
+        Arrays.fill(styles, identifierStart, identifierEnd, OBJECTIVE);
+        return identifierEnd;
+    }
+
+    private static int highlightDataEntityTarget(String line, int[] styles, int start) {
+        int targetStart = skipSpaces(line, start);
+        if (targetStart >= line.length()) return targetStart;
+        char first = line.charAt(targetStart);
+        if (first == '@' && targetStart + 1 < line.length()
+                && "aeprs".indexOf(line.charAt(targetStart + 1)) >= 0) {
+            // 选择器及其 type=#... 标签已由通用扫描着色，保留其中额外的函数链接样式。
+            return scanSelector(line, targetStart);
+        }
+        if (first == '"' || first == '\'') {
+            int end = scanString(line, targetStart, first);
+            Arrays.fill(styles, targetStart, end, STRING);
+            return end;
+        }
+        if (first == '$' && targetStart + 1 < line.length()
+                && line.charAt(targetStart + 1) == '(') {
+            int end = scanMacro(line, targetStart);
+            if (end > targetStart) {
+                Arrays.fill(styles, targetStart, end, MACRO);
+                return end;
+            }
+        }
+        int targetEnd = targetStart;
+        while (targetEnd < line.length()
+                && !Character.isWhitespace(line.charAt(targetEnd))) {
+            targetEnd++;
+        }
+        if (targetEnd == targetStart) return targetStart;
+        Arrays.fill(styles, targetStart, targetEnd, SELECTOR);
+        return targetEnd;
+    }
+
+    private static int highlightDataPathOrSnbt(String line, int[] styles, int start,
+                                               boolean condition) {
+        int argumentStart = skipSpaces(line, start);
+        if (argumentStart >= line.length()) return start;
+        char first = line.charAt(argumentStart);
+        if (condition && (first == '{' || first == '[')) {
+            return highlightDataSnbt(line, styles, argumentStart);
+        }
+        return highlightDataPath(line, styles, argumentStart);
+    }
+
+    /**
+     * 给 NBT 路径着色：普通键名粗体亮天蓝，下标数字桃色，引号键绿色，宏淡黄。
+     * 返回路径 token 的结束位置；不构成路径时返回 start。
+     */
+    private static int highlightDataPath(String line, int[] styles, int start) {
+        int pathStart = skipSpaces(line, start);
+        if (pathStart >= line.length()) return start;
+        char first = line.charAt(pathStart);
+        if (!(first == '"' || first == '\'' || isWordChar(first)
+                || first == '$' && pathStart + 1 < line.length()
+                && line.charAt(pathStart + 1) == '(')) {
+            return start;
+        }
+        int index = pathStart;
+        boolean inIndex = false;
+        while (index < line.length()) {
+            char c = line.charAt(index);
+            if (c == '"' || c == '\'') {
+                int end = scanString(line, index, c);
+                Arrays.fill(styles, index, end, STRING);
+                index = end;
+                continue;
+            }
+            if (c == '$' && index + 1 < line.length() && line.charAt(index + 1) == '(') {
+                int end = scanMacro(line, index);
+                if (end > index) {
+                    Arrays.fill(styles, index, end, MACRO);
+                    index = end;
+                    continue;
+                }
+            }
+            if (Character.isWhitespace(c) && !inIndex) break;
+            if (c == '[') {
+                inIndex = true;
+                index++;
+                continue;
+            }
+            if (c == ']') {
+                inIndex = false;
+                index++;
+                continue;
+            }
+            if (inIndex) {
+                if (isNumberStart(line, index)) {
+                    Matcher matcher = NUMBER_PATTERN.matcher(line);
+                    matcher.region(index, line.length());
+                    if (matcher.lookingAt()) {
+                        int end = matcher.end();
+                        Arrays.fill(styles, index, end, NUMBER);
+                        index = end;
+                        continue;
+                    }
+                }
+                index++;
+                continue;
+            }
+            if (isWordChar(c)) {
+                int end = index;
+                while (end < line.length() && isWordChar(line.charAt(end))) end++;
+                Arrays.fill(styles, index, end, BLOCK_STATE);
+                index = end;
+                continue;
+            }
+            index++;
+        }
+        return index;
+    }
+
+    private static int highlightDataSnbt(String line, int[] styles, int start) {
+        int valueStart = skipSpaces(line, start);
+        if (valueStart >= line.length()) return start;
+        char first = line.charAt(valueStart);
+        int valueEnd;
+        if (first == '{' || first == '[') {
+            valueEnd = scanMatching(line, valueStart, first, first == '{' ? '}' : ']');
+        } else if (first == '"' || first == '\'') {
+            valueEnd = scanString(line, valueStart, first);
+        } else {
+            valueEnd = valueStart;
+            while (valueEnd < line.length()
+                    && !Character.isWhitespace(line.charAt(valueEnd))) {
+                valueEnd++;
+            }
+            if (valueEnd == valueStart) return start;
+        }
+        highlightSnbtTokens(line, styles, valueStart, valueEnd);
+        return valueEnd;
+    }
+
+    private static int highlightDataNumber(String line, int[] styles, int start) {
+        int numberStart = skipSpaces(line, start);
+        if (numberStart >= line.length() || !isNumberStart(line, numberStart)) return start;
+        Matcher matcher = NUMBER_PATTERN.matcher(line);
+        matcher.region(numberStart, line.length());
+        if (!matcher.lookingAt()) return start;
+        int end = matcher.end();
+        if (end < line.length() && isWordChar(line.charAt(end))) return start;
+        Arrays.fill(styles, numberStart, end, NUMBER);
+        return end;
+    }
+
+    private static int scanDataWord(String line, int start) {
+        int end = start;
+        while (end < line.length() && isWordChar(line.charAt(end))) end++;
+        return end;
     }
 
     /** `scoreboard objectives add <objective> <criteria> [<displayName>]` 使用专属着色。 */
