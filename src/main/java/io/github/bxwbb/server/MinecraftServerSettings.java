@@ -10,9 +10,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** 启动菜单“设置 → Minecraft 服务器”里保存的连接、Java、代理与 EULA 设置。 */
+/** 启动菜单“设置 → Minecraft 服务器”里保存的连接、Java、代理、EULA 与客户端目录设置。 */
 public record MinecraftServerSettings(String ip, int port, String javaPath, String proxy,
-                                      boolean eulaAccepted) {
+                                      boolean eulaAccepted, String clientDirectory) {
     public static final String DEFAULT_IP = "127.0.0.1";
     public static final int DEFAULT_PORT = 25565;
     public static final String KEY_IP = "mc_server_ip";
@@ -20,9 +20,15 @@ public record MinecraftServerSettings(String ip, int port, String javaPath, Stri
     public static final String KEY_JAVA = "mc_server_java";
     public static final String KEY_PROXY = "mc_server_proxy";
     public static final String KEY_EULA = "mc_server_eula";
+    public static final String KEY_CLIENT_DIR = "mc_client_dir";
+
+    public MinecraftServerSettings(String ip, int port, String javaPath, String proxy,
+                                   boolean eulaAccepted) {
+        this(ip, port, javaPath, proxy, eulaAccepted, "");
+    }
 
     public static MinecraftServerSettings defaults() {
-        return new MinecraftServerSettings(DEFAULT_IP, DEFAULT_PORT, "", "", false);
+        return new MinecraftServerSettings(DEFAULT_IP, DEFAULT_PORT, "", "", false, "");
     }
 
     public static MinecraftServerSettings load(Path applicationDir) {
@@ -39,7 +45,8 @@ public record MinecraftServerSettings(String ip, int port, String javaPath, Stri
         return new MinecraftServerSettings(ip, port,
                 valueOr(values, KEY_JAVA, "").strip(),
                 valueOr(values, KEY_PROXY, "").strip(),
-                "true".equalsIgnoreCase(valueOr(values, KEY_EULA, "false").strip()));
+                "true".equalsIgnoreCase(valueOr(values, KEY_EULA, "false").strip()),
+                valueOr(values, KEY_CLIENT_DIR, "").strip());
     }
 
     public void save(Path applicationDir) throws IOException {
@@ -54,6 +61,7 @@ public record MinecraftServerSettings(String ip, int port, String javaPath, Stri
         updates.put(KEY_JAVA, javaPath);
         updates.put(KEY_PROXY, proxy);
         updates.put(KEY_EULA, Boolean.toString(eulaAccepted));
+        updates.put(KEY_CLIENT_DIR, clientDirectory == null ? "" : clientDirectory);
         for (Map.Entry<String, String> entry : updates.entrySet()) {
             boolean replaced = false;
             for (int i = 0; i < lines.size(); i++) {
@@ -81,23 +89,27 @@ public record MinecraftServerSettings(String ip, int port, String javaPath, Stri
     }
 
     public MinecraftServerSettings withIp(String value) {
-        return new MinecraftServerSettings(value, port, javaPath, proxy, eulaAccepted);
+        return new MinecraftServerSettings(value, port, javaPath, proxy, eulaAccepted, clientDirectory);
     }
 
     public MinecraftServerSettings withPort(int value) {
-        return new MinecraftServerSettings(ip, value, javaPath, proxy, eulaAccepted);
+        return new MinecraftServerSettings(ip, value, javaPath, proxy, eulaAccepted, clientDirectory);
     }
 
     public MinecraftServerSettings withJavaPath(String value) {
-        return new MinecraftServerSettings(ip, port, value, proxy, eulaAccepted);
+        return new MinecraftServerSettings(ip, port, value, proxy, eulaAccepted, clientDirectory);
     }
 
     public MinecraftServerSettings withProxy(String value) {
-        return new MinecraftServerSettings(ip, port, javaPath, value, eulaAccepted);
+        return new MinecraftServerSettings(ip, port, javaPath, value, eulaAccepted, clientDirectory);
     }
 
     public MinecraftServerSettings withEula(boolean value) {
-        return new MinecraftServerSettings(ip, port, javaPath, proxy, value);
+        return new MinecraftServerSettings(ip, port, javaPath, proxy, value, clientDirectory);
+    }
+
+    public MinecraftServerSettings withClientDirectory(String value) {
+        return new MinecraftServerSettings(ip, port, javaPath, proxy, eulaAccepted, value);
     }
 
     private static String valueOr(Map<String, String> values, String key, String fallback) {

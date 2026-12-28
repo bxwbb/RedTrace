@@ -97,7 +97,8 @@ public final class EmacsSession {
 
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
-        EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_EULA
+        EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_CLIENT_DIR,
+        SERVER_EULA
     }
 
     private EditorWindow selected;
@@ -786,6 +787,7 @@ public final class EmacsSession {
             case "server-port" -> beginServerSettingMinibuffer("server-port");
             case "server-java" -> beginServerSettingMinibuffer("server-java");
             case "server-proxy" -> beginServerSettingMinibuffer("server-proxy");
+            case "server-client-dir" -> beginServerSettingMinibuffer("server-client-dir");
             case "server-eula" -> beginServerEulaMinibuffer();
             case "server-download" -> startServerDownload();
             case "back" -> menuBack();
@@ -886,6 +888,9 @@ public final class EmacsSession {
             case "server-proxy" -> beginMinibuffer(
                     EditorLocalization.t("Download proxy (http://host:port or socks5://host:port, empty = direct): "),
                     MinibufferAction.SERVER_PROXY, settings.proxy());
+            case "server-client-dir" -> beginMinibuffer(
+                    EditorLocalization.t("Minecraft client directory (empty = default beside the JAR): "),
+                    MinibufferAction.SERVER_CLIENT_DIR, settings.clientDirectory());
             default -> {
             }
         }
@@ -955,6 +960,36 @@ public final class EmacsSession {
         }
         saveServerSettings(MinecraftServerSettings.load(EditorLocalization.applicationDirectory())
                 .withProxy(proxy.display()), "server-proxy");
+    }
+
+    private void applyServerClientDirectory(String input) {
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        if (applicationDir == null) {
+            message = EditorLocalization.t("Configuration directory is unavailable");
+            return;
+        }
+        String value = input.strip();
+        if (value.length() >= 2
+                && ((value.startsWith("\"") && value.endsWith("\""))
+                || (value.startsWith("'") && value.endsWith("'")))) {
+            value = value.substring(1, value.length() - 1).strip();
+        }
+        if (!value.isEmpty()) {
+            try {
+                Path candidate = Path.of(value);
+                if (!candidate.isAbsolute()) candidate = applicationDir.resolve(candidate);
+                candidate = candidate.normalize();
+                if (Files.exists(candidate) && !Files.isDirectory(candidate)) {
+                    message = EditorLocalization.t("Invalid client directory: %s", value);
+                    return;
+                }
+            } catch (InvalidPathException exception) {
+                message = EditorLocalization.t("Invalid client directory: %s", value);
+                return;
+            }
+        }
+        saveServerSettings(MinecraftServerSettings.load(applicationDir)
+                .withClientDirectory(value), "server-client-dir");
     }
 
     private void confirmServerEula(String input) {
@@ -1617,9 +1652,11 @@ public final class EmacsSession {
             message = minecraftServerCommandUnavailableMessage();
             return;
         }
+        MinecraftServerSettings current = MinecraftServerSettings.load(
+                EditorLocalization.applicationDirectory());
         MinecraftServerSettings settings = activeMinecraftServerSettings != null
-                ? activeMinecraftServerSettings
-                : MinecraftServerSettings.load(EditorLocalization.applicationDirectory());
+                ? activeMinecraftServerSettings.withClientDirectory(current.clientDirectory())
+                : current;
         message = EditorLocalization.t("Starting Minecraft client %s...", playerName);
         try {
             minecraftClientExecutor().submit(() -> {
@@ -4286,6 +4323,7 @@ public final class EmacsSession {
             case SERVER_PORT -> applyServerPort(input);
             case SERVER_JAVA -> applyServerJava(input);
             case SERVER_PROXY -> applyServerProxy(input);
+            case SERVER_CLIENT_DIR -> applyServerClientDirectory(input);
             case SERVER_EULA -> confirmServerEula(input);
         }
     }

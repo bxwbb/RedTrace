@@ -25,10 +25,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * 在用户的标准 Minecraft 目录中准备官方 Java 版 26.3 客户端。
+ * 在 RedTrace 可配置的临时目录中准备官方 Java 版 26.3 客户端。
  *
- * <p>复用已有的 versions、libraries 与 assets 文件，只下载缺失或损坏的部分；客户端 jar、库和资源
- * 对象都来自 Mojang 官方元数据。游戏目录、日志和运行时文件由 RedTrace 单独管理。</p>
+ * <p>所有版本文件、库、资源、游戏目录、natives 和日志都放在可配置的 RedTrace 临时目录中，默认位于
+ * jar 同目录的 minecraft-client 文件夹；客户端 jar、库和资源对象都来自 Mojang 官方元数据。</p>
  */
 public final class MinecraftClientInstaller {
     private static final String RESOURCE_SERVER = "https://resources.download.minecraft.net/";
@@ -47,28 +47,25 @@ public final class MinecraftClientInstaller {
     private MinecraftClientInstaller() {
     }
 
-    /** 标准 Minecraft 目录，可用 REDTRACE_MINECRAFT_DIR 或 redtrace.minecraft.dir 覆盖。 */
-    public static Path defaultMinecraftDirectory() {
-        String environment = System.getenv("REDTRACE_MINECRAFT_DIR");
-        if (environment != null && !environment.isBlank()) {
-            return Path.of(environment.strip());
+    /**
+     * 解析 Minecraft 客户端临时目录。空配置表示 jar 同目录的 minecraft-client；相对路径按 jar 同目录解析，
+     * 绝对路径直接使用。
+     */
+    public static Path clientDirectory(Path applicationDir, String configured) throws IOException {
+        Path application = applicationDir.toAbsolutePath().normalize();
+        String value = configured == null ? "" : configured.strip();
+        if (value.isEmpty()) {
+            return application.resolve("minecraft-client");
         }
-        String property = System.getProperty("redtrace.minecraft.dir");
-        if (property != null && !property.isBlank()) {
-            return Path.of(property.strip());
+        try {
+            Path path = Path.of(value);
+            if (!path.isAbsolute()) {
+                path = application.resolve(path);
+            }
+            return path.toAbsolutePath().normalize();
+        } catch (RuntimeException exception) {
+            throw new IOException("Invalid Minecraft client directory: " + value, exception);
         }
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        Path home = Path.of(System.getProperty("user.home", "."));
-        if (os.contains("win")) {
-            String appData = System.getenv("APPDATA");
-            return appData == null || appData.isBlank()
-                    ? home.resolve("AppData").resolve("Roaming").resolve(".minecraft")
-                    : Path.of(appData).resolve(".minecraft");
-        }
-        if (os.contains("mac") || os.contains("darwin")) {
-            return home.resolve("Library").resolve("Application Support").resolve("minecraft");
-        }
-        return home.resolve(".minecraft");
     }
 
     public static Path versionDirectory(Path minecraftDir, String version) {
@@ -97,7 +94,7 @@ public final class MinecraftClientInstaller {
 
     /**
      * 确保 26.3 客户端版本元数据、客户端 jar、所需库和资源对象都已存在，返回解析后的版本元数据。
-     * 已有的标准 Minecraft 文件会被复用；只有缺失或不完整的文件才会从官方地址下载。
+     * 临时目录中已有的客户端文件会被复用；只有缺失或不完整的文件才会从官方地址下载。
      */
     public static NbtCompound ensureInstalled(Path minecraftDir, String version, ProxyConfig proxy)
             throws IOException {

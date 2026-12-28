@@ -1,10 +1,12 @@
 package io.github.bxwbb.editor;
 
 import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.server.MinecraftClientInstaller;
 import io.github.bxwbb.server.MinecraftServerInstaller;
 import io.github.bxwbb.server.MinecraftServerJava;
 import io.github.bxwbb.server.MinecraftServerSettings;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -64,6 +66,15 @@ public final class StartMenus {
         if (java.isBlank()) java = EditorLocalization.t("auto (Java 25 not found)");
         String proxy = settings.proxy().isBlank()
                 ? EditorLocalization.t("direct") : settings.proxy();
+        String clientDirectory = settings.clientDirectory().isBlank()
+                ? "minecraft-client" : settings.clientDirectory();
+        if (applicationDir != null) {
+            try {
+                clientDirectory = MinecraftClientInstaller.clientDirectory(
+                        applicationDir, settings.clientDirectory()).toString();
+            } catch (IOException ignored) {
+            }
+        }
         String eula = settings.eulaAccepted()
                 ? EditorLocalization.t("accepted") : EditorLocalization.t("not accepted");
         String download = applicationDir != null && MinecraftServerInstaller.isInstalled(applicationDir)
@@ -82,6 +93,8 @@ public final class StartMenus {
                                 EditorLocalization.t("Java 25 path: %s", java)),
                         new ChoiceMenu.Item("server-proxy",
                                 EditorLocalization.t("Download proxy: %s", proxy)),
+                        new ChoiceMenu.Item("server-client-dir",
+                                EditorLocalization.t("Client directory: %s", clientDirectory)),
                         new ChoiceMenu.Item("server-eula",
                                 EditorLocalization.t("EULA: %s", eula)),
                         new ChoiceMenu.Item("server-download", download),

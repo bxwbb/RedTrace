@@ -152,6 +152,19 @@ class MinecraftClientProcessLauncherTest {
                 MinecraftClientProcessLauncher.offlineUuid("BXWBB"));
     }
 
+    @Test
+    void clientDirectoryDefaultsBesideTheJarAndSupportsRelativeOrAbsolutePaths() throws IOException {
+        Path application = tempDir.resolve("app");
+        Path defaultDirectory = application.resolve("minecraft-client");
+        assertEquals(defaultDirectory, MinecraftClientInstaller.clientDirectory(application, ""));
+        assertEquals(defaultDirectory, MinecraftClientInstaller.clientDirectory(application, "  "));
+        assertEquals(application.resolve("client-cache"),
+                MinecraftClientInstaller.clientDirectory(application, "client-cache"));
+        Path external = tempDir.resolve("other-drive").resolve("mc-client");
+        assertEquals(external.toAbsolutePath().normalize(),
+                MinecraftClientInstaller.clientDirectory(application, external.toString()));
+    }
+
     private static String argumentAfter(List<String> command, String option) {
         int index = command.indexOf(option);
         assertTrue(index >= 0 && index + 1 < command.size(), "missing argument " + option);

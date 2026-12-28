@@ -53,11 +53,13 @@ class MinecraftServerSettingsUiTest {
             ChoiceMenu menu = session.buffer().menu();
             assertEquals(StartMenus.SERVER, menu.id());
             assertEquals(List.of("server-ip", "server-port", "server-java", "server-proxy",
-                            "server-eula", "server-download", "back"),
+                            "server-client-dir", "server-eula", "server-download", "back"),
                     menu.items().stream().map(ChoiceMenu.Item::id).toList());
             assertEquals("Server IP: 127.0.0.1", menu.items().get(0).label());
             assertEquals("Port: 25565", menu.items().get(1).label());
-            assertEquals("EULA: not accepted", menu.items().get(4).label());
+            assertEquals("Client directory: " + tempDir.resolve("minecraft-client")
+                    .toAbsolutePath().normalize(), menu.items().get(4).label());
+            assertEquals("EULA: not accepted", menu.items().get(5).label());
 
             enter(session);
             assertEquals(EmacsSession.InputMode.MINIBUFFER, session.mode());
@@ -95,6 +97,15 @@ class MinecraftServerSettingsUiTest {
 
             session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
             enter(session);
+            assertEquals("Minecraft client directory (empty = default beside the JAR): ",
+                    session.prompt());
+            replaceMinibuffer(session, "client-cache");
+            enter(session);
+            assertEquals("Client directory: " + tempDir.resolve("client-cache")
+                    .toAbsolutePath().normalize(), session.buffer().menu().selected().label());
+
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
+            enter(session);
             assertTrue(session.prompt().startsWith("Accept Minecraft EULA? Type yes or no"));
             type(session, "yes");
             enter(session);
@@ -105,6 +116,7 @@ class MinecraftServerSettingsUiTest {
             assertEquals(25566, saved.port());
             assertEquals("C:\\Java25\\bin\\java.exe", saved.javaPath());
             assertEquals("http://127.0.0.1:7890", saved.proxy());
+            assertEquals("client-cache", saved.clientDirectory());
             assertTrue(saved.eulaAccepted());
             String eula = Files.readString(MinecraftServerInstaller.eulaFile(tempDir), StandardCharsets.UTF_8);
             assertTrue(eula.contains("eula=true"));
@@ -113,6 +125,7 @@ class MinecraftServerSettingsUiTest {
             assertTrue(config.contains("language=en_us"));
             assertTrue(config.contains("custom=keep"));
             assertTrue(config.contains("mc_server_proxy=http://127.0.0.1:7890"));
+            assertTrue(config.contains("mc_client_dir=client-cache"));
         } finally {
             EditorLocalization.restore(previous);
         }
@@ -140,8 +153,19 @@ class MinecraftServerSettingsUiTest {
             assertTrue(session.message().startsWith("Invalid proxy:"), session.message());
             assertEquals("", MinecraftServerSettings.load(tempDir).proxy());
 
+            Files.writeString(tempDir.resolve("not-a-dir"), "not a directory", StandardCharsets.UTF_8);
             menu.select(4);
             session.selectedWindow().lineIndex = 4;
+            enter(session);
+            assertEquals("Minecraft client directory (empty = default beside the JAR): ",
+                    session.prompt());
+            replaceMinibuffer(session, "not-a-dir");
+            enter(session);
+            assertEquals("Invalid client directory: not-a-dir", session.message());
+            assertEquals("", MinecraftServerSettings.load(tempDir).clientDirectory());
+
+            menu.select(5);
+            session.selectedWindow().lineIndex = 5;
             enter(session);
             type(session, "maybe");
             enter(session);
@@ -159,8 +183,8 @@ class MinecraftServerSettingsUiTest {
         try {
             EmacsSession session = setUp();
             ChoiceMenu menu = session.buffer().menu();
-            menu.select(5);
-            session.selectedWindow().lineIndex = 5;
+            menu.select(6);
+            session.selectedWindow().lineIndex = 6;
             enter(session);
             assertEquals("Accept the Minecraft EULA in server settings before downloading", session.message());
             assertFalse(Files.exists(MinecraftServerInstaller.serverDirectory(tempDir).resolve("server.jar")));

@@ -93,7 +93,8 @@ class ServerSettingsAndDownloadTest {
         Files.writeString(config, "# keep this\nlanguage=zh_cn\ncustom=value\n", StandardCharsets.UTF_8);
         assertFalse(MinecraftServerSettings.load(tempDir).eulaAccepted());
         MinecraftServerSettings settings = new MinecraftServerSettings(
-                "10.0.0.5", 25566, "C:\\Java25\\bin\\java.exe", "socks5://127.0.0.1:1080", true);
+                "10.0.0.5", 25566, "C:\\Java25\\bin\\java.exe", "socks5://127.0.0.1:1080", true,
+                "client-cache");
         settings.save(tempDir);
         assertEquals(settings, MinecraftServerSettings.load(tempDir));
         String text = Files.readString(config, StandardCharsets.UTF_8);
@@ -102,6 +103,8 @@ class ServerSettingsAndDownloadTest {
         assertTrue(text.contains("mc_server_ip=10.0.0.5"));
         assertTrue(text.contains("mc_server_port=25566"));
         assertTrue(text.contains("mc_server_eula=true"));
+        assertTrue(text.contains("mc_client_dir=client-cache"));
+        assertEquals("client-cache", MinecraftServerSettings.load(tempDir).clientDirectory());
     }
 
     @Test

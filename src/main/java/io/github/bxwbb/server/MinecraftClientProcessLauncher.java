@@ -19,27 +19,18 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 使用用户已有的 Minecraft 目录中的官方 26.3 客户端，以离线玩家身份启动 Java 客户端并加入本地调试服务器。
+ * 在 RedTrace 可配置的客户端临时目录中准备官方 26.3 客户端，以离线玩家身份启动 Java 客户端并加入本地调试服务器。
  */
 public final class MinecraftClientProcessLauncher implements MinecraftClientLauncher {
-    private static final String CLIENT_DIRECTORY = "minecraft-client";
     private static final long STARTUP_CHECK_MILLIS = 1_500;
 
     private final Path applicationDir;
-    private final Path minecraftDir;
     private final String version;
 
     public MinecraftClientProcessLauncher(Path applicationDir) {
-        this(applicationDir, MinecraftClientInstaller.defaultMinecraftDirectory(),
-                MinecraftServerInstaller.VERSION);
-    }
-
-    MinecraftClientProcessLauncher(Path applicationDir, Path minecraftDir, String version) {
         this.applicationDir = Objects.requireNonNull(applicationDir, "applicationDir")
                 .toAbsolutePath().normalize();
-        this.minecraftDir = Objects.requireNonNull(minecraftDir, "minecraftDir")
-                .toAbsolutePath().normalize();
-        this.version = Objects.requireNonNull(version, "version");
+        this.version = MinecraftServerInstaller.VERSION;
     }
 
     @Override
@@ -50,11 +41,13 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
         if (name.isEmpty()) {
             throw new IOException("Minecraft player name must not be empty");
         }
+        Path clientDirectory = MinecraftClientInstaller.clientDirectory(
+                applicationDir, settings.clientDirectory());
         ProxyConfig proxy = downloadProxy(settings);
-        NbtCompound metadata = MinecraftClientInstaller.ensureInstalled(minecraftDir, version, proxy);
-        Path gameDir = applicationDir.resolve(CLIENT_DIRECTORY).resolve("game");
-        Path nativesDir = applicationDir.resolve(CLIENT_DIRECTORY).resolve("natives").resolve(version);
-        Path logDirectory = applicationDir.resolve(CLIENT_DIRECTORY).resolve("logs");
+        NbtCompound metadata = MinecraftClientInstaller.ensureInstalled(clientDirectory, version, proxy);
+        Path gameDir = clientDirectory.resolve("game");
+        Path nativesDir = clientDirectory.resolve("natives").resolve(version);
+        Path logDirectory = clientDirectory.resolve("logs");
         Files.createDirectories(gameDir);
         Files.createDirectories(logDirectory);
         for (String directory : List.of("java", "jna", "lwjgl", "netty")) {
@@ -65,7 +58,7 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
             throw new IOException("Java 25 executable not found; configure it in Minecraft server settings");
         }
         String address = clientAddress(settings);
-        List<String> command = buildCommand(metadata, minecraftDir, version, gameDir, nativesDir,
+        List<String> command = buildCommand(metadata, clientDirectory, version, gameDir, nativesDir,
                 clientJavaExecutable(javaExecutable), name, address);
         String timestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
                 .format(LocalDateTime.now());

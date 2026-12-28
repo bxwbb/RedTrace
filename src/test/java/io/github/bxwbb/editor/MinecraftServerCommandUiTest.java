@@ -759,9 +759,12 @@ class MinecraftServerCommandUiTest {
         assertTrue(outputText().contains("log: " + tempDir.resolve("client.log")));
         assertEquals(DebugState.PAUSED, session.debugSession().getState());
 
+        MinecraftServerSettings.load(tempDir).withClientDirectory("client-cache").save(tempDir);
         invokeExtendedCommand("minecraft_test_server -j \"Alex_2\"");
         pumpUntil(() -> names.size() == 2);
         assertEquals(List.of("BXWBB", "Alex_2"), names);
+        assertEquals("client-cache", settingsSeen.get(1).clientDirectory(),
+                "启动客户端时应使用当前保存的客户端目录设置");
     }
 
     @Test
