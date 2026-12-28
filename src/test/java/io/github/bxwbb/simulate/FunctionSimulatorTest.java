@@ -16,6 +16,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -207,6 +209,194 @@ class FunctionSimulatorTest {
         assertEquals(List.of("stack=[[1],[[]]]"), run.recorder().data);
         assertEquals(0, run.simulator().getFailedCommandCount());
         assertEquals(3, run.simulator().getExecutedCommandCount());
+    }
+
+    @Test
+    void dataGetStorageReturnsVanillaSizesAndScaledResults() throws IOException {
+        Run run = run("""
+                data modify storage t:d n set value 7
+                data modify storage t:d f set value 2.6d
+                data modify storage t:d s set value "hello"
+                data modify storage t:d zh set value "你好"
+                data modify storage t:d emoji set value "😀"
+                data modify storage t:d c set value {a:1,b:2}
+                data modify storage t:d l set value [1,2,3]
+                data modify storage t:d iarr set value [I;1,2,3]
+                data modify storage t:d barr set value [B;1b,2b]
+                data modify storage t:d larr set value [L;1L,2L,3L,4L]
+                execute store result storage t:o n int 1 run data get storage t:d n
+                execute store result storage t:o f int 1 run data get storage t:d f
+                execute store result storage t:o scaled int 1 run data get storage t:d n 2.5
+                execute store result storage t:o floatScaled int 1 run data get storage t:d f 2.0
+                execute store result storage t:o s int 1 run data get storage t:d s
+                execute store result storage t:o zh int 1 run data get storage t:d zh
+                execute store result storage t:o emoji int 1 run data get storage t:d emoji
+                execute store result storage t:o c int 1 run data get storage t:d c
+                execute store result storage t:o l int 1 run data get storage t:d l
+                execute store result storage t:o iarr int 1 run data get storage t:d iarr
+                execute store result storage t:o barr int 1 run data get storage t:d barr
+                execute store result storage t:o larr int 1 run data get storage t:d larr
+                execute store result storage t:o whole int 1 run data get storage t:d
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        NbtCompound out = root(run, "t:o");
+        assertEquals("7", out.require("n").toSnbt());
+        assertEquals("2", out.require("f").toSnbt(), "2.6d 无缩放时应向下取整");
+        assertEquals("17", out.require("scaled").toSnbt(), "7 × 2.5 向下取整为 17");
+        assertEquals("5", out.require("floatScaled").toSnbt(), "2.6 × 2 向下取整为 5");
+        assertEquals("5", out.require("s").toSnbt(), "字符串返回 UTF-16 长度");
+        assertEquals("2", out.require("zh").toSnbt());
+        assertEquals("2", out.require("emoji").toSnbt(), "emoji 占两个 UTF-16 码元");
+        assertEquals("2", out.require("c").toSnbt(), "复合标签返回键数量");
+        assertEquals("3", out.require("l").toSnbt(), "列表返回元素数量");
+        assertEquals("3", out.require("iarr").toSnbt());
+        assertEquals("2", out.require("barr").toSnbt());
+        assertEquals("4", out.require("larr").toSnbt());
+        assertEquals("1", out.require("whole").toSnbt(), "未指定 path 时 data get 返回 1");
+    }
+
+    @Test
+    void dataGetRejectsMultipleTagsAndNonNumericScale() throws IOException {
+        Run run = run("""
+                data modify storage t:d s set value "hello"
+                data modify storage t:d l set value [1,2,3]
+                data get storage t:d s 2.5
+                data get storage t:d l[]
+                data get storage t:d l[] 2.5
+                execute store result storage t:o stringResult int 1 run data get storage t:d s 2.5
+                execute store result storage t:o multiResult int 1 run data get storage t:d l[] 2.5
+                """);
+
+        assertEquals(5, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(0).contains("scale 只能用于单个数值标签"),
+                run.recorder().errors.get(0));
+        assertTrue(run.recorder().errors.get(1).contains("必须恰好选中一个标签"),
+                run.recorder().errors.get(1));
+        assertTrue(run.recorder().errors.get(2).contains("必须恰好选中一个标签"),
+                run.recorder().errors.get(2));
+        assertTrue(run.recorder().data.isEmpty(), "失败的 data get 不应输出任何数据行");
+        assertEquals("0", root(run, "t:o").require("stringResult").toSnbt(),
+                "非数值加 scale 的失败结果应作为 0 写入 execute store result");
+        assertEquals("0", root(run, "t:o").require("multiResult").toSnbt(),
+                "路径多选的失败结果应作为 0 写入 execute store result");
+    }
+
+    @Test
+    void dataGetEntitySupportsSelectorsUuidNamesAndScale() throws IOException {
+        Path pack = tempDir.resolve("data-get-entity-pack");
+        Path main = writeFunction(pack, "demo:main", """
+                execute store result storage t:o self int 1 run data get entity @s Health
+                execute store result storage t:o offlineName int 1 run data get entity Alice Health
+                execute store result storage t:o customName int 1 run data get entity Piggy Health
+                execute store result storage t:o quotedName int 1 run data get entity "Piggy" Health
+                execute store result storage t:o selector int 1 run data get entity @e[type=pig,limit=1] Health
+                execute store result storage t:o uuid int 1 run data get entity 00000005-0000-0006-0000-000700000008 Health 2.5
+                execute store result storage t:o whole int 1 run data get entity @e[type=pig,limit=1]
+                execute store result storage t:o tags int 1 run data get entity Piggy Tags
+                data get entity @e
+                data get entity Nobody
+                """);
+        UUID offline = UUID.nameUUIDFromBytes(
+                ("OfflinePlayer:Alice").getBytes(StandardCharsets.UTF_8));
+        long most = offline.getMostSignificantBits();
+        long least = offline.getLeastSignificantBits();
+        String player = "{id:\"minecraft:player\",Health:6.0f,UUID:[I;"
+                + (int) (most >>> 32) + "," + (int) most + ","
+                + (int) (least >>> 32) + "," + (int) least + "]}";
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity(player),
+                entity("{id:\"minecraft:pig\",CustomName:\"Piggy\",Health:7.0f,"
+                        + "UUID:[I;5,6,7,8],Tags:[\"a\",\"b\"]}")));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, main, pack, recorder, SimulationOptions.defaults());
+
+        simulator.run();
+
+        NbtCompound out = assertInstanceOf(NbtCompound.class, context.storage().findRoot("t:o"));
+        assertEquals("6", out.require("self").toSnbt());
+        assertEquals("6", out.require("offlineName").toSnbt(), "离线玩家名应能解析到对应 UUID");
+        assertEquals("7", out.require("customName").toSnbt());
+        assertEquals("7", out.require("quotedName").toSnbt());
+        assertEquals("7", out.require("selector").toSnbt());
+        assertEquals("17", out.require("uuid").toSnbt());
+        assertEquals("1", out.require("whole").toSnbt());
+        assertEquals("2", out.require("tags").toSnbt());
+        assertEquals(2, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("恰好一个实体")),
+                recorder.errors.toString());
+        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("没有找到实体")),
+                recorder.errors.toString());
+    }
+
+    @Test
+    void dataGetBlockReadsReferencedBlockNbtAndMissingBlockEntityFails() throws IOException {
+        Path pack = tempDir.resolve("data-get-block-pack");
+        Path main = writeFunction(pack, "demo:main", """
+                execute store result storage t:o count int 1 run data get block 0 70 0 Items[0].count
+                execute store result storage t:o scaled int 1 run data get block 0 70 0 Items[0].count 2.5
+                execute store result storage t:o whole int 1 run data get block 0 70 0
+                execute store result storage t:o name int 1 run data get block 0 70 0 CustomName
+                data get block 1 70 0
+                """);
+        MinecraftContext context = new MinecraftContext();
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 70, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.PRESENT,
+                entity("{id:\"minecraft:chest\",CustomName:\"Chest\","
+                        + "Items:[{Slot:0b,id:\"minecraft:stone\",count:5b}]}")));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 1, 70, 0, "minecraft:stone",
+                null, Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, main, pack, recorder, SimulationOptions.defaults());
+
+        simulator.run();
+
+        NbtCompound out = assertInstanceOf(NbtCompound.class, context.storage().findRoot("t:o"));
+        assertEquals("5", out.require("count").toSnbt());
+        assertEquals("12", out.require("scaled").toSnbt());
+        assertEquals("1", out.require("whole").toSnbt());
+        assertEquals("5", out.require("name").toSnbt());
+        assertEquals(1, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertTrue(recorder.errors.getFirst().contains("不是方块实体"),
+                recorder.errors.getFirst());
+    }
+
+    @Test
+    void dataGetBlockFallsBackToServerAndCachesBlockEntityNbt() throws IOException {
+        int[] loads = new int[1];
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+            }
+
+            @Override
+            public Optional<ReferencedBlock> loadBlockEntity(String dimension, int x, int y, int z) {
+                loads[0]++;
+                if (x != 5 || y != 6 || z != 7) {
+                    return Optional.empty();
+                }
+                return Optional.of(new ReferencedBlock(dimension, x, y, z, null, null, Map.of(),
+                        ReferencedBlock.BlockEntityState.PRESENT,
+                        entity("{id:\"minecraft:chest\",n:7}")));
+            }
+        };
+
+        Run run = run("""
+                execute store result storage t:o n int 1 run data get block 5 6 7 n
+                execute store result storage t:o whole int 1 run data get block 5 6 7
+                """, SimulationOptions.defaults(), mirror);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals("7", root(run, "t:o").require("n").toSnbt());
+        assertEquals("1", root(run, "t:o").require("whole").toSnbt());
+        assertEquals(1, loads[0], "同一坐标读取后应缓存方块实体 NBT");
+        ReferencedBlock cached = run.context().block("minecraft:overworld", 5, 6, 7);
+        assertNotNull(cached);
+        assertEquals(ReferencedBlock.BlockEntityState.PRESENT, cached.blockEntityState());
+        assertEquals("7", cached.nbt().require("n").toSnbt());
     }
 
     @Test

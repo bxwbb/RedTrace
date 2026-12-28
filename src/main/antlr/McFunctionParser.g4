@@ -64,6 +64,8 @@ command
 com_data
     : COM_DATA CH_REMOVE CH_STORAGE resourceLocation nbt_expr
     | COM_DATA CH_GET    CH_STORAGE resourceLocation (nbt_expr NUMBER?)?
+    | COM_DATA CH_GET    KW_BLOCK position (nbt_expr NUMBER?)?
+    | COM_DATA CH_GET    KW_ENTITY entityTarget (nbt_expr NUMBER?)?
     | COM_DATA CH_MERGE  CH_STORAGE resourceLocation snbt
     | COM_DATA CH_MODIFY CH_STORAGE resourceLocation nbt_expr dataAction
     ;
@@ -168,6 +170,14 @@ execPart
 
 targetSelector
     : SELECTOR
+    ;
+
+// data get entity 的目标：选择器、玩家名/UUID，或带引号的名称。
+entityTarget
+    : SELECTOR
+    | STRING
+    | NUMBER
+    | name
     ;
 
 position

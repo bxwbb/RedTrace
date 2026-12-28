@@ -23,6 +23,7 @@ import io.github.bxwbb.storage.NbtPath;
 import io.github.bxwbb.storage.NbtScalar;
 import io.github.bxwbb.storage.NbtShort;
 import io.github.bxwbb.storage.NbtString;
+import io.github.bxwbb.storage.NbtStrings;
 import io.github.bxwbb.storage.NbtTag;
 import io.github.bxwbb.storage.NbtMatcher;
 import org.antlr.v4.runtime.tree.TerminalNode;
@@ -31,6 +32,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -1678,42 +1680,11 @@ public final class FunctionSimulator {
     }
 
     private CommandResult executeData(McFunctionParser.Com_dataContext data, CommandCall call) {
-        String storageId = data.resourceLocation().getText();
-
         if (data.CH_GET() != null) {
-            NbtCompound root = context.storage().findRoot(storageId);
-            if (root == null) {
-                throw new CommandExecutionException("storage " + storageId + " 不存在");
-            }
-            if (data.nbt_expr() == null) {
-                listener.onData(storageId, root.copy(), call.location());
-                return CommandResult.success(1);
-            }
-            NbtPath path = NbtPath.parse(data.nbt_expr().getText());
-            List<NbtTag> values = path.get(root);
-            if (values.isEmpty()) {
-                throw new CommandExecutionException(
-                        "storage " + storageId + " 中不存在路径 " + path.describe());
-            }
-            for (NbtTag value : values) {
-                listener.onData(path.describe(), value, call.location());
-            }
-            if (data.NUMBER() != null) {
-                if (values.size() != 1 || !(values.getFirst() instanceof NbtScalar scalar)
-                        || scalar instanceof NbtString) {
-                    throw new CommandExecutionException("data get 带 scale 时路径必须恰好选中一个数字标签");
-                }
-                double scaled = scalar.asDouble() * parseScale(data.NUMBER().getText());
-                if (!Double.isFinite(scaled)) throw new CommandExecutionException("data get 的缩放结果不是有限数");
-                int result = (int) Math.floor(scaled);
-                if (scaled >= Integer.MAX_VALUE) result = Integer.MAX_VALUE;
-                else if (scaled <= Integer.MIN_VALUE) result = Integer.MIN_VALUE;
-                return CommandResult.success(result);
-            }
-            return CommandResult.success(values.size() == 1
-                    ? numericResult(values.getFirst())
-                    : values.size());
+            return executeDataGet(data, call);
         }
+
+        String storageId = data.resourceLocation().getText();
 
         if (data.CH_MERGE() != null) {
             NbtTag value = SnbtParser.build(data.snbt());
@@ -1783,6 +1754,192 @@ public final class FunctionSimulator {
         }
 
         throw new CommandExecutionException("不支持的 data 子命令");
+    }
+
+    /** data get 的公共入口：支持 block、entity 和 storage 三种目标。 */
+    private CommandResult executeDataGet(McFunctionParser.Com_dataContext data, CommandCall call) {
+        if (data.KW_BLOCK() != null) {
+            return executeDataGetBlock(data, call);
+        }
+        if (data.KW_ENTITY() != null) {
+            return executeDataGetEntity(data, call);
+        }
+        String storageId = data.resourceLocation().getText();
+        NbtCompound root = context.storage().findRoot(storageId);
+        if (root == null) {
+            throw new CommandExecutionException("storage " + storageId + " 不存在");
+        }
+        return publishDataGet(root, storageId, data, call);
+    }
+
+    private CommandResult executeDataGetEntity(McFunctionParser.Com_dataContext data, CommandCall call) {
+        NbtCompound entity = resolveDataGetEntity(data.entityTarget());
+        return publishDataGet(entity, "entity " + data.entityTarget().getText(), data, call);
+    }
+
+    private CommandResult executeDataGetBlock(McFunctionParser.Com_dataContext data, CommandCall call) {
+        int[] position = resolveBlockPosition(data.position());
+        String dimension = source.dimension();
+        ReferencedBlock block = context.block(dimension, position[0], position[1], position[2]);
+        if (block == null) {
+            block = new ReferencedBlock(dimension, position[0], position[1], position[2],
+                    null, null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null);
+            context.putBlock(block);
+        }
+        if (block.blockEntityState() == ReferencedBlock.BlockEntityState.UNKNOWN) {
+            try {
+                Optional<ReferencedBlock> loaded = serverCommandMirror.loadBlockEntity(
+                        block.dimension(), block.x(), block.y(), block.z());
+                if (loaded.isPresent()) {
+                    ReferencedBlock fetched = loaded.get();
+                    block = new ReferencedBlock(block.dimension(), block.x(), block.y(), block.z(),
+                            block.type(), block.states(), block.typeChecks(),
+                            fetched.blockEntityState(), fetched.nbt());
+                    context.putBlock(block);
+                }
+            } catch (IOException exception) {
+                throw new CommandExecutionException(EditorLocalization.t(
+                        "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+            }
+        }
+        String coordinates = position[0] + " " + position[1] + " " + position[2];
+        if (block.blockEntityState() == ReferencedBlock.BlockEntityState.ABSENT) {
+            throw new CommandExecutionException("方块 " + coordinates + " 不是方块实体");
+        }
+        if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT
+                || block.nbt() == null) {
+            throw new CommandExecutionException("无法读取方块 " + coordinates + " 的方块实体 NBT");
+        }
+        return publishDataGet(block.nbt(), "block " + coordinates, data, call);
+    }
+
+    /**
+     * 读取目标中的一个（且只能是一个）NBT 标签并返回 Java 版命令结果。
+     * 没有 path 时结果为 1；有 path 时数值向下取整、字符串取 UTF-16 长度、
+     * 复合标签/列表/数组取元素数量。scale 只接受数值标签，非数值直接失败。
+     */
+    private CommandResult publishDataGet(NbtCompound root, String targetLabel,
+                                         McFunctionParser.Com_dataContext data, CommandCall call) {
+        if (data.nbt_expr() == null) {
+            listener.onData(targetLabel, root.copy(), call.location());
+            return CommandResult.success(1);
+        }
+        NbtPath path = NbtPath.parse(data.nbt_expr().getText());
+        List<NbtTag> values = path.get(root);
+        if (values.isEmpty()) {
+            throw new CommandExecutionException("data get 找不到路径 " + path.describe()
+                    + "（" + targetLabel + "）");
+        }
+        if (values.size() != 1) {
+            throw new CommandExecutionException("data get 的路径 " + path.describe()
+                    + " 必须恰好选中一个标签，实际选中 " + values.size() + " 个");
+        }
+        NbtTag value = values.getFirst();
+        if (data.NUMBER() != null) {
+            if (!(value instanceof NbtScalar scalar) || scalar instanceof NbtString) {
+                throw new CommandExecutionException("data get 的 scale 只能用于单个数值标签："
+                        + path.describe());
+            }
+            double scaled = scalar.asDouble() * parseScale(data.NUMBER().getText());
+            if (!Double.isFinite(scaled)) {
+                throw new CommandExecutionException("data get 的缩放结果不是有限数");
+            }
+            listener.onData(path.describe(), value.copy(), call.location());
+            return CommandResult.success(floorToInt(scaled));
+        }
+        int result = dataGetResult(value);
+        listener.onData(path.describe(), value.copy(), call.location());
+        return CommandResult.success(result);
+    }
+
+    private NbtCompound resolveDataGetEntity(McFunctionParser.EntityTargetContext target) {
+        String raw = target.getText();
+        if (TargetSelector.isSelector(raw)) {
+            List<TargetSelector.Target> targets = TargetSelector.select(raw, context.entityData(), source,
+                    this::resolveEntityTypeTag);
+            if (targets.isEmpty()) {
+                throw new CommandExecutionException("没有找到实体：" + raw);
+            }
+            if (targets.size() != 1) {
+                throw new CommandExecutionException("data get entity 需要恰好一个实体，目标选择器匹配了 "
+                        + targets.size() + " 个：" + raw);
+            }
+            return targets.getFirst().entity();
+        }
+        String name = raw;
+        if (target.STRING() != null) {
+            try {
+                name = NbtStrings.unquote(raw);
+            } catch (RuntimeException exception) {
+                throw new CommandExecutionException("data get entity 的目标字符串无效：" + raw);
+            }
+        }
+        List<NbtCompound> entities = context.entityData();
+        UUID uuid = parseUuid(name);
+        if (uuid != null) {
+            NbtCompound found = findEntityByUuid(entities, uuid);
+            if (found != null) return found;
+        }
+        UUID offline = offlinePlayerUuid(name);
+        if (offline != null) {
+            NbtCompound found = findEntityByUuid(entities, offline);
+            if (found != null) return found;
+        }
+        List<NbtCompound> named = new ArrayList<>();
+        for (NbtCompound entity : entities) {
+            if (entityMatchesName(entity, name)) {
+                named.add(entity);
+            }
+        }
+        if (named.size() == 1) return named.getFirst();
+        if (named.size() > 1) {
+            throw new CommandExecutionException("data get entity 目标名称不唯一：" + raw);
+        }
+        throw new CommandExecutionException("没有找到实体：" + raw);
+    }
+
+    private static UUID parseUuid(String raw) {
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
+    private static NbtCompound findEntityByUuid(List<NbtCompound> entities, UUID uuid) {
+        for (NbtCompound entity : entities) {
+            UUID candidate = entityUuid(entity);
+            if (uuid.equals(candidate)) return entity;
+        }
+        return null;
+    }
+
+    private static boolean entityMatchesName(NbtCompound entity, String name) {
+        if (entity.get("name") instanceof NbtString value && value.value().equals(name)) {
+            return true;
+        }
+        if (!(entity.get("CustomName") instanceof NbtString custom)) {
+            return false;
+        }
+        String value = custom.value();
+        if (value.equals(name)) return true;
+        if (value.length() >= 2 && (value.charAt(0) == '"' || value.charAt(0) == '\'')
+                && value.charAt(value.length() - 1) == value.charAt(0)) {
+            try {
+                return NbtStrings.unquote(value).equals(name);
+            } catch (RuntimeException ignored) {
+                // 非法 JSON 文本组件按原始字符串比较。
+            }
+        }
+        return false;
+    }
+
+    private static UUID offlinePlayerUuid(String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_]{3,16}")) {
+            return null;
+        }
+        return UUID.nameUUIDFromBytes(("OfflinePlayer:" + name)
+                .getBytes(StandardCharsets.UTF_8));
     }
 
     private NbtTag resolveDataSource(McFunctionParser.DataSourceContext source) {
@@ -3019,10 +3176,10 @@ public final class FunctionSimulator {
         try {
             scale = Double.parseDouble(body);
         } catch (NumberFormatException exception) {
-            throw new CommandExecutionException("execute store 的缩放值无效：" + raw);
+            throw new CommandExecutionException("缩放值无效：" + raw);
         }
         if (!Double.isFinite(scale)) {
-            throw new CommandExecutionException("execute store 的缩放值必须是有限数：" + raw);
+            throw new CommandExecutionException("缩放值必须是有限数：" + raw);
         }
         return scale;
     }
@@ -3056,15 +3213,32 @@ public final class FunctionSimulator {
         }
     }
 
-    private static int numericResult(NbtTag tag) {
-        if (!(tag instanceof NbtScalar scalar) || scalar instanceof NbtString) {
-            return 1;
+    /**
+     * data get 无 scale 时的命令结果：数值标签向下取整，字符串返回 UTF-16 长度，
+     * 复合标签、列表和类型数组返回元素数量。
+     */
+    private static int dataGetResult(NbtTag tag) {
+        if (tag instanceof NbtScalar scalar && !(scalar instanceof NbtString)) {
+            double numeric = scalar.asDouble();
+            return Double.isFinite(numeric) ? floorToInt(numeric) : 1;
         }
-        double numeric = scalar.asDouble();
-        if (!Double.isFinite(numeric)) {
-            return 1;
+        if (tag instanceof NbtString string) {
+            return string.value().length();
         }
-        double floored = Math.floor(numeric);
+        if (tag instanceof NbtCompound compound) {
+            return compound.size();
+        }
+        if (tag instanceof NbtList list) {
+            return list.size();
+        }
+        if (tag instanceof NbtArray array) {
+            return array.size();
+        }
+        return 1;
+    }
+
+    private static int floorToInt(double value) {
+        double floored = Math.floor(value);
         if (floored >= Integer.MAX_VALUE) {
             return Integer.MAX_VALUE;
         }
