@@ -3488,6 +3488,7 @@ public final class EmacsSession {
                 window.leftColumn = 0;
                 debugHighlightWindow = window;
                 debugHighlightLine = targetLine;
+                showDebugBranchExecuteTraces(sourceFile, targetLine);
                 rebuildDebugStorageTree();
                 ensureCursorVisible(window);
             }
@@ -3500,6 +3501,23 @@ public final class EmacsSession {
             debugBranchCallPromptActive = true;
             message = branchCallPromptMessage(info.branchCall());
         }
+    }
+
+    /** 函数调用分支暂停时显示 execute 当前的执行树；其他暂停不显示。 */
+    private void showDebugBranchExecuteTraces(Path sourceFile, int lineIndex) {
+        if (debugSession == null || sourceFile == null) {
+            return;
+        }
+        List<ExecuteTrace> traces = debugSession.getCurrentExecuteBranchTraces();
+        if (traces.isEmpty()) {
+            return;
+        }
+        SourceLineKey key = new SourceLineKey(sourceFile, lineIndex);
+        // 分支暂停发生在 execute 命令完成之前，旧的摘要和变更属于之前同行的命令，不能沿用。
+        debugLineSummaries.remove(key);
+        debugLineStorageMutations.remove(key);
+        debugLineExecuteTraces.put(key, traces);
+        debugTraceFiles.add(sourceFile);
     }
 
     private String branchCallPromptMessage(ExecuteBranchCall call) {

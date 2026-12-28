@@ -28,6 +28,15 @@ public interface SimulationListener {
     default void beforeExecuteBranch(ExecuteBranchCall call) {
     }
 
+    /**
+     * 带当前 execute 执行树快照的版本；快照包含已完成分支的执行结果和当前等待选择的分支。
+     * 默认退化为旧回调。
+     */
+    default void beforeExecuteBranch(ExecuteBranchCall call,
+                                     java.util.List<ExecuteTrace> traces) {
+        beforeExecuteBranch(call);
+    }
+
     default void onSay(String message, SourceLocation location) {
     }
 

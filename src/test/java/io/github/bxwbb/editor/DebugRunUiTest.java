@@ -169,6 +169,11 @@ class DebugRunUiTest {
         return -1;
     }
 
+    private static List<String> plainLines(Screen screen) {
+        return java.util.stream.IntStream.range(0, screen.lines().size())
+                .mapToObj(screen::plainLine).toList();
+    }
+
     /** 当前树根行：白色选中且文本为游戏上下文。 */
     private static int treeRootRow(Screen screen) {
         for (int row = 0; row < screen.lines().size() - 1; row++) {
@@ -1711,6 +1716,18 @@ class DebugRunUiTest {
             assertTrue(session.message().contains("00000001"), session.message());
             assertEquals("branch-step-ui.mcfunction", session.buffer().displayName());
             assertEquals(0, session.lineIndex());
+            Screen firstBranchScreen = EmacsRenderer.render(session, 24, 120);
+            assertTrue(firstBranchScreen.plainLine(0).contains("execute as @a run function"),
+                    "分支暂停仍高亮 execute 行：" + firstBranchScreen.plainLine(0));
+            assertTrue(plainLines(firstBranchScreen).stream()
+                            .anyMatch(line -> line.contains("execute 执行中：函数调用分支 1/2")),
+                    "分支 1 询问时应同时显示 execute 执行树：" + plainLines(firstBranchScreen));
+            assertTrue(plainLines(firstBranchScreen).stream()
+                            .anyMatch(line -> line.contains("as 子命令：@a，匹配 2 个实体")),
+                    plainLines(firstBranchScreen).toString());
+            assertTrue(plainLines(firstBranchScreen).stream()
+                            .anyMatch(line -> line.contains("等待选择：i 步入 / s 步进")),
+                    plainLines(firstBranchScreen).toString());
 
             type(session, "i");
             pumpUntil(session, () -> session.debugSession() != null
@@ -1730,6 +1747,13 @@ class DebugRunUiTest {
             assertTrue(session.message().contains("00000005"), session.message());
             assertEquals("branch-step-ui.mcfunction", session.buffer().displayName());
             assertEquals(0, session.lineIndex());
+            Screen secondBranchScreen = EmacsRenderer.render(session, 24, 120);
+            assertTrue(plainLines(secondBranchScreen).stream()
+                            .anyMatch(line -> line.contains("execute 执行中：函数调用分支 2/2")),
+                    "分支 2 询问时应刷新 execute 执行树：" + plainLines(secondBranchScreen));
+            assertTrue(plainLines(secondBranchScreen).stream()
+                            .anyMatch(line -> line.contains("运行命令：function demo:branch/foo")),
+                    "已完成分支应显示真实 run 节点：" + plainLines(secondBranchScreen));
 
             type(session, "s");
             pumpUntil(session, () -> session.debugSession() != null
@@ -1787,6 +1811,11 @@ class DebugRunUiTest {
                     "first function branch prompt after stepping from previous line");
             assertEquals("branch-step-from-previous.mcfunction", session.buffer().displayName());
             assertEquals(1, session.lineIndex());
+            Screen branchScreen = EmacsRenderer.render(session, 24, 120);
+            assertTrue(plainLines(branchScreen).stream()
+                            .anyMatch(line -> line.contains("execute 执行中：函数调用分支 1/2")),
+                    "从上一行步进进入分支模式时也应显示 execute 执行树："
+                            + plainLines(branchScreen));
 
             type(session, "s");
             pumpUntil(session, () -> session.debugSession() != null

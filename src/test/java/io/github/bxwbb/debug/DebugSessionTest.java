@@ -2,6 +2,7 @@ package io.github.bxwbb.debug;
 
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.simulate.CommandResult;
+import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.SimulationLimitException;
 import io.github.bxwbb.simulate.SimulationOptions;
@@ -17,6 +18,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -312,12 +314,23 @@ class DebugSessionTest {
             assertEquals(2, first.branchCall().total());
             assertEquals("00000001-0000-0002-0000-000300000004",
                     first.branchCall().callerLabel());
+            List<ExecuteTrace> firstTree = session.getCurrentExecuteBranchTraces();
+            assertEquals("execute 执行中：函数调用分支 1/2",
+                    firstTree.getFirst().label());
+            List<String> firstLabels = traceLabels(firstTree);
+            assertTrue(firstLabels.contains("as 子命令：@a，匹配 2 个实体"), firstLabels.toString());
+            assertTrue(firstLabels.contains("00000001-0000-0002-0000-000300000004"),
+                    "当前分支暂存树应列出各调用者：" + firstLabels);
+            assertTrue(firstLabels.contains("等待选择：i 步入 / s 步进"),
+                    "当前待选分支应标出等待选择：" + firstLabels);
 
             session.stepInto();
             StopInfo insideFirst = awaitStop(session);
             assertEquals("say branch", insideFirst.command());
             assertEquals(1, insideFirst.depth());
             assertEquals(1, log.ofType(DebugEvent.Chat.class).size());
+            assertTrue(session.getCurrentExecuteBranchTraces().isEmpty(),
+                    "进入被调函数后不再显示 execute 分支树");
 
             session.stepOver();
             StopInfo second = awaitStop(session);
@@ -328,6 +341,14 @@ class DebugSessionTest {
                     second.branchCall().callerLabel());
             assertEquals(1, log.ofType(DebugEvent.Chat.class).size(),
                     "第二个分支在做出选择前不应执行函数");
+            List<ExecuteTrace> secondTree = session.getCurrentExecuteBranchTraces();
+            assertEquals("execute 执行中：函数调用分支 2/2",
+                    secondTree.getFirst().label());
+            List<String> secondLabels = traceLabels(secondTree);
+            assertTrue(secondLabels.contains("运行命令：function demo:foo"),
+                    "第二个分支暂停时应显示第一个分支的真实 run 节点：" + secondLabels);
+            assertTrue(secondLabels.stream().anyMatch(label -> label.startsWith("执行结果：")),
+                    "已完成分支应保留执行结果：" + secondLabels);
 
             session.stepOver();
             StopInfo finished = awaitStop(session);
@@ -744,5 +765,14 @@ class DebugSessionTest {
             }
         }
         return -1;
+    }
+
+    private static List<String> traceLabels(List<ExecuteTrace> traces) {
+        List<String> labels = new ArrayList<>();
+        for (ExecuteTrace trace : traces) {
+            labels.add(trace.label());
+            labels.addAll(traceLabels(trace.children()));
+        }
+        return labels;
     }
 }

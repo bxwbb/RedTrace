@@ -2365,9 +2365,12 @@ public final class FunctionSimulator {
                 try {
                     if (directFunctionCall) {
                         functionBranchIndex++;
+                        List<ExecuteTrace> branchTraces = executeBranchTraceSnapshot(
+                                execute, call, previousTraceNodes, plan, deferredAs,
+                                functionBranchIndex, functionBranchTotal);
                         listener.beforeExecuteBranch(new ExecuteBranchCall(call,
                                 functionBranchIndex, functionBranchTotal,
-                                executeBranchCallerLabel(source)));
+                                executeBranchCallerLabel(source)), branchTraces);
                     }
                     inner = executeCommand(execute.command(), call);
                 } catch (ReturnSignal signal) {
@@ -2417,6 +2420,35 @@ public final class FunctionSimulator {
             return id.value();
         }
         return "[" + index + "]";
+    }
+
+    /**
+     * 在函数分支真正执行前生成 execute 执行树快照：把当前分支持有的待选 run 节点临时加入
+     * 真实跟踪树，解析 as 分支的延迟节点后复制一份给调试界面；随后立即移除待选节点，
+     * 因此最终命令执行树仍只包含真实执行过的分支结果。
+     */
+    private List<ExecuteTrace> executeBranchTraceSnapshot(
+            McFunctionParser.Com_executeContext execute, CommandCall call,
+            List<ExecuteTrace> commandTrace, ExecutePlan plan,
+            List<DeferredAsTrace> deferredAs, int index, int total) {
+        ExecuteTrace pendingRun = new ExecuteTrace("run 子命令", List.of(
+                ExecuteTrace.leaf("待执行命令："
+                        + originalCommandText(call.command(), execute.command())),
+                ExecuteTrace.leaf("等待选择：i 步入 / s 步进")));
+        List<ExecuteTrace> planTrace = plan.traceNodes();
+        int pendingIndex = planTrace.size();
+        planTrace.add(pendingRun);
+        try {
+            resolveDeferredAsTraces(deferredAs);
+            List<ExecuteTrace> children = List.copyOf(commandTrace);
+            if (children.isEmpty()) {
+                return List.of();
+            }
+            return List.of(new ExecuteTrace(
+                    "execute 执行中：函数调用分支 " + index + "/" + total, children));
+        } finally {
+            planTrace.remove(pendingIndex);
+        }
     }
 
     private record ExecutePlan(TargetSelector.Source source, List<StoreOperation> stores,

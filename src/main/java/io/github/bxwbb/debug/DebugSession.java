@@ -69,6 +69,7 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
     private SourceLocation branchStepTarget;
     private CommandCall branchStepRoot;
     private boolean branchStepFinishPending;
+    private List<ExecuteTrace> currentExecuteBranchTraces = List.of();
     private boolean entryPending;
     private StopInfo currentStop;
     private final Deque<PendingStop> pendingPostStops = new ArrayDeque<>();
@@ -1016,10 +1017,16 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
 
     @Override
     public void beforeExecuteBranch(ExecuteBranchCall branchCall) {
+        beforeExecuteBranch(branchCall, List.of());
+    }
+
+    @Override
+    public void beforeExecuteBranch(ExecuteBranchCall branchCall, List<ExecuteTrace> traces) {
         synchronized (lock) {
             if (abortRequested) {
                 throw DebugAbortException.INSTANCE;
             }
+            currentExecuteBranchTraces = traces == null ? List.of() : List.copyOf(traces);
             if (branchStepRoot == null && branchStepTarget != null
                     && branchCall.parentCall().location().equals(branchStepTarget)) {
                 branchStepRoot = branchCall.parentCall();
@@ -1040,6 +1047,17 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
             state = DebugState.PAUSED;
             publishLocked(new DebugEvent.Stopped(this, currentStop));
             waitWhilePausedLocked();
+        }
+    }
+
+    /**
+     * 当前暂停在函数调用分支时，execute 命令此前的真实执行树快照；其他暂停或运行状态下为空。
+     */
+    public List<ExecuteTrace> getCurrentExecuteBranchTraces() {
+        synchronized (lock) {
+            requireReadableLocked();
+            return currentStop != null && currentStop.branchCall() != null
+                    ? currentExecuteBranchTraces : List.of();
         }
     }
 
