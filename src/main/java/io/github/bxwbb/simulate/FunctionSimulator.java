@@ -16,6 +16,7 @@ import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtDouble;
 import io.github.bxwbb.storage.NbtFloat;
 import io.github.bxwbb.storage.NbtInt;
+import io.github.bxwbb.storage.NbtIntArray;
 import io.github.bxwbb.storage.NbtLong;
 import io.github.bxwbb.storage.NbtList;
 import io.github.bxwbb.storage.NbtPath;
@@ -412,7 +413,8 @@ public final class FunctionSimulator {
         }
         CommandResult result = dispatchCommand(command, call);
         if (result.success() && result.error() == null
-                && !isCommandContainer(command)) {
+                && !isCommandContainer(command) && command.com_summon() == null) {
+            // summon 在本地已经通过 execute summon + data 命令在服务端生成并回读实体，不能再次发送原始命令。
             try {
                 serverCommandMirror.mirror(
                         mirroredServerCommand(originalCommandText(call.command(), command)));
@@ -478,6 +480,9 @@ public final class FunctionSimulator {
     }
 
     private CommandResult dispatchCommand(McFunctionParser.CommandContext command, CommandCall call) {
+        if (command.com_summon() != null) {
+            return executeSummon(command.com_summon());
+        }
         if (command.com_say() != null) {
             return executeSay(command.com_say(), call);
         }
@@ -1300,6 +1305,167 @@ public final class FunctionSimulator {
 
     private FormattedText timestamped(FormattedText text) {
         return text.withTimestamp(context.clock().current());
+    }
+
+    /** Java 版 /summon <entity> [<pos>] [<nbt>]：在服务端生成实体，再把最终实体 NBT 写回游戏上下文。 */
+    private CommandResult executeSummon(McFunctionParser.Com_summonContext summon) {
+        String entityType = normalizedEntityType(summon.entityType().getText());
+        double x = source.x();
+        double y = source.y();
+        double z = source.z();
+        if (summon.position() != null) {
+            List<McFunctionParser.CoordinateContext> coordinates = summon.position().coordinate();
+            x = resolveCoordinate(coordinates.get(0), x);
+            y = resolveCoordinate(coordinates.get(1), y);
+            z = resolveCoordinate(coordinates.get(2), z);
+        }
+        NbtCompound nbt = null;
+        String nbtText = null;
+        if (summon.snbt() != null) {
+            NbtTag value = SnbtParser.build(summon.snbt());
+            if (!(value instanceof NbtCompound compound)) {
+                throw new CommandExecutionException("summon 的 NBT 必须是复合标签：" + value.toSnbt());
+            }
+            nbt = compound;
+            nbtText = summon.snbt().getText();
+        }
+        summonEntity(entityType, x, y, z, nbt, nbtText);
+        return CommandResult.success(1);
+    }
+
+    /**
+     * 按约定流程生成实体：执行 `execute positioned <pos> summon <entity> run data get entity @s` 取得初始
+     * NBT 与 UUID；有 NBT 时对 UUID 发送 `data merge entity`，再以 `data get entity <uuid>` 读取最终 NBT。
+     * 没有同步执行通道时退化为本地生成的实体 NBT，供无服务端的普通模拟使用。
+     */
+    private int summonEntity(String entityType, double x, double y, double z,
+                             NbtCompound nbt, String nbtText) {
+        String query = summonServerQuery(entityType, x, y, z);
+        Optional<List<String>> initialFeedback;
+        try {
+            initialFeedback = serverCommandMirror.execute(query);
+        } catch (IOException exception) {
+            throw new CommandExecutionException(EditorLocalization.t(
+                    "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+        }
+        NbtCompound entity;
+        if (initialFeedback.isPresent()) {
+            entity = parseSummonedEntity(initialFeedback.get(), entityType);
+            UUID uuid = entityUuid(entity);
+            if (uuid == null) {
+                throw new CommandExecutionException("服务端返回的新实体缺少 UUID：" + entity.toSnbt());
+            }
+            if (nbt != null) {
+                try {
+                    serverCommandMirror.mirror("data merge entity " + uuid + " " + nbtText);
+                } catch (IOException exception) {
+                    throw new CommandExecutionException(EditorLocalization.t(
+                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+                }
+                Optional<List<String>> finalFeedback;
+                try {
+                    finalFeedback = serverCommandMirror.execute("data get entity " + uuid);
+                } catch (IOException exception) {
+                    throw new CommandExecutionException(EditorLocalization.t(
+                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+                }
+                if (finalFeedback.isEmpty()) {
+                    throw new CommandExecutionException("Minecraft server command execution is unavailable");
+                }
+                entity = parseSummonedEntity(finalFeedback.get(), entityType);
+            }
+        } else {
+            entity = localSummonedEntity(entityType, x, y, z);
+            if (nbt != null) {
+                UUID uuid = entityUuid(entity);
+                entity.merge(nbt.copy());
+                // /data merge 不能改写实体已经生成的 UUID，本地退化路径与真实服务端保持一致。
+                if (uuid != null) entity.put("UUID", uuidIntArray(uuid));
+                entity.put("id", new NbtString(entityType));
+            }
+        }
+        List<NbtCompound> entities = new ArrayList<>(context.entityData());
+        entities.add(entity);
+        context.entities(entities);
+        return entities.size() - 1;
+    }
+
+    private String summonServerQuery(String entityType, double x, double y, double z) {
+        String dimension = ReferencedBlock.normalizeDimension(source.dimension());
+        StringBuilder command = new StringBuilder("execute");
+        if (!ReferencedBlock.DEFAULT_DIMENSION.equals(dimension)) {
+            command.append(" in ").append(dimension);
+        }
+        return command.append(" positioned ").append(coordinateText(x))
+                .append(' ').append(coordinateText(y))
+                .append(' ').append(coordinateText(z))
+                .append(" summon ").append(entityType)
+                .append(" run data get entity @s").toString();
+    }
+
+    private static String normalizedEntityType(String id) {
+        String stripped = id.strip();
+        if (stripped.isEmpty()) {
+            throw new CommandExecutionException("summon 需要实体类型");
+        }
+        return stripped.indexOf(':') < 0 ? "minecraft:" + stripped : stripped;
+    }
+
+    private static NbtCompound parseSummonedEntity(List<String> feedback, String entityType) {
+        for (String line : feedback) {
+            int marker = line.indexOf(ENTITY_DATA_MARKER);
+            if (marker < 0) {
+                continue;
+            }
+            String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
+            NbtTag parsed;
+            try {
+                parsed = SnbtParser.parse(snbt);
+            } catch (RuntimeException exception) {
+                throw new CommandExecutionException("无法解析服务端返回的实体 NBT：" + messageOf(exception));
+            }
+            if (!(parsed instanceof NbtCompound entity)) {
+                throw new CommandExecutionException("服务端返回的新实体 NBT 不是复合标签：" + snbt);
+            }
+            entity.put("id", new NbtString(entityType));
+            return entity;
+        }
+        String detail = feedback == null || feedback.isEmpty()
+                ? "没有收到服务端反馈" : String.join(" | ", feedback);
+        throw new CommandExecutionException("无法从服务端获取新实体的 NBT：" + detail);
+    }
+
+    /** 没有同步服务端执行通道时合成最小实体 NBT：类型、位置、UUID 与基础运动/朝向字段。 */
+    private static NbtCompound localSummonedEntity(String entityType, double x, double y, double z) {
+        NbtCompound entity = new NbtCompound();
+        entity.put("id", new NbtString(entityType));
+        NbtList position = new NbtList();
+        position.addLast(new NbtDouble(x));
+        position.addLast(new NbtDouble(y));
+        position.addLast(new NbtDouble(z));
+        entity.put("Pos", position);
+        NbtList motion = new NbtList();
+        motion.addLast(new NbtDouble(0.0));
+        motion.addLast(new NbtDouble(0.0));
+        motion.addLast(new NbtDouble(0.0));
+        entity.put("Motion", motion);
+        NbtList rotation = new NbtList();
+        rotation.addLast(new NbtFloat(0.0f));
+        rotation.addLast(new NbtFloat(0.0f));
+        entity.put("Rotation", rotation);
+        entity.put("UUID", uuidIntArray(UUID.randomUUID()));
+        return entity;
+    }
+
+    private static NbtIntArray uuidIntArray(UUID uuid) {
+        long most = uuid.getMostSignificantBits();
+        long least = uuid.getLeastSignificantBits();
+        NbtIntArray array = new NbtIntArray();
+        array.addLast(new NbtInt((int) (most >>> 32)));
+        array.addLast(new NbtInt((int) most));
+        array.addLast(new NbtInt((int) (least >>> 32)));
+        array.addLast(new NbtInt((int) least));
+        return array;
     }
 
     /** Java 版 /gamerule <rule> [<value>]：查询或设置当前上下文中的游戏规则值。 */
@@ -2150,6 +2316,17 @@ public final class FunctionSimulator {
                 source = source.withPosition(x, y, z);
                 executePositionOverridden = true;
                 emitExecuteTrace(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+            } else if (part.COM_SUMMON() != null) {
+                String entityType = normalizedEntityType(part.entityType().getText());
+                double x = source.x();
+                double y = source.y();
+                double z = source.z();
+                int entityIndex = summonEntity(entityType, x, y, z, null, null);
+                source = source.withExecutor(entityIndex);
+                UUID uuid = entityUuid(context.entityData().get(entityIndex));
+                emitExecuteTrace(ExecuteTrace.leaf("summon 子命令：" + entityType
+                        + "，位置 " + coordinateText(x) + " " + coordinateText(y)
+                        + " " + coordinateText(z) + "，UUID " + uuid));
             } else {
                 throw new CommandExecutionException("不支持的 execute 子命令：" + part.getText());
             }

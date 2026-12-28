@@ -66,6 +66,50 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsSummonCommandAndExecuteSummonArguments() {
+        String line = "summon minecraft:acacia_boat ~ ~1.5 ~-2"
+                + " {CustomName:'\"Probe\"',NoAI:1b,Tags:[\"summoned\"]}";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "summon", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "minecraft:acacia_boat", 0, McFunctionHighlighter.ENTITY_ID);
+        assertStyle(styles, line, "~", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "~1.5", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "CustomName", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "'\"Probe\"'", 0, McFunctionHighlighter.STRING);
+        assertStyle(styles, line, "NoAI", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "1b", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "Tags", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "\"summoned\"", 0, McFunctionHighlighter.STRING);
+
+        String execute = "execute positioned ~ ~ ~ summon acacia_boat"
+                + " run data get entity @s";
+        int[] executeStyles = McFunctionHighlighter.highlight(execute);
+        assertStyle(executeStyles, execute, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(executeStyles, execute, "positioned", 0, McFunctionHighlighter.KEYWORD);
+        int firstCoordinate = execute.indexOf("~");
+        assertStyle(executeStyles, execute, "~", firstCoordinate, McFunctionHighlighter.NUMBER);
+        assertStyle(executeStyles, execute, "~", firstCoordinate + 2, McFunctionHighlighter.NUMBER);
+        assertStyle(executeStyles, execute, "~", firstCoordinate + 4, McFunctionHighlighter.NUMBER);
+        assertStyle(executeStyles, execute, "summon", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(executeStyles, execute, "acacia_boat", 0, McFunctionHighlighter.ENTITY_ID);
+        assertStyle(executeStyles, execute, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(executeStyles, execute, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(executeStyles, execute, "@s", 0, McFunctionHighlighter.SELECTOR);
+
+        String nested = "execute run execute positioned ~ ~ ~ summon acacia_boat run say hi";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "summon", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "acacia_boat", 0, McFunctionHighlighter.ENTITY_ID);
+        int nestedCoordinate = nested.lastIndexOf("~ ~ ~");
+        assertStyle(nestedStyles, nested, "~", nestedCoordinate, McFunctionHighlighter.NUMBER);
+
+        String macro = "summon $(entity)";
+        assertStyle(McFunctionHighlighter.highlight(macro), macro, "$(entity)", 0,
+                McFunctionHighlighter.MACRO);
+    }
+
+    @Test
     void highlightsTagCommandSelectorAndSubcommand() {
         String line = "tag @e[tag=farm,type=pig] add farm";
         int[] styles = McFunctionHighlighter.highlight(line);

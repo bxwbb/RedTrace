@@ -231,6 +231,10 @@ public final class CommandInvocationPredictor {
                 double z = resolveCoordinate(coordinates.get(2), source.z());
                 source = source.withPosition(x, y, z);
                 out.add(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+            } else if (part.COM_SUMMON() != null) {
+                out.add(ExecuteTrace.leaf("summon 子命令：" + part.entityType().getText()
+                        + "，需要实际生成实体后才能继续预演"));
+                return Outcome.UNCERTAIN;
             }
         }
         if (execute.command() != null) {

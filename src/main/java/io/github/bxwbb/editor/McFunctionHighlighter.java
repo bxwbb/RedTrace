@@ -23,9 +23,10 @@ final class McFunctionHighlighter {
     static final int TAG_NAME = 12;
     static final int BLOCK_ID = 13;
     static final int BLOCK_STATE = 14;
+    static final int ENTITY_ID = 15;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
-    "scoreboard", "gamerule", "tag");
+    "scoreboard", "gamerule", "tag", "summon");
     private static final Set<String> KEYWORDS = Set.of(
             "modify", "remove", "get", "storage", "append", "prepend", "insert", "set", "merge",
             "from", "value", "compute", "run", "if", "unless", "predicate", "with", "store",
@@ -56,6 +57,7 @@ final class McFunctionHighlighter {
         int index = 0;
         boolean atCommandStart = true;
         boolean inExecute = false;
+        boolean afterRun = false;
         boolean expectFunctionName = false;
         boolean expectConditionKeyword = false;
         boolean expectGameRuleName = false;
@@ -198,6 +200,13 @@ final class McFunctionHighlighter {
                         continue;
                     }
                 }
+                if (word.equals("summon") && (atCommandStart || (inExecute && !afterRun))) {
+                    Arrays.fill(styles, start, index, COMMAND);
+                    atCommandStart = false;
+                    firstCommand = false;
+                    index = highlightSummonArguments(line, styles, index);
+                    continue;
+                }
                 if (atCommandStart && COMMANDS.contains(word)) {
                     boolean first = firstCommand;
                     firstCommand = false;
@@ -211,6 +220,7 @@ final class McFunctionHighlighter {
                         expectTagTarget = true;
                     } else if (word.equals("execute") || word.equals("return")) {
                         inExecute = true;
+                        afterRun = false;
                     } else if (first && (word.equals("say") || word.equals("tellraw"))) {
                         // say/tellraw 的剩余整行都是消息，其中 # 和关键字不应被当作注释/关键字。
                         if (index < length) {
@@ -222,6 +232,7 @@ final class McFunctionHighlighter {
                 }
                 if (word.equals("run") && inExecute) {
                     atCommandStart = true;
+                    afterRun = true;
                     expectConditionKeyword = false;
                     Arrays.fill(styles, start, index, KEYWORD);
                     continue;
@@ -256,6 +267,9 @@ final class McFunctionHighlighter {
                     }
                 } else if (KEYWORDS.contains(word)) {
                     Arrays.fill(styles, start, index, KEYWORD);
+                    if (word.equals("positioned") && inExecute && !afterRun) {
+                        index = highlightCoordinates(line, styles, index);
+                    }
                 }
                 continue;
             }
@@ -301,6 +315,54 @@ final class McFunctionHighlighter {
                 highlightSnbtTokens(line, styles, nbtStart, nbtEnd);
                 cursor = nbtEnd;
             }
+        }
+        return cursor;
+    }
+
+    /** `summon <entity> [<pos>] [<nbt>]` 与 `execute summon <entity>` 的实体类型、可选坐标和 NBT。 */
+    private static int highlightSummonArguments(String line, int[] styles, int afterCommand) {
+        int cursor = skipSpaces(line, afterCommand);
+        int identifierStart = cursor;
+        int identifierEnd = scanBlockIdentifier(line, identifierStart);
+        if (identifierEnd == identifierStart) {
+            return afterCommand;
+        }
+        boolean macro = scanMacro(line, identifierStart) == identifierEnd;
+        Arrays.fill(styles, identifierStart, identifierEnd, macro ? MACRO : ENTITY_ID);
+        cursor = identifierEnd;
+
+        int coordinatesEnd = highlightCoordinates(line, styles, cursor);
+        if (coordinatesEnd > cursor) {
+            cursor = coordinatesEnd;
+        }
+        int nbtStart = skipSpaces(line, cursor);
+        if (nbtStart < line.length() && line.charAt(nbtStart) == '{') {
+            int nbtEnd = scanMatching(line, nbtStart, '{', '}');
+            if (nbtEnd > nbtStart) {
+                highlightSnbtTokens(line, styles, nbtStart, nbtEnd);
+                cursor = nbtEnd;
+            }
+        }
+        return cursor;
+    }
+
+    /** 扫描连续的三个坐标 token；不足三个时不修改样式并返回 start。 */
+    private static int highlightCoordinates(String line, int[] styles, int start) {
+        int[] starts = new int[3];
+        int[] ends = new int[3];
+        int cursor = start;
+        for (int coordinate = 0; coordinate < 3; coordinate++) {
+            cursor = skipSpaces(line, cursor);
+            int end = scanCoordinate(line, cursor);
+            if (end == cursor) {
+                return start;
+            }
+            starts[coordinate] = cursor;
+            ends[coordinate] = end;
+            cursor = end;
+        }
+        for (int coordinate = 0; coordinate < 3; coordinate++) {
+            Arrays.fill(styles, starts[coordinate], ends[coordinate], NUMBER);
         }
         return cursor;
     }

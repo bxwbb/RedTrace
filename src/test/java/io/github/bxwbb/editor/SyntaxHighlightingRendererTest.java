@@ -22,6 +22,7 @@ class SyntaxHighlightingRendererTest {
     private static final String MACRO = "\u001b[38;2;249;226;175m";
     private static final String BLOCK_ID = "\u001b[38;2;148;226;213m";
     private static final String BLOCK_STATE = "\u001b[1;38;2;137;220;235m";
+    private static final String ENTITY_ID = "\u001b[38;2;245;194;231m";
 
     @TempDir
     Path tempDir;
@@ -173,5 +174,28 @@ class SyntaxHighlightingRendererTest {
         assertTrue(raw.contains(BLOCK_STATE + "level"), raw);
         assertTrue(raw.contains(NUMBER + "0"), raw);
         assertEquals(linePrefix(session, 0) + line, screen.plainLine(0).stripTrailing());
+    }
+
+    @Test
+    void summonCommandRendersEntityAndNbtColors() throws IOException {
+        String line = "execute positioned ~ ~ ~ summon minecraft:acacia_boat run say hi";
+        Path file = write("summon.mcfunction", line + "\n");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(file));
+        Screen screen = EmacsRenderer.render(session, 8, 120);
+        String raw = screen.lines().getFirst();
+
+        assertTrue(raw.contains(COMMAND + "summon"), raw);
+        assertTrue(raw.contains(ENTITY_ID + "minecraft:acacia_boat"), raw);
+        assertTrue(raw.contains(NUMBER + "~"), raw);
+        assertEquals(linePrefix(session, 0) + line, screen.plainLine(0).stripTrailing());
+
+        String nbtLine = "summon acacia_boat {CustomName:'\"Probe\"',NoAI:1b}";
+        Path nbtFile = write("summon-nbt.mcfunction", nbtLine + "\n");
+        EmacsSession nbtSession = new EmacsSession(EditorBuffer.open(nbtFile));
+        String nbtRaw = EmacsRenderer.render(nbtSession, 8, 120).lines().getFirst();
+        assertTrue(nbtRaw.contains(ENTITY_ID + "acacia_boat"), nbtRaw);
+        assertTrue(nbtRaw.contains(BLOCK_STATE + "CustomName"), nbtRaw);
+        assertTrue(nbtRaw.contains(STRING + "'\"Probe\"'"), nbtRaw);
+        assertTrue(nbtRaw.contains(NUMBER + "1b"), nbtRaw);
     }
 }

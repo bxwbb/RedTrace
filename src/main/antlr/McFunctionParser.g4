@@ -47,6 +47,7 @@ command
     | com_tellraw
     | com_title
     | com_tag
+    | com_summon
     | com_gamerule
     | com_function
     | com_execute
@@ -107,6 +108,18 @@ functionArguments
     | snbt
     ;
 
+// ==================== summon ====================
+// summon <entity> [<pos>] [<nbt>]
+com_summon
+    : COM_SUMMON entityType position? snbt?
+    ;
+
+// 实体 ID 允许省略命名空间，例如 acacia_boat 与 minecraft:acacia_boat 等价。
+entityType
+    : resourceLocation
+    | name
+    ;
+
 // ==================== execute ====================
 // execute [子命令…] run <command>，或 execute [子命令…] if|unless <condition>（结尾条件）
 com_execute
@@ -150,6 +163,7 @@ execPart
     | KW_AS targetSelector
     | KW_AT targetSelector
     | KW_POSITIONED position
+    | COM_SUMMON entityType
     ;
 
 targetSelector
@@ -275,7 +289,7 @@ name
     | KW_PREDICATE | KW_FUNCTION | KW_WITH | KW_STORE | KW_TRUE | KW_FALSE
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
-    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | HASH_HOLDER
+    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | COM_SUMMON | HASH_HOLDER
     ;
 
 // ==================== 资源位置 ====================

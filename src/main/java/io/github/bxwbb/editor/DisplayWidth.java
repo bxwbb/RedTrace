@@ -200,6 +200,7 @@ final class DisplayWidth {
             case McFunctionHighlighter.TAG_NAME -> "\u001b[1;38;2;137;220;235m"; // 亮天蓝 #89DCEB
             case McFunctionHighlighter.BLOCK_ID -> "\u001b[38;2;148;226;213m"; // 青绿 #94E2D5
             case McFunctionHighlighter.BLOCK_STATE -> "\u001b[1;38;2;137;220;235m"; // 亮天蓝 #89DCEB
+            case McFunctionHighlighter.ENTITY_ID -> "\u001b[38;2;245;194;231m"; // 粉色 #F5C2E7
             default -> "";
         };
         return "\u001b[0m" + code;
