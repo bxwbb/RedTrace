@@ -31,4 +31,12 @@ public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole 
      * {@link #start(Path, MinecraftServerSettings)} 前调用。
      */
     void setReadyOutputListener(Consumer<MinecraftServerCommandOutput> listener);
+
+    /**
+     * 设置服务端控制台原始输出行监听器（已去除 ANSI 转义）。监听器在输出监视线程调用，
+     * 必须快速返回，不能阻塞等待服务端命令反馈，否则会阻塞输出读取。必须在
+     * {@link #start(Path, MinecraftServerSettings)} 前调用。
+     */
+    default void setOutputListener(Consumer<String> listener) {
+    }
 }

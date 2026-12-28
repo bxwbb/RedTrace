@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class MinecraftServerCommandUiTest {
     private static final String USAGE =
-            "Usage: mts -c \"<command>\" | mts -ue (update_entity) | mts -us (update_scoreboard)";
+            "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard)";
     private static final String ENTITY_QUERY = "execute as @e run data get entity @s";
     private static final String PLAYER_UUID_QUERY = "execute as @a run data get entity @s UUID";
     private static final String PLAYER_ENTITY = """
@@ -329,24 +329,29 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
-    void updateScoreboardCommandRefreshesNonDummyScoresAndLeavesDummyAndVirtualHolders()
+    void updateScoreboardCommandRefreshesAllObjectivesIncludingDummyAndLeavesVirtualHolders()
             throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
         String pigUuid = "00000005-0000-0006-0000-000700000008";
-        String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+        String nonDummyQuery = "scoreboard players get " + pigUuid + " break_spawner";
+        String dummyQuery = "scoreboard players get " + pigUuid + " pts";
         server.executeOutputLinesByCommand.put(ENTITY_QUERY,
                 List.of(entityLine("Pig", PIG_ENTITY)));
-        server.executeOutputLinesByCommand.put(scoreQuery,
+        server.executeOutputLinesByCommand.put(nonDummyQuery,
                 List.of("Pig has 42 [break_spawner]"));
+        server.executeOutputLinesByCommand.put(dummyQuery,
+                List.of("Pig has 9 [pts]"));
         session = session(write("update-scoreboard.mcfunction", """
                 scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
                 scoreboard objectives add pts dummy
                 scoreboard players set Virtual break_spawner 7
+                scoreboard players set Virtual pts 5
                 say paused
                 say after
                 """), server);
 
+        press(session, 'n');
         press(session, 'n');
         press(session, 'n');
         press(session, 'n');
@@ -356,17 +361,19 @@ class MinecraftServerCommandUiTest {
         press(session, 'c', 'r');
         pumpUntil(() -> session.debugSession() != null
                 && session.debugSession().getState() == DebugState.PAUSED
-                && session.lineIndex() == 3);
+                && session.lineIndex() == 4);
 
         invokeExtendedCommand("mts -us");
         pumpUntil(() -> session.message()
-                .equals("Refreshed Minecraft server scoreboard: 1 entities, 1 objectives, 1 scores"));
+                .equals("Refreshed Minecraft server scoreboard: 1 entities, 2 objectives, 2 scores"));
 
-        assertEquals(List.of(ENTITY_QUERY, scoreQuery), server.executedCommands);
-        assertFalse(server.executedCommands.stream().anyMatch(command -> command.endsWith(" pts")));
+        assertEquals(List.of(ENTITY_QUERY, nonDummyQuery, dummyQuery),
+                server.executedCommands);
         GameContext loaded = session.gameContextSnapshot();
         assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
+        assertEquals(Integer.valueOf(9), loaded.scoreboard().get(pigUuid, "pts"));
         assertEquals(Integer.valueOf(7), loaded.scoreboard().get("Virtual", "break_spawner"));
+        assertEquals(Integer.valueOf(5), loaded.scoreboard().get("Virtual", "pts"));
         assertEquals(DebugState.PAUSED, session.debugSession().getState());
 
         server.executeError = "server offline";
@@ -376,27 +383,130 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
-    void updateScoreboardWithoutNonDummyObjectivesOnlyReportsNothingToUpdate() throws Exception {
+    void updateScoreboardWithoutObjectivesOnlyReportsNothingToUpdate() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
-        session = session(write("update-scoreboard-empty.mcfunction", """
-                scoreboard objectives add pts dummy
-                say paused
-                """), server);
-        press(session, 'n');
+        session = session(write("update-scoreboard-empty.mcfunction", "say paused\n"), server);
         session.handleKey(KeyEvent.ctrl('x'));
         session.handleKey(KeyEvent.character(' '));
         press(session, 'c', 'd');
         press(session, 'c', 'r');
         pumpUntil(() -> session.debugSession() != null
                 && session.debugSession().getState() == DebugState.PAUSED
-                && session.lineIndex() == 1);
+                && session.lineIndex() == 0);
 
         invokeExtendedCommand("mts -us");
 
-        assertEquals("No non-dummy scoreboard objectives to update", session.message());
+        assertEquals("No scoreboard objectives to update", session.message());
         assertTrue(server.executedCommands.isEmpty());
         assertEquals(DebugState.PAUSED, session.debugSession().getState());
+    }
+
+    @Test
+    void updateAllRefreshesEntitiesAndAllScoreboardObjectives() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String nonDummyQuery = "scoreboard players get " + pigUuid + " break_spawner";
+        String dummyQuery = "scoreboard players get " + pigUuid + " pts";
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        server.executeOutputLinesByCommand.put(nonDummyQuery,
+                List.of("Pig has 42 [break_spawner]"));
+        server.executeOutputLinesByCommand.put(dummyQuery,
+                List.of("Pig has 9 [pts]"));
+        session = session(write("update-all.mcfunction", "say paused\n"), server);
+        GameContext context = GameContext.blank();
+        context.scoreboard().addObjective("break_spawner", "minecraft.mined:minecraft.spawner");
+        context.scoreboard().addObjective("pts", "dummy");
+        session.loadGameContext(context);
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 0);
+
+        invokeExtendedCommand("mts -u");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed all Minecraft server state: 1 entities, 2 objectives, 2 scores"));
+
+        assertEquals(List.of(ENTITY_QUERY, nonDummyQuery, dummyQuery),
+                server.executedCommands);
+        GameContext loaded = session.gameContextSnapshot();
+        assertEquals(List.of("minecraft:pig"), entityIds(loaded));
+        assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
+        assertEquals(Integer.valueOf(9), loaded.scoreboard().get(pigUuid, "pts"));
+        assertEquals(DebugState.PAUSED, session.debugSession().getState());
+    }
+
+    @Test
+    void playerJoinAutomaticallyRefreshesEntitiesAndAllScoreboardObjectives() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String nonDummyQuery = "scoreboard players get " + pigUuid + " break_spawner";
+        String dummyQuery = "scoreboard players get " + pigUuid + " pts";
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        server.executeOutputLinesByCommand.put(nonDummyQuery,
+                List.of("Pig has 42 [break_spawner]"));
+        server.executeOutputLinesByCommand.put(dummyQuery,
+                List.of("Pig has 9 [pts]"));
+        session = session(write("player-join-update.mcfunction", "say paused\n"), server);
+        GameContext context = GameContext.blank();
+        context.scoreboard().addObjective("break_spawner", "minecraft.mined:minecraft.spawner");
+        context.scoreboard().addObjective("pts", "dummy");
+        session.loadGameContext(context);
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 0);
+
+        server.emitOutputLine("[12:00:00] [Server thread/INFO]: Steve joined the game");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed all Minecraft server state: 1 entities, 2 objectives, 2 scores"));
+
+        assertEquals(List.of(ENTITY_QUERY, nonDummyQuery, dummyQuery),
+                server.executedCommands);
+        GameContext loaded = session.gameContextSnapshot();
+        assertEquals(List.of("minecraft:pig"), entityIds(loaded));
+        assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
+        assertEquals(Integer.valueOf(9), loaded.scoreboard().get(pigUuid, "pts"));
+        assertEquals(DebugState.PAUSED, session.debugSession().getState());
+        assertTrue(EmacsSession.isMinecraftPlayerJoinLine(
+                "[12:00:00] [Server thread/INFO]: Steve joined the game"));
+        assertFalse(EmacsSession.isMinecraftPlayerJoinLine(
+                "[12:00:01] [Server thread/INFO]: <Steve> joined the game"));
+        assertFalse(EmacsSession.isMinecraftPlayerJoinLine(
+                "[12:00:02] [Server thread/INFO]: [Server] joined the game"));
+    }
+
+    @Test
+    void updateAllWithoutObjectivesStillRefreshesEntities() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("update-all-no-objectives.mcfunction", "say paused\n"), server);
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 0);
+
+        invokeExtendedCommand("mts -u");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed all Minecraft server state: 1 entities, 0 objectives, 0 scores"));
+
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()));
     }
 
     @Test
@@ -516,6 +626,7 @@ class MinecraftServerCommandUiTest {
                 "mts -c \"\"",
                 "mts -c \"   \"",
                 "mts -c \"say \\\"",
+                "mts -u extra",
                 "mts -ue extra",
                 "mts -us extra",
                 "mts -x");
@@ -536,6 +647,8 @@ class MinecraftServerCommandUiTest {
 
         invokeExtendedCommand("mts -c \"tick freeze\"");
         assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        invokeExtendedCommand("mts -u");
+        assertEquals("Minecraft server commands are only available in debug mode", session.message());
         invokeExtendedCommand("mts -ue");
         assertEquals("Minecraft server commands are only available in debug mode", session.message());
         invokeExtendedCommand("mts -us");
@@ -544,6 +657,8 @@ class MinecraftServerCommandUiTest {
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
 
         press(session, 'c', 'd');
+        invokeExtendedCommand("mts -u");
+        assertEquals("Start a debug run before using Minecraft server commands", session.message());
         invokeExtendedCommand("mts -ue");
         assertEquals("Start a debug run before using Minecraft server commands", session.message());
         invokeExtendedCommand("mts -us");
@@ -553,6 +668,8 @@ class MinecraftServerCommandUiTest {
         press(session, 'c', 'r');
         assertEquals(MinecraftServerStatus.STARTING, server.status());
         invokeExtendedCommand("mts -c \"tick freeze\"");
+        assertEquals("Minecraft server is still starting", session.message());
+        invokeExtendedCommand("mts -u");
         assertEquals("Minecraft server is still starting", session.message());
         invokeExtendedCommand("mts -ue");
         assertEquals("Minecraft server is still starting", session.message());

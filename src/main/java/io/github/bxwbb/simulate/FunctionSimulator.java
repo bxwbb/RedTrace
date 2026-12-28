@@ -303,6 +303,7 @@ public final class FunctionSimulator {
                 CommandResult result;
                 ReturnSignal returned = null;
                 try {
+                    syncExternalStateBeforeCommand();
                     if (ScoreboardReadDetector.readsScoreboard(line.command())) {
                         syncScoreboardBeforeCommand();
                     }
@@ -341,6 +342,15 @@ public final class FunctionSimulator {
     private void syncScoreboardBeforeCommand() {
         try {
             serverCommandMirror.syncBeforeCommand(context);
+        } catch (IOException exception) {
+            throw new CommandExecutionException(EditorLocalization.t(
+                    "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+        }
+    }
+
+    private void syncExternalStateBeforeCommand() {
+        try {
+            serverCommandMirror.syncAtCommandBoundary(context);
         } catch (IOException exception) {
             throw new CommandExecutionException(EditorLocalization.t(
                     "Failed to sync game state from Minecraft server: %s", messageOf(exception)));

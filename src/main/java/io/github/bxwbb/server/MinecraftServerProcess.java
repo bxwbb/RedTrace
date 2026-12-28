@@ -45,6 +45,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     private final ProcessLauncher launcher;
     private List<String> readyCommands;
     private volatile Consumer<MinecraftServerCommandOutput> readyOutputListener = ignored -> { };
+    private volatile Consumer<String> outputListener = ignored -> { };
     private final long stopWaitMillis;
     private final long killWaitMillis;
     private final Object lock = new Object();
@@ -181,6 +182,11 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         readyOutputListener = listener == null ? ignored -> { } : listener;
     }
 
+    @Override
+    public void setOutputListener(Consumer<String> listener) {
+        outputListener = listener == null ? ignored -> { } : listener;
+    }
+
     private static String resolveJava(String configuredJava) throws IOException {
         String executable = MinecraftServerJava.configuredOrDetected(configuredJava);
         if (executable == null || executable.isBlank()) {
@@ -225,6 +231,13 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                             "RedTrace-Minecraft-ready-commands");
                     readyWorker.setDaemon(true);
                     readyWorker.start();
+                }
+                if (!cleaned.isEmpty()) {
+                    try {
+                        outputListener.accept(cleaned);
+                    } catch (RuntimeException ignored) {
+                        // 输出监听器失败不能影响服务端输出读取与生命周期状态。
+                    }
                 }
                 String consoleOutput = systemChatOutput(cleaned);
                 if (consoleOutput != null) {

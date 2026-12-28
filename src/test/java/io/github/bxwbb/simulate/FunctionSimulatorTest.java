@@ -1474,6 +1474,34 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void serverMirrorCommandBoundaryHookRunsBeforeEveryExecutedLine() throws IOException {
+        Path pack = tempDir.resolve("mirror-boundary-pack");
+        writeFunction(pack, "demo:inner", "say inner\n");
+        Path main = writeFunction(pack, "demo:main", """
+                say top
+                function demo:inner
+                """);
+        List<String> boundaries = new ArrayList<>();
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+            }
+
+            @Override
+            public void syncAtCommandBoundary(MinecraftContext context) {
+                boundaries.add("boundary");
+            }
+        };
+        FunctionSimulator simulator = new FunctionSimulator(new MinecraftContext(), main, null,
+                SimulationListener.NOOP, SimulationOptions.defaults(), mirror);
+
+        simulator.run();
+
+        assertEquals(3, boundaries.size(),
+                "顶层命令、function 调用行和函数体内每条命令行执行前都应调用边界钩子");
+    }
+
+    @Test
     void numericProviderInsideExecuteRunHasRecursiveCalculationTree() throws IOException {
         Run run = run("""
                 data modify storage t:d n set value 4

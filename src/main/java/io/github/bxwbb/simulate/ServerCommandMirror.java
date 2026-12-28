@@ -37,4 +37,11 @@ public interface ServerCommandMirror {
      */
     default void syncBeforeCommand(MinecraftContext context) throws IOException {
     }
+
+    /**
+     * 每条命令执行前由模拟线程调用。实现可以在这里消费外部事件（例如玩家加入）并同步服务端
+     * 状态；在模拟线程内写上下文是安全的。默认不执行任何操作。
+     */
+    default void syncAtCommandBoundary(MinecraftContext context) throws IOException {
+    }
 }

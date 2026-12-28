@@ -38,6 +38,7 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     volatile boolean executeTimedOut;
     volatile String executeError = "";
     private Consumer<MinecraftServerCommandOutput> readyOutputListener = ignored -> { };
+    private Consumer<String> outputListener = ignored -> { };
     private volatile MinecraftServerStatus status = MinecraftServerStatus.STOPPED;
 
     @Override
@@ -115,6 +116,16 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     @Override
     public void setReadyOutputListener(Consumer<MinecraftServerCommandOutput> listener) {
         readyOutputListener = listener == null ? ignored -> { } : listener;
+    }
+
+    @Override
+    public void setOutputListener(Consumer<String> listener) {
+        outputListener = listener == null ? ignored -> { } : listener;
+    }
+
+    /** 模拟服务端控制台输出一行原始日志；用于玩家加入等事件测试。 */
+    void emitOutputLine(String line) {
+        outputListener.accept(line);
     }
 
     void ready() {

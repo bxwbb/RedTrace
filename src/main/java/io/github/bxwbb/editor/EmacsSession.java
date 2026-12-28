@@ -61,6 +61,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 与终端无关的 Emacs 风格文本编辑器状态机。
@@ -135,6 +136,8 @@ public final class EmacsSession {
     private MinecraftServerLifecycle serverLifecycle;
     private final ConcurrentLinkedQueue<MinecraftServerCommandResult> minecraftServerCommandResults =
             new ConcurrentLinkedQueue<>();
+    /** 服务端输出线程检测到玩家加入；由 UI 线程或模拟线程消费并执行一次全部更新。 */
+    private final AtomicBoolean minecraftPlayerJoinUpdatePending = new AtomicBoolean();
     private ExecutorService minecraftServerCommandExecutor;
     private boolean skipUnparsableLines;
     private EditorWindow markWindow;
@@ -148,7 +151,12 @@ public final class EmacsSession {
     private record ExtendedCommand(String name, Runnable action) {
     }
     private enum MinecraftServerRequestKind {
-        COMMAND, UPDATE_ENTITIES, UPDATE_SCOREBOARD
+        COMMAND, UPDATE_ENTITIES, UPDATE_SCOREBOARD, UPDATE_ALL
+    }
+
+    /** mts -u 执行的更新类别顺序；新增更新类别时在这里追加并处理对应 switch。 */
+    private enum MinecraftServerUpdate {
+        ENTITIES, SCOREBOARD
     }
 
     private record ServerScoreboardSnapshot(List<NbtCompound> entities, List<String> objectives,
@@ -165,7 +173,13 @@ public final class EmacsSession {
 
     private record MinecraftServerCommandResult(String command, MinecraftServerCommandOutput output, String error,
                                                 MinecraftServerRequestKind kind,
-                                                ServerScoreboardSnapshot scoreboard) {
+                                                ServerScoreboardSnapshot scoreboard,
+                                                boolean automatic) {
+        MinecraftServerCommandResult(String command, MinecraftServerCommandOutput output, String error,
+                                     MinecraftServerRequestKind kind,
+                                     ServerScoreboardSnapshot scoreboard) {
+            this(command, output, error, kind, scoreboard, false);
+        }
     }
 
     private enum ServerSimulationPhase {
@@ -1026,6 +1040,42 @@ public final class EmacsSession {
         this.serverLifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
     }
 
+    /** 服务端输出线程只记录“玩家加入”这一事实，真正刷新在 UI 线程或模拟线程的安全点执行。 */
+    private void onMinecraftServerOutputLine(String line) {
+        if (isMinecraftPlayerJoinLine(line)) {
+            minecraftPlayerJoinUpdatePending.set(true);
+        }
+    }
+
+    static boolean isMinecraftPlayerJoinLine(String line) {
+        if (line == null) {
+            return false;
+        }
+        String text = line.strip();
+        if (text.startsWith("[")) {
+            int close = text.indexOf(']');
+            if (close > 0 && close + 1 < text.length() && text.charAt(close + 1) == ' ') {
+                String prefix = text.substring(1, close);
+                if (prefix.indexOf(':') > 0 && prefix.indexOf(' ') < 0) {
+                    text = text.substring(close + 1).strip();
+                }
+            }
+        }
+        int marker = text.lastIndexOf("]: ");
+        if (marker >= 0) {
+            text = text.substring(marker + 3).strip();
+        }
+        String suffix = " joined the game";
+        if (!text.endsWith(suffix)) {
+            return false;
+        }
+        String name = text.substring(0, text.length() - suffix.length()).strip();
+        if (name.isEmpty() || name.startsWith("[") || name.startsWith("<") || name.endsWith(">")) {
+            return false;
+        }
+        return !name.contains("] ") && !name.contains(": ");
+    }
+
     private void startMinecraftServerForDebug(DebugSession debugSession) throws IOException {
         startMinecraftServer(output -> startDebugSessionAfterServerReady(debugSession, output));
     }
@@ -1039,8 +1089,10 @@ public final class EmacsSession {
         Path applicationDir = EditorLocalization.applicationDirectory();
         MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
+            minecraftPlayerJoinUpdatePending.set(false);
             lifecycle.setReadyCommands(debugServerReadyCommands());
             lifecycle.setReadyOutputListener(readyListener);
+            lifecycle.setOutputListener(this::onMinecraftServerOutputLine);
             lifecycle.start(applicationDir, MinecraftServerSettings.load(applicationDir));
         } catch (IOException | RuntimeException exception) {
             throw new IOException(localizedServerDetail(exception), exception);
@@ -1203,7 +1255,29 @@ public final class EmacsSession {
             public void syncBeforeCommand(MinecraftContext context) throws IOException {
                 syncDebugContextBeforeCommand(context);
             }
+
+            @Override
+            public void syncAtCommandBoundary(MinecraftContext context) throws IOException {
+                syncPlayerJoinUpdateOnSimulationThread(context);
+            }
         };
+    }
+
+    /**
+     * 调试运行或普通服务端模拟运行期间，玩家加入事件不能在 UI 线程写上下文；
+     * 改在模拟线程执行下一条命令前完成一次全量刷新。
+     */
+    private void syncPlayerJoinUpdateOnSimulationThread(MinecraftContext context) throws IOException {
+        if (!minecraftPlayerJoinUpdatePending.compareAndSet(true, false)) {
+            return;
+        }
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return;
+        }
+        ServerScoreboardSnapshot snapshot = fetchServerFullSnapshot(lifecycle,
+                context.scoreboard().objectiveNames());
+        applyServerScoreboardSnapshot(context, snapshot);
     }
 
     /**
@@ -1233,9 +1307,9 @@ public final class EmacsSession {
         return trackedObjectives;
     }
 
-    /** 在服务端串行读取实体、玩家类型和分数，不直接修改当前游戏上下文，便于手动刷新在后台执行。 */
-    private static ServerScoreboardSnapshot fetchServerScoreboardSnapshot(
-            MinecraftServerLifecycle lifecycle, List<String> objectives) throws IOException {
+    /** 读取服务端实体列表；缺少 id 时补玩家类型。 */
+    private static List<NbtCompound> fetchServerEntities(MinecraftServerLifecycle lifecycle)
+            throws IOException {
         MinecraftServerCommandOutput entitiesOutput =
                 lifecycle.execute(MINECRAFT_ENTITY_QUERY_COMMAND);
         requireServerSyncCompleted(entitiesOutput);
@@ -1248,7 +1322,18 @@ public final class EmacsSession {
             entitiesOutput = new MinecraftServerCommandOutput(MINECRAFT_ENTITY_QUERY_COMMAND,
                     combinedLines, false);
         }
-        List<NbtCompound> entities = parseGameContextEntities(entitiesOutput);
+        return parseGameContextEntities(entitiesOutput);
+    }
+
+    /** 在服务端串行读取实体、玩家类型和分数，不直接修改当前游戏上下文，便于手动刷新在后台执行。 */
+    private static ServerScoreboardSnapshot fetchServerScoreboardSnapshot(
+            MinecraftServerLifecycle lifecycle, List<String> objectives) throws IOException {
+        return fetchServerScoreboardSnapshot(lifecycle, objectives, fetchServerEntities(lifecycle));
+    }
+
+    private static ServerScoreboardSnapshot fetchServerScoreboardSnapshot(
+            MinecraftServerLifecycle lifecycle, List<String> objectives,
+            List<NbtCompound> entities) throws IOException {
         Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
         Set<String> clearKeys = new HashSet<>();
         for (NbtCompound entity : entities) {
@@ -1274,6 +1359,34 @@ public final class EmacsSession {
         return new ServerScoreboardSnapshot(entities, List.copyOf(objectives), scores, clearKeys);
     }
 
+    /**
+     * 执行当前全部更新类别（mts -u 与玩家加入自动更新共用）。
+     * 目前实体和计分板共用一次服务端快照读取；以后新增类别时在此循环中加入对应分支。
+     */
+    private static ServerScoreboardSnapshot fetchServerFullSnapshot(
+            MinecraftServerLifecycle lifecycle, List<String> objectives) throws IOException {
+        List<NbtCompound> entities = null;
+        ServerScoreboardSnapshot scoreboard = null;
+        for (MinecraftServerUpdate update : MinecraftServerUpdate.values()) {
+            switch (update) {
+                case ENTITIES -> entities = fetchServerEntities(lifecycle);
+                case SCOREBOARD -> {
+                    if (entities == null) {
+                        entities = fetchServerEntities(lifecycle);
+                    }
+                    scoreboard = fetchServerScoreboardSnapshot(lifecycle, objectives, entities);
+                }
+            }
+        }
+        if (scoreboard != null) {
+            return scoreboard;
+        }
+        if (entities == null) {
+            entities = fetchServerEntities(lifecycle);
+        }
+        return new ServerScoreboardSnapshot(entities, List.copyOf(objectives), Map.of(), Set.of());
+    }
+
     private static void requireServerSyncCompleted(MinecraftServerCommandOutput output) throws IOException {
         if (output.timedOut()) {
             throw new IOException(EditorLocalization.t(
@@ -1293,8 +1406,7 @@ public final class EmacsSession {
             String holder = uuid.toString();
             Map<String, Integer> holderScores = snapshot.scores().getOrDefault(holder, Map.of());
             for (String objective : snapshot.objectives()) {
-                if (!scoreboard.hasObjective(objective)
-                        || "dummy".equals(scoreboard.criteria(objective))) {
+                if (!scoreboard.hasObjective(objective)) {
                     continue;
                 }
                 Integer score = holderScores.get(objective);
@@ -1348,6 +1460,10 @@ public final class EmacsSession {
     /** 在原来的 M-x 输入中解析 mts / minecraft_test_server 的参数，不打开新的提示。 */
     private void executeMinecraftTestServerCommand(String arguments) {
         String options = arguments == null ? "" : arguments.strip();
+        if (options.equals("-u")) {
+            refreshMinecraftServerAll();
+            return;
+        }
         if (options.equals("-ue")) {
             refreshMinecraftServerEntities();
             return;
@@ -1372,7 +1488,7 @@ public final class EmacsSession {
 
     private void showMinecraftTestServerUsage() {
         message = EditorLocalization.t(
-                "Usage: mts -c \"<command>\" | mts -ue (update_entity) | mts -us (update_scoreboard)");
+                "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard)");
     }
 
     /**
@@ -1458,20 +1574,54 @@ public final class EmacsSession {
             message = minecraftServerCommandUnavailableMessage();
             return;
         }
-        List<String> objectives = trackedScoreObjectives(gameContext.scoreboard());
+        List<String> objectives = gameContext.scoreboard().objectiveNames();
         if (objectives.isEmpty()) {
-            message = EditorLocalization.t("No non-dummy scoreboard objectives to update");
+            message = EditorLocalization.t("No scoreboard objectives to update");
             return;
         }
         message = EditorLocalization.t("Refreshing Minecraft server scoreboard...");
         submitMinecraftServerRequest("", MinecraftServerRequestKind.UPDATE_SCOREBOARD, objectives);
     }
 
+    /** mts -u：一次更新全部服务端数据类别；自动玩家加入更新共用这条路径。 */
+    private void refreshMinecraftServerAll() {
+        if (!canUseMinecraftServerCommand()) {
+            message = minecraftServerCommandUnavailableMessage();
+            return;
+        }
+        requestMinecraftServerFullUpdate(false);
+    }
+
+    private void requestMinecraftServerFullUpdate(boolean automatic) {
+        message = EditorLocalization.t("Refreshing all Minecraft server state...");
+        submitMinecraftServerRequest("", MinecraftServerRequestKind.UPDATE_ALL,
+                gameContext.scoreboard().objectiveNames(), automatic);
+    }
+
     private void submitMinecraftServerRequest(String command, MinecraftServerRequestKind kind,
                                               List<String> objectives) {
+        submitMinecraftServerRequest(command, kind, objectives, false);
+    }
+
+    private void submitMinecraftServerRequest(String command, MinecraftServerRequestKind kind,
+                                              List<String> objectives, boolean automatic) {
         MinecraftServerLifecycle lifecycle = Objects.requireNonNull(serverLifecycle, "serverLifecycle");
         try {
             minecraftServerCommandExecutor().submit(() -> {
+                if (kind == MinecraftServerRequestKind.UPDATE_ALL) {
+                    try {
+                        ServerScoreboardSnapshot snapshot =
+                                fetchServerFullSnapshot(lifecycle, objectives);
+                        minecraftServerCommandResults.add(
+                                new MinecraftServerCommandResult("", null, null, kind, snapshot,
+                                        automatic));
+                    } catch (IOException | RuntimeException exception) {
+                        minecraftServerCommandResults.add(
+                                new MinecraftServerCommandResult("", null, detailOf(exception),
+                                        kind, null, automatic));
+                    }
+                    return;
+                }
                 if (kind == MinecraftServerRequestKind.UPDATE_SCOREBOARD) {
                     try {
                         ServerScoreboardSnapshot snapshot =
@@ -1512,6 +1662,9 @@ public final class EmacsSession {
                 case UPDATE_SCOREBOARD -> EditorLocalization.t(
                         "Minecraft server scoreboard refresh cannot be started: %s",
                         detailOf(exception));
+                case UPDATE_ALL -> EditorLocalization.t(
+                        "Minecraft server full refresh cannot be started: %s",
+                        detailOf(exception));
                 case COMMAND -> EditorLocalization.t(
                         "Minecraft server command cannot be started: %s",
                         detailOf(exception));
@@ -1537,6 +1690,10 @@ public final class EmacsSession {
         }
         if (result.kind() == MinecraftServerRequestKind.UPDATE_SCOREBOARD) {
             presentMinecraftServerScoreboardRefreshResult(result);
+            return;
+        }
+        if (result.kind() == MinecraftServerRequestKind.UPDATE_ALL) {
+            presentMinecraftServerFullRefreshResult(result);
             return;
         }
         addDebugOutputLine(FormattedText.plain(
@@ -1621,6 +1778,29 @@ public final class EmacsSession {
         setMinecraftServerCommandMessage(notice);
     }
 
+    private void presentMinecraftServerFullRefreshResult(MinecraftServerCommandResult result) {
+        if (result.error() != null) {
+            addDebugOutputLine(FormattedText.plain("[错误] " + result.error())
+                    .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
+            refreshDebugReport();
+            setMinecraftServerCommandMessage(
+                    EditorLocalization.t("Minecraft server full refresh failed: %s",
+                            result.error()));
+            return;
+        }
+        ServerScoreboardSnapshot snapshot = result.scoreboard();
+        applyServerScoreboardSnapshot(gameContext, snapshot);
+        if (debugSession != null && debugSession.getState() == DebugState.PAUSED) {
+            rebuildDebugStorageTree();
+        }
+        String notice = EditorLocalization.t(
+                "Refreshed all Minecraft server state: %d entities, %d objectives, %d scores",
+                snapshot.entities().size(), snapshot.objectives().size(), snapshot.scoreCount());
+        addDebugOutputLine(FormattedText.plain(notice).withTimestamp(debugClock.current()));
+        refreshDebugReport();
+        setMinecraftServerCommandMessage(notice);
+    }
+
     private void setMinecraftServerCommandMessage(String text) {
         if (mode == InputMode.MINIBUFFER) {
             return;
@@ -1630,6 +1810,7 @@ public final class EmacsSession {
 
     /** 返回需要追加到 echo area 的错误；成功时返回空串。 */
     private String stopMinecraftServerForDebug() {
+        minecraftPlayerJoinUpdatePending.set(false);
         MinecraftServerLifecycle lifecycle = serverLifecycle;
         if (lifecycle == null) {
             return "";
@@ -1664,6 +1845,13 @@ public final class EmacsSession {
     public void tickMinecraftServer() {
         MinecraftServerCommandResult result;
         while ((result = minecraftServerCommandResults.poll()) != null) {
+            if (result.automatic() && simulationThreadActive()) {
+                if (serverLifecycle != null
+                        && serverLifecycle.status() == MinecraftServerStatus.RUNNING) {
+                    minecraftPlayerJoinUpdatePending.set(true);
+                }
+                continue;
+            }
             presentMinecraftServerCommandResult(result);
         }
         ServerSimulationOutcome outcome;
@@ -1675,6 +1863,13 @@ public final class EmacsSession {
             message = EditorLocalization.t("Minecraft server stopped unexpectedly: %s", notice);
         }
         MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (minecraftPlayerJoinUpdatePending.get()
+                && lifecycle != null && lifecycle.status() == MinecraftServerStatus.RUNNING
+                && !simulationThreadActive()
+                && (debugSession != null || serverSimulationPhase != ServerSimulationPhase.IDLE)
+                && minecraftPlayerJoinUpdatePending.compareAndSet(true, false)) {
+            requestMinecraftServerFullUpdate(true);
+        }
         if (debugSession != null && debugSession.getState() == DebugState.NEW
                 && lifecycle != null && lifecycle.status() == MinecraftServerStatus.STOPPED) {
             terminateActiveDebugSession(false);
@@ -1687,9 +1882,14 @@ public final class EmacsSession {
             String cleanupError = stopMinecraftServerForDebug();
             String reason = appendServerError(EditorLocalization.t(
                     "Minecraft server stopped before the simulation started"), cleanupError);
-            runSimulationLocally(mainFile, EditorLocalization.t(
-                    "Minecraft server unavailable; simulated locally: %s", reason));
+                runSimulationLocally(mainFile, EditorLocalization.t(
+                        "Minecraft server unavailable; simulated locally: %s", reason));
         }
+    }
+
+    private boolean simulationThreadActive() {
+        return (debugSession != null && debugSession.getState() == DebugState.RUNNING)
+                || serverSimulationPhase == ServerSimulationPhase.RUNNING;
     }
 
     /** 关闭会话持有的调试会话与 Minecraft 服务器；用于应用退出时的最后清理。 */

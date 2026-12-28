@@ -144,6 +144,28 @@ class MinecraftServerProcessTest {
     }
 
     @Test
+    void outputListenerReceivesRawConsoleLinesIncludingPlayerJoin() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 1_000, 200);
+        CopyOnWriteArrayList<String> lines = new CopyOnWriteArrayList<>();
+        server.setOutputListener(lines::add);
+        server.start(tempDir, settings());
+        launcher.process.sayReady();
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+
+        launcher.process.writeLine("[12:34:56] [Server thread/INFO]: Steve joined the game");
+        awaitCondition(() -> lines.stream().anyMatch(
+                line -> line.contains("Steve joined the game")));
+
+        assertTrue(lines.stream().anyMatch(line -> line.contains("Done (0.123s)!")),
+                lines.toString());
+        assertTrue(lines.stream().anyMatch(line -> line.contains("Steve joined the game")),
+                lines.toString());
+        server.stop();
+    }
+
+    @Test
     void consoleCommandsReturnFeedbackAndAcceptOptionalLeadingSlash() throws Exception {
         installFakeServer();
         FakeLauncher launcher = new FakeLauncher();

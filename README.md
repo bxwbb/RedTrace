@@ -372,12 +372,13 @@ System.out.println(output.text());   // The game is frozen
 
 ### 手动服务端命令
 
-- 在 `M-x` 中直接输入整条命令，不再打开第二个提示框。单独输入 `mts` 或 `minecraft_test_server` 只显示用法，不发送请求；`mts -c "..."` 运行服务端命令，`mts -ue`（update_entity）重新查询并刷新游戏上下文的实体列表，`mts -us`（update_scoreboard）刷新实体并同步非 dummy 计分项分数。两个命令名等价；`M-x` 空回车会重复上一条完整扩展命令（包括 `mts` 参数）。
+- 在 `M-x` 中直接输入整条命令，不再打开第二个提示框。单独输入 `mts` 或 `minecraft_test_server` 只显示用法，不发送请求；`mts -c "..."` 运行服务端命令，`mts -u`（update_all）刷新全部服务端数据（当前为实体和全部计分项），`mts -ue`（update_entity）重新查询并刷新游戏上下文的实体列表，`mts -us`（update_scoreboard）刷新实体并同步全部计分项分数（包括 dummy 和原版统计准则）。两个命令名等价；`M-x` 空回车会重复上一条完整扩展命令（包括 `mts` 参数）。
 - `-c` 后必须跟双引号括起的命令（带或不带开头 `/` 均可）；命令中的双引号写成 `\"`，反斜杠写成 `\\`，其他反斜杠序列原样保留。例如 `mts -c "say \"hello\""` 会发送 `say "hello"`。缺少引号、引号未闭合、空命令或闭合引号后还有多余参数时只显示用法，不发送请求。
-- 上述三种操作都仅在调试模式、调试运行仍活动且 Minecraft 服务端处于 `RUNNING` 时可用；非调试模式、尚未启动调试或服务端未就绪时会在 echo area 说明原因。
+- 上述四种操作都仅在调试模式、调试运行仍活动且 Minecraft 服务端处于 `RUNNING` 时可用；非调试模式、尚未启动调试或服务端未就绪时会在 echo area 说明原因。
 - `-c` 由后台串行线程交给服务端控制台；返回的文本消息追加到 `*RedTrace Output*`，echo area 显示单行响应或 `Line one | Line two` 形式的短摘要，较长/多行响应显示“返回了 N 行”的摘要。
 - `-ue` 重新执行 `execute as @e run data get entity @s`，用返回的全部实体替换游戏上下文的实体列表；`@e` 不按类型过滤，玩家也会保留。如果返回的实体缺少 `id`，还会执行 `execute as @a run data get entity @s UUID`，仅按 UUID 给对应玩家补上 `id:"minecraft:player"`，让 `@a`、`@p`、`@r` 能识别这些玩家；其他缺少 `id` 的实体不会被当作玩家。成功时 echo area 显示刷新数量，调试暂停时会立即重建“实体”树节点；查询失败时保留原实体列表并报告错误。没有实体时该查询不会产生文本反馈，刷新结果为空列表。
-- `-us` 在后台执行与自动同步相同的读取流程：先刷新实体并补回玩家类型，再对上下文中每个带 UUID 的实体和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`，全部查询成功后才在 UI 线程一次写入实体和分数。成功后 echo area 显示实体数、计分项数和分数条数，调试暂停时重建调试树；失败时保留原数据并报错。若本地只有 dummy 计分项或不含计分项，则不发送请求，只提示“没有可更新的非 dummy 计分项”。
+- `-us` 在后台刷新实体并补回玩家类型，再对上下文中每个带 UUID 的实体和每个计分项（包括 dummy 和非 dummy 准则）执行 `scoreboard players get <UUID> <objective>`，全部查询成功后才在 UI 线程一次写入实体和分数。成功后 echo area 显示实体数、计分项数和分数条数，调试暂停时重建调试树；失败时保留原数据并报错。虚拟/离线持有者（如 `Virtual` 或 `#fakeplayer`）的本地分数保持不变；本地没有任何计分项时不发送请求，只提示“没有可更新的计分项”。按需自动同步仍保持原策略：只在命令读取计分板前刷新非 dummy 计分项。
+- `-u` 依次执行全部更新类别（当前为实体 + 全部计分项，含 dummy），成功后 echo area 提示“已刷新 Minecraft 服务端全部状态：实体数、计分项数、分数条数”，失败时保留原数据。新增更新类别时会纳入同一个全量更新流程。检测到玩家加入（服务端日志中以玩家名开头、以 `joined the game` 结尾的加入消息，例如 `Steve joined the game`）时也会自动执行一次同样的全量更新；调试会话暂停时走后台刷新后统一写回，调试或普通服务端模拟线程正在运行则在模拟线程执行下一条命令前安全完成，避免 UI 线程与模拟线程并发修改上下文。普通玩家聊天里的同名文本和 `[Server]` 文本不会被误判为加入事件。
 
 ## 嵌入编辑器的调试器 API
 
@@ -703,7 +704,7 @@ scoreboard objectives remove <objective>
 - 需要刷新时，先刷新全部实体（`execute as @e run data get entity @s`；若有实体数据缺少 `id`，再执行 `execute as @a run data get entity @s UUID` 补回玩家类型），再对上下文中每个带 UUID 的实体和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`
 - 服务端返回 `<holder> has <score> [<objective>]` 时把分数写回该 UUID 的本地分数；明确未赋分（`Can't get value of ...; none is set`）、目标不存在（`Unknown scoreboard objective '...'`）、实体不存在或没有反馈时清除该 UUID 的旧记录
 - 虚拟持有者（非上下文实体，例如 `Alice`、`#test`）不会自动变化，不查询也不修改
-- 新增 `mts -us`（`minecraft_test_server -us` 等价）手动执行同一读取流程；后台读取完成后在 UI 线程统一写入实体和分数，只有 dummy 计分项或没有计分项时不请求并提示没有可更新项
+- 新增 `mts -us`（`minecraft_test_server -us` 等价）手动执行同一读取流程；后台读取完成后在 UI 线程统一写入实体和分数，当时只同步非 dummy 计分项；`-us` 现已改为同步全部计分项（见“未发布”）
 - 扩展方式：新增会读取计分板的命令时实现 `ScoreboardReadDetector.Rule` 并调用 `ScoreboardReadDetector.register(...)`；选择器、谓词、数值提供器和文本组件分别在 `TargetSelector.usesScoreboard`、`PredicateEvaluator.usesScoreboard`、`NumericProviderEvaluator.usesScoreboard`、`TextComponentEvaluator.usesScoreboard` 中登记
 - 查询超时或通信失败会把当前命令标记为同步错误；没有同步服务端通道（本地模拟）时不受影响
 
@@ -953,12 +954,14 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- `mts -us` 的计分板刷新改为同步全部计分项（包括 dummy 和原版统计准则），不再只刷新非 dummy 项；同时新增 `mts -u`（`update_all`）一次执行全部更新类别（当前为实体 + 全部计分项），并通过有序更新类别枚举让后续新增类别纳入同一全量更新流程。新增 `mts -u` 用法提示、全量刷新成功/失败消息及对应中英文文案。
+- 检测到玩家加入时自动执行一次 `-u` 全量更新：服务端进程新增原始输出行监听接口 `MinecraftServerLifecycle.setOutputListener(...)`，`EmacsSession` 从 `joined the game` 日志识别玩家加入；模拟线程运行时通过 `ServerCommandMirror.syncAtCommandBoundary(...)` 在下一条命令前安全刷新，暂停时走后台刷新并在 UI 线程写回，普通聊天或 `[Server]` 同名文本不会被误判。
 - 服务端镜像中的 `execute ... run` 叶子命令改为携带最终执行上下文发送：每个最终到达 `run` 的实体分支各发送一条 `execute as <执行者UUID> [at <坐标实体UUID>] [positioned <最终坐标>] run <叶子命令>`；`at` 保留坐标实体，`positioned` 保留最终绝对坐标。函数体内和 `if/unless function` 条件中的叶子命令同样继承所属 execute 上下文；普通顶层命令与非 execute 上下文中的函数命令仍原样发送。
 - 调试步进预演（`C-c s` 前的 execute 预演树）现在使用当前游戏上下文的实体列表、当前执行来源和数据包实体类型标签求值 `as`/`at`/`positioned` 与 `if/unless entity`：`as` 节点列出匹配的调用者 UUID（超链接）并把该分支后续子命令嵌在调用者下；`as`/`at` 匹配 0 个实体时显示“分支执行中断：后续子命令不执行”，不再出现步入/步进提示或“条件已通过”。步进判断和预演共用同一套分支求值。
 - `execute` 执行结果树中的 `as` 子命令改为按调用者分组：`as 子命令` 节点下按当前游戏上下文实体筛选结果列出所有调用者，每个调用者节点标题为实体 UUID，UUID 显示为下划线超链接；该分支后续的条件、store、嵌套子命令和 `run` 结果都嵌在调用者节点下。选中 UUID 行按 `C-c g` 会定位并选中“游戏上下文 → 实体”中的对应条目。`ExecuteTrace` 新增可选 `linkTarget` 字段，`DebugStorageTree.Row` 新增链接元数据。
 - 普通模式 `C-c C-r` 在 Minecraft 服务端可用时改为异步启动服务端并走与调试相同的镜像路径：按调试流程冻结游戏、同步 gamerule、加载实体快照，使用 `ServerCommandMirror` 执行非 dummy 计分板按需同步、`tellraw` 先发送再输出格式化文本、`tag`/目标删除服务端优先等逻辑，完成后停止并清理服务端，输出仍使用普通 `RedTrace simulation run` 报告格式。服务端未安装、启动失败或后台模拟异常时回退本地同步模拟并在 echo area 说明原因；启动/运行期间拒绝再次运行、进入调试模式和文本编辑。调试模式无论是否单步、无论是否设置断点，都使用同一服务端镜像路径。
 - `tellraw` 在调试服务端模式下改为先向服务端发送待执行的完整命令，再以 INFO 级时间戳输出本地模拟的格式化文本，保留原有的颜色、粗体、斜体等样式和服务端反馈不参与本地文本生成的规则；服务端发送失败时不输出模拟文本并报告同步错误。
-- 非 dummy 计分项在调试服务端模式下改为按需同步：仅在命令需要读取计分板时、执行前刷新实体并补回玩家类型，再对上下文中每个实体 UUID 和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`；成功时写回分数，服务端明确未赋分、目标不存在、实体不存在或没有反馈时清除该实体旧记录，未知非空反馈保持原值，虚拟持有者保持不变。只有 dummy 计分项时不发出同步查询；新增 `mts -us` / `minecraft_test_server -us` 手动执行同一读取流程并在后台读取后统一写回。新增 `ScoreboardReadDetector.Rule` 注册接口和集中检测类，选择器、谓词、数值提供器、文本组件各自提供 `usesScoreboard` 标记；只有 `dummy` 计分项时 `-us` 不发请求。
+- 非 dummy 计分项在调试服务端模式下改为按需同步：仅在命令需要读取计分板时、执行前刷新实体并补回玩家类型，再对上下文中每个实体 UUID 和每个非 dummy 计分项执行 `scoreboard players get <UUID> <objective>`；成功时写回分数，服务端明确未赋分、目标不存在、实体不存在或没有反馈时清除该实体旧记录，未知非空反馈保持原值，虚拟持有者保持不变。只有 dummy 计分项时不发出按需同步查询；新增 `mts -us` / `minecraft_test_server -us` 手动执行读取并在后台读取后统一写回（该手动刷新现已改为同步全部计分项，见“未发布”）。新增 `ScoreboardReadDetector.Rule` 注册接口和集中检测类，选择器、谓词、数值提供器、文本组件各自提供 `usesScoreboard` 标记；只有 `dummy` 计分项时 `-us` 不发请求。
 - 修复调试暂停行的函数名高亮下划线向右延伸到行尾的问题：在函数名样式与普通暂停行样式切换时先重置终端属性，再重新设置暂停行背景和文字颜色。
 - `scoreboard objectives remove <objective>` 在调试服务端模式下改为先发送完整命令，再删除本地计分项及其显示名和分数；本地目标不存在时不做任何修改并返回失败 0（不报错）。没有同步服务端通道时保留本地实现；该命令的 `<objective>` 新增与 `objectives add` 相同的语法高亮。
 - 目标选择器没有匹配任何实体时改为警告：输出 `[警告]`，命令返回失败 0，不计入失败命令数，也不触发错误暂停；覆盖 `tellraw`、`title`、`scoreboard players`、`tag` 和 `execute as/at` 等共用路径。调试事件新增 `DebugEvent.Warning`，普通模拟报告与 CLI 也会显示警告。
