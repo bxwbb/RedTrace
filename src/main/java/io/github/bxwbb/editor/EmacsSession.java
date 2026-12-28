@@ -35,6 +35,7 @@ import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
 import io.github.bxwbb.simulate.ServerCommandMirror;
+import io.github.bxwbb.simulate.TargetSelector;
 import io.github.bxwbb.storage.NbtArray;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtScalar;
@@ -3251,9 +3252,12 @@ public final class EmacsSession {
         boolean nextInvokesFunction = nextExecutedLineInvokesFunction();
         int nextLine = nextExecutableLineIndexInCurrentBuffer();
         if (nextLine >= 0 && debugHighlightWindow != null && debugHighlightWindow.buffer.isMcFunction()) {
+            GameContext predictionContext = debugSession.getGameContext();
             var preview = CommandInvocationPredictor.preview(
                     debugHighlightWindow.buffer.line(nextLine),
-                    debugSession.getStorageSnapshot(), debugSession.getScoreboardSnapshot());
+                    predictionContext.storage(), predictionContext.scoreboard(),
+                    predictionContext.entities(), debugSession.getSourceSnapshot(),
+                    debugSession::resolveEntityTypeTag);
             if (preview.invokesFunction() && !preview.containsFunctionCondition()
                     && !preview.traces().isEmpty()) {
                 showDebugPreview(nextLine, preview.traces());
@@ -3414,8 +3418,10 @@ public final class EmacsSession {
         for (int line = Math.max(0, start); line < buffer.lineCount(); line++) {
             String text = buffer.line(line).strip();
             if (text.isEmpty() || text.startsWith("#")) continue;
+            GameContext context = debugSession.getGameContext();
             return CommandInvocationPredictor.willInvokeFunction(text,
-                    debugSession.getStorageSnapshot(), debugSession.getScoreboardSnapshot());
+                    context.storage(), context.scoreboard(), context.entities(),
+                    debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag);
         }
         return null;
     }

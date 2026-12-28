@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -1321,6 +1322,85 @@ class FunctionSimulatorTest {
         List<String> failedLabels = new ArrayList<>();
         collectTraceLabels(failedPreview.traces().getFirst(), failedLabels);
         assertTrue(failedLabels.contains("分支执行中断：后续子命令不执行"), failedLabels.toString());
+    }
+
+    @Test
+    void invocationPredictorEvaluatesAsCallersWithSourceAndTypeTagsInPreview() {
+        MinecraftContext context = new MinecraftContext();
+        var storage = context.storage();
+        var scoreboard = context.scoreboard();
+        List<NbtCompound> entities = List.of((NbtCompound) SnbtParser.parse(
+                "{id:\"minecraft:pig\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}"));
+        Function<String, List<String>> tagResolver = tag -> List.of("minecraft:pig");
+        String command = "execute as @e[type=#demo:animals] if entity @s run function demo:foo";
+
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(command, storage, scoreboard,
+                entities, TargetSelector.Source.ORIGIN, tagResolver));
+        var preview = CommandInvocationPredictor.preview(command, storage, scoreboard,
+                entities, TargetSelector.Source.ORIGIN, tagResolver);
+        assertTrue(preview.invokesFunction());
+        assertFalse(preview.containsFunctionCondition());
+
+        ExecuteTrace root = preview.traces().getFirst();
+        assertEquals("execute 执行结果：条件预演（尚未执行 run）", root.label());
+        ExecuteTrace as = root.children().getFirst();
+        assertEquals("as 子命令：@e[type=#demo:animals]，匹配 1 个实体", as.label());
+        assertNull(as.linkTarget());
+        ExecuteTrace caller = as.children().getFirst();
+        String uuid = "00000005-0000-0006-0000-000700000008";
+        assertEquals(uuid, caller.label());
+        assertEquals(uuid, caller.linkTarget());
+        assertEquals("if 子命令：通过", caller.children().getFirst().label());
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(root, labels);
+        assertTrue(labels.contains("实体选择器：@s"), labels.toString());
+        assertTrue(labels.contains("匹配结果：result=1"), labels.toString());
+        assertTrue(labels.contains("待执行命令：function demo:foo"), labels.toString());
+    }
+
+    @Test
+    void invocationPredictorReportsInterruptedAsBranchWhenNoCallersMatch() {
+        MinecraftContext context = new MinecraftContext();
+        var storage = context.storage();
+        var scoreboard = context.scoreboard();
+        Function<String, List<String>> tagResolver = tag -> List.of("minecraft:pig");
+        String command = "execute as @e[type=#demo:animals] run function demo:foo";
+
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(command, storage, scoreboard,
+                List.of(), TargetSelector.Source.ORIGIN, tagResolver));
+        var preview = CommandInvocationPredictor.preview(command, storage, scoreboard,
+                List.of(), TargetSelector.Source.ORIGIN, tagResolver);
+        assertFalse(preview.invokesFunction());
+
+        ExecuteTrace root = preview.traces().getFirst();
+        assertEquals("execute 执行结果：没有匹配的调用者，执行预演", root.label());
+        ExecuteTrace as = root.children().getFirst();
+        assertEquals("as 子命令：@e[type=#demo:animals]，匹配 0 个实体", as.label());
+        assertEquals(1, as.children().size());
+        assertEquals("分支执行中断：后续子命令不执行", as.children().getFirst().label());
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(root, labels);
+        assertFalse(labels.contains("run 子命令"), labels.toString());
+        assertFalse(labels.stream().anyMatch(v -> v.contains("条件已通过")), labels.toString());
+    }
+
+    @Test
+    void invocationPredictorUsesExecutorSourceForAtSelf() {
+        MinecraftContext context = new MinecraftContext();
+        var storage = context.storage();
+        var scoreboard = context.scoreboard();
+        List<NbtCompound> entities = List.of((NbtCompound) SnbtParser.parse(
+                "{id:\"minecraft:pig\",Pos:[0.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}"));
+        String command = "execute as @s run function demo:foo";
+
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(command, storage, scoreboard,
+                entities, new TargetSelector.Source(0, 0, 0, 0), tag -> List.of()));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(command, storage, scoreboard,
+                entities, TargetSelector.Source.ORIGIN, tag -> List.of()));
+        var preview = CommandInvocationPredictor.preview(command, storage, scoreboard, entities,
+                new TargetSelector.Source(0, 0, 0, 0), tag -> List.of());
+        assertEquals("as 子命令：@s，匹配 1 个实体",
+                preview.traces().getFirst().children().getFirst().label());
     }
 
     @Test

@@ -460,6 +460,49 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
+    void debugStepPreviewShowsAsCallersAndLinksFromCurrentContext() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            Path tag = tempDir.resolve("data/demo/tags/entity_type/animals.json");
+            Files.createDirectories(tag.getParent());
+            Files.writeString(tag, "{\"values\":[\"minecraft:pig\"]}", StandardCharsets.UTF_8);
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.readyOutputLines = List.of(
+                    "Pig has the following entity data: {id:\"minecraft:pig\","
+                            + "Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}");
+            Path file = write("execute-as-preview.mcfunction",
+                    "execute as @e[type=#demo:animals] if entity @s run function demo:foo\n");
+            EmacsSession session = session(file, server);
+            session.resize(40, 160);
+
+            press(session, 'c', 'd');
+            session.handleKey(KeyEvent.ctrl('x'));
+            session.handleKey(KeyEvent.character(' '));
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() != null
+                    && session.debugSession().getState() == DebugState.PAUSED
+                    && session.lineIndex() == 0);
+
+            press(session, 'c', 's');
+            assertTrue(session.message().contains("Next line calls a function"), session.message());
+            String pigUuid = "00000005-0000-0006-0000-000700000008";
+            Screen preview = EmacsRenderer.render(session, 40, 160);
+            assertTrue(preview.lines().stream().anyMatch(line ->
+                            line.contains(EmacsRenderer.DEBUG_TREE_LINK_STYLE + pigUuid)),
+                    "步进预演应显示 as 调用者 UUID 链接：" + preview.lines());
+            assertTrue(preview.lines().stream().anyMatch(line ->
+                            line.contains("as 子命令：@e[type=#demo:animals]，匹配 1 个实体")),
+                    "步进预演应显示 as 子命令及匹配数量：" + preview.lines());
+            assertTrue(preview.lines().stream().anyMatch(line -> line.contains("run 子命令")),
+                    "匹配到调用者后预演应显示 run 子命令：" + preview.lines());
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    @Test
     void debugTellrawSendsToServerAndLogsFormattedSimulatedTextAtInfoLevel() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {

@@ -143,6 +143,11 @@ public final class FunctionSimulator {
         return executedCommands;
     }
 
+    /** 当前执行来源（执行者下标与位置）的只读快照，供步进预演评估目标选择器。 */
+    public TargetSelector.Source currentSource() {
+        return source;
+    }
+
     /** 执行过程中返回明确错误的命令行数；条件不成立的 execute 不计入。 */
     public long getFailedCommandCount() {
         return failedCommands;
@@ -699,7 +704,7 @@ public final class FunctionSimulator {
     }
 
     /** 从数据包 tags/entity_type 读取实体类型标签并展开嵌套标签，结果按实体类型 ID 去重。 */
-    private List<String> resolveEntityTypeTag(String rawId) {
+    public List<String> resolveEntityTypeTag(String rawId) {
         String id = rawId.contains(":") ? rawId : "minecraft:" + rawId;
         List<String> cached = entityTypeTagCache.get(id);
         if (cached != null) return cached;
@@ -1966,7 +1971,19 @@ public final class FunctionSimulator {
             } else if (part.KW_AS() != null || part.KW_AT() != null) {
                 boolean at = part.KW_AS() == null;
                 String raw = part.targetSelector().getText();
-                List<TargetSelector.Target> targets = requireTargets(raw, call);
+                List<TargetSelector.Target> targets;
+                try {
+                    targets = requireTargets(raw, call);
+                } catch (TargetSelectionWarning warning) {
+                    if (at) {
+                        emitExecuteTrace(ExecuteTrace.leaf("at 子命令：" + raw + "，匹配 0 个实体"));
+                        emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
+                    } else {
+                        emitExecuteTrace(new ExecuteTrace("as 子命令：" + raw + "，匹配 0 个实体",
+                                List.of(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"))));
+                    }
+                    throw warning;
+                }
                 TargetSelector.Source previousSource = source;
                 if (at) {
                     emitExecuteTrace(ExecuteTrace.leaf("at 子命令：" + raw

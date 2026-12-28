@@ -11,17 +11,24 @@ import io.github.bxwbb.storage.NbtStorage;
 import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 
-import java.util.Set;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
 
 /**
  * 只读预判一条命令实际是否会执行函数调用。
- * 用于步进前决定是否弹出“步入 / 步进”询问：execute 的条件不成立时不会询问。
+ * 用于步进前决定是否弹出“步入 / 步进”询问：execute 的条件或 as/at 目标选择器不成立时
+ * 不会询问。预演只读取游戏上下文与数据包，不执行任何命令或函数。
  */
 public final class CommandInvocationPredictor {
     private static final Set<String> SIDE_EFFECT_TYPES = Set.of(
             "random_chance", "uniform", "binomial", "weighted_list");
+
+    private enum Outcome {
+        NOT_INVOKED, CONDITION_FAILED, NO_CALLERS, INVOKED, UNCERTAIN
+    }
+
     public record Preview(boolean invokesFunction, boolean containsFunctionCondition, List<ExecuteTrace> traces) {
     }
 
@@ -29,23 +36,42 @@ public final class CommandInvocationPredictor {
     }
 
     public static boolean willInvokeFunction(String line, NbtStorage storage, Scoreboard scoreboard) {
+        return willInvokeFunction(line, storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
+                tag -> List.of());
+    }
+
+    /** 使用当前游戏上下文的实体与执行来源预判是否会真正调用函数。 */
+    public static boolean willInvokeFunction(String line, NbtStorage storage, Scoreboard scoreboard,
+                                             List<NbtCompound> entities, TargetSelector.Source source,
+                                             Function<String, List<String>> entityTypeTagResolver) {
         if (line == null || line.strip().isEmpty() || line.stripLeading().startsWith("#")) {
             return false;
         }
         try {
             var parsed = FunctionParser.parse("predict", line + "\n");
             if (parsed.lines().isEmpty()) return false;
-            return invokes(parsed.lines().getFirst().command(), storage, scoreboard);
+            Outcome outcome = invocationOutcome(parsed.lines().getFirst().command(),
+                    storage, scoreboard, entities, source, entityTypeTagResolver);
+            return outcome == Outcome.INVOKED || outcome == Outcome.UNCERTAIN;
         } catch (RuntimeException exception) {
             return false;
         }
     }
 
     /**
-     * 对下一条 execute 命令做只读预演：构造 if/unless 条件步骤树，并判断是否会走到 run function。
-     * 含 if function 或随机条件时 containsFunctionCondition=true（调用方继续使用执行前询问）。
+     * 对下一条 execute 命令做只读预演：构造 if/unless、as/at 与调用者步骤树，并判断是否会走到
+     * run function。含 if function 或随机条件时 containsFunctionCondition=true（调用方继续
+     * 使用执行前询问）。
      */
     public static Preview preview(String line, NbtStorage storage, Scoreboard scoreboard) {
+        return preview(line, storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
+                tag -> List.of());
+    }
+
+    /** 使用当前游戏上下文的实体、执行来源和实体类型标签解析器生成完整预演树。 */
+    public static Preview preview(String line, NbtStorage storage, Scoreboard scoreboard,
+                                  List<NbtCompound> entities, TargetSelector.Source source,
+                                  Function<String, List<String>> entityTypeTagResolver) {
         if (line == null || line.strip().isEmpty() || line.stripLeading().startsWith("#")) {
             return new Preview(false, false, List.of());
         }
@@ -54,52 +80,184 @@ public final class CommandInvocationPredictor {
             if (parsed.lines().isEmpty()) return new Preview(false, false, List.of());
             McFunctionParser.CommandContext command = parsed.lines().getFirst().command();
             if (command.com_execute() == null) {
-                boolean direct = invokes(command, storage, scoreboard);
+                Outcome outcome = invocationOutcome(command, storage, scoreboard, entities, source,
+                        entityTypeTagResolver);
+                if (outcome == Outcome.UNCERTAIN) {
+                    return new Preview(true, true, List.of());
+                }
+                boolean direct = outcome == Outcome.INVOKED;
                 String label = direct ? "即将执行函数调用" : "命令不调用函数";
                 return new Preview(direct, false, List.of(ExecuteTrace.leaf(label)));
             }
-            McFunctionParser.Com_executeContext execute = command.com_execute();
             List<ExecuteTrace> children = new ArrayList<>();
-            for (McFunctionParser.ExecPartContext part : execute.execPart()) {
-                if (part.KW_STORE() != null) {
-                    children.add(ExecuteTrace.leaf("store 子命令：记录写入位置（" + part.ID().getFirst().getText() + "）"));
-                    continue;
-                }
-                if (part.condition() == null) continue;
-                boolean unless = part.KW_UNLESS() != null;
-                if (part.condition().KW_FUNCTION() != null) {
-                    children.add(ExecuteTrace.leaf((unless ? "unless" : "if") + " 子命令：function 条件（无法只读预演）"));
-                    return new Preview(true, true, List.of());
-                }
-                McFunctionParser.TerminalConditionContext terminal = part.condition().terminalCondition();
-                List<ExecuteTrace> details = new ArrayList<>();
-                Boolean matched = evaluateWithDetails(terminal, storage, scoreboard, details);
-                if (matched == null) {
-                    return new Preview(true, true, List.of());
-                }
-                boolean holds = unless ? !matched : matched;
-                children.add(new ExecuteTrace((unless ? "unless" : "if") + " 子命令：" + (holds ? "通过" : "不通过"), details));
-                if (!holds) {
-                    children.add(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
-                    return new Preview(false, false,
-                            List.of(new ExecuteTrace("execute 执行结果：条件不通过，执行预演", children)));
-                }
+            Outcome outcome = planExecuteParts(command.com_execute(), 0, storage, scoreboard,
+                    entities, source, entityTypeTagResolver, line, children);
+            if (outcome == Outcome.UNCERTAIN) {
+                return new Preview(true, true, List.of());
             }
-            boolean calls = invokes(execute.command(), storage, scoreboard);
-            if (calls) {
-                children.add(new ExecuteTrace("run 子命令", List.of(
-                        ExecuteTrace.leaf("待执行命令：" + FunctionSimulator.originalCommandText(line, execute.command())),
-                        ExecuteTrace.leaf("条件已通过，等待选择：i 步入 / s 步进"))));
-            }
-            return new Preview(calls, false,
-                    List.of(new ExecuteTrace("execute 执行结果：条件预演（尚未执行 run）", children)));
+            String label = switch (outcome) {
+                case CONDITION_FAILED -> "execute 执行结果：条件不通过，执行预演";
+                case NO_CALLERS -> "execute 执行结果：没有匹配的调用者，执行预演";
+                default -> "execute 执行结果：条件预演（尚未执行 run）";
+            };
+            return new Preview(outcome == Outcome.INVOKED, false,
+                    List.of(new ExecuteTrace(label, children)));
         } catch (RuntimeException exception) {
             return new Preview(false, false, List.of());
         }
     }
 
+    private static Outcome invocationOutcome(McFunctionParser.CommandContext command,
+                                             NbtStorage storage, Scoreboard scoreboard,
+                                             List<NbtCompound> entities, TargetSelector.Source source,
+                                             Function<String, List<String>> entityTypeTagResolver) {
+        if (command == null) return Outcome.NOT_INVOKED;
+        if (command.com_function() != null) return Outcome.INVOKED;
+        if (command.com_return() != null && command.com_return().KW_RUN() != null) {
+            return invocationOutcome(command.com_return().command(), storage, scoreboard, entities,
+                    source, entityTypeTagResolver);
+        }
+        if (command.com_execute() != null) {
+            return planExecuteParts(command.com_execute(), 0, storage, scoreboard, entities, source,
+                    entityTypeTagResolver, "", new ArrayList<>());
+        }
+        return Outcome.NOT_INVOKED;
+    }
+
+    private static Outcome planExecuteParts(McFunctionParser.Com_executeContext execute, int start,
+                                             NbtStorage storage, Scoreboard scoreboard,
+                                             List<NbtCompound> entities, TargetSelector.Source source,
+                                             Function<String, List<String>> entityTypeTagResolver,
+                                             String sourceLine, List<ExecuteTrace> out) {
+        List<McFunctionParser.ExecPartContext> parts = execute.execPart();
+        for (int i = start; i < parts.size(); i++) {
+            McFunctionParser.ExecPartContext part = parts.get(i);
+            if (part.condition() != null) {
+                boolean unless = part.KW_UNLESS() != null;
+                if (part.condition().KW_FUNCTION() != null) {
+                    return Outcome.UNCERTAIN;
+                }
+                McFunctionParser.TerminalConditionContext terminal = part.condition().terminalCondition();
+                List<ExecuteTrace> details = new ArrayList<>();
+                Boolean matched = evaluateWithDetails(terminal, storage, scoreboard, entities, source,
+                        entityTypeTagResolver, details);
+                if (matched == null) {
+                    return Outcome.UNCERTAIN;
+                }
+                boolean holds = unless ? !matched : matched;
+                out.add(new ExecuteTrace((unless ? "unless" : "if") + " 子命令："
+                        + (holds ? "通过" : "不通过"), details));
+                if (!holds) {
+                    out.add(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
+                    return Outcome.CONDITION_FAILED;
+                }
+            } else if (part.KW_STORE() != null) {
+                out.add(ExecuteTrace.leaf("store 子命令：记录写入位置（"
+                        + part.ID().getFirst().getText() + "）"));
+            } else if (part.KW_AS() != null || part.KW_AT() != null) {
+                boolean at = part.KW_AS() == null;
+                String raw = part.targetSelector().getText();
+                List<TargetSelector.Target> targets = selectTargets(raw, entities, source,
+                        entityTypeTagResolver);
+                if (targets.isEmpty()) {
+                    if (at) {
+                        out.add(ExecuteTrace.leaf("at 子命令：" + raw + "，匹配 0 个实体"));
+                        out.add(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
+                    } else {
+                        out.add(new ExecuteTrace("as 子命令：" + raw + "，匹配 0 个实体",
+                                List.of(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"))));
+                    }
+                    return Outcome.NO_CALLERS;
+                }
+                if (at) {
+                    out.add(ExecuteTrace.leaf("at 子命令：" + raw + "，匹配 " + targets.size()
+                            + " 个实体"));
+                    Outcome combined = Outcome.NOT_INVOKED;
+                    for (TargetSelector.Target target : targets) {
+                        double[] position = TargetSelector.position(target.entity());
+                        Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard,
+                                entities, source.withPosition(position[0], position[1], position[2]),
+                                entityTypeTagResolver, sourceLine, out);
+                        if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
+                        combined = combineOutcomes(combined, branch);
+                    }
+                    return combined;
+                }
+                List<ExecuteTrace> callers = new ArrayList<>();
+                Outcome combined = Outcome.NOT_INVOKED;
+                for (TargetSelector.Target target : targets) {
+                    List<ExecuteTrace> branchTrace = new ArrayList<>();
+                    Outcome branch = planExecuteParts(execute, i + 1, storage, scoreboard, entities,
+                            source.withExecutor(target.index()), entityTypeTagResolver, sourceLine,
+                            branchTrace);
+                    if (branch == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
+                    String uuid = callerUuid(target);
+                    callers.add(new ExecuteTrace(callerLabel(target, uuid), branchTrace, uuid));
+                    combined = combineOutcomes(combined, branch);
+                }
+                out.add(new ExecuteTrace("as 子命令：" + raw + "，匹配 " + targets.size()
+                        + " 个实体", callers));
+                return combined;
+            } else if (part.KW_POSITIONED() != null) {
+                List<McFunctionParser.CoordinateContext> coordinates = part.position().coordinate();
+                double x = resolveCoordinate(coordinates.get(0), source.x());
+                double y = resolveCoordinate(coordinates.get(1), source.y());
+                double z = resolveCoordinate(coordinates.get(2), source.z());
+                source = source.withPosition(x, y, z);
+                out.add(ExecuteTrace.leaf("positioned 子命令：" + part.position().getText()));
+            }
+        }
+        if (execute.command() != null) {
+            Outcome inner = invocationOutcome(execute.command(), storage, scoreboard, entities, source,
+                    entityTypeTagResolver);
+            if (inner == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
+            if (inner == Outcome.INVOKED) {
+                out.add(new ExecuteTrace("run 子命令", List.of(
+                        ExecuteTrace.leaf("待执行命令："
+                                + FunctionSimulator.originalCommandText(sourceLine, execute.command())),
+                        ExecuteTrace.leaf("条件已通过，等待选择：i 步入 / s 步进"))));
+                return Outcome.INVOKED;
+            }
+            return Outcome.NOT_INVOKED;
+        }
+        return Outcome.NOT_INVOKED;
+    }
+
+    private static Outcome combineOutcomes(Outcome left, Outcome right) {
+        if (left == Outcome.UNCERTAIN || right == Outcome.UNCERTAIN) return Outcome.UNCERTAIN;
+        if (left == Outcome.INVOKED || right == Outcome.INVOKED) return Outcome.INVOKED;
+        if (left == Outcome.CONDITION_FAILED || right == Outcome.CONDITION_FAILED) {
+            return Outcome.CONDITION_FAILED;
+        }
+        if (left == Outcome.NO_CALLERS || right == Outcome.NO_CALLERS) return Outcome.NO_CALLERS;
+        return Outcome.NOT_INVOKED;
+    }
+
+    private static List<TargetSelector.Target> selectTargets(String raw, List<NbtCompound> entities,
+                                                              TargetSelector.Source source,
+                                                              Function<String, List<String>> entityTypeTagResolver) {
+        List<NbtCompound> entityList = entities == null ? List.of() : entities;
+        TargetSelector.Source origin = source == null ? TargetSelector.Source.ORIGIN : source;
+        Function<String, List<String>> resolver = entityTypeTagResolver == null
+                ? tag -> List.of() : entityTypeTagResolver;
+        return TargetSelector.select(raw, entityList, origin, resolver);
+    }
+
+    private static String callerUuid(TargetSelector.Target target) {
+        String key = FunctionSimulator.scoreHolderKey(target);
+        return key.startsWith("@e[") ? null : key;
+    }
+
+    private static String callerLabel(TargetSelector.Target target, String uuid) {
+        if (uuid != null) return uuid;
+        if (target.entity().get("id") instanceof NbtString id) return id.value();
+        return "[" + target.index() + "]";
+    }
+
     private static Boolean evaluateWithDetails(McFunctionParser.TerminalConditionContext condition,
                                                NbtStorage storage, Scoreboard scoreboard,
+                                               List<NbtCompound> entities, TargetSelector.Source source,
+                                               Function<String, List<String>> entityTypeTagResolver,
                                                List<ExecuteTrace> details) {
         if (condition.KW_PREDICATE() != null) {
             NbtTag predicate = SnbtParser.build(condition.snbt());
@@ -112,7 +270,8 @@ public final class CommandInvocationPredictor {
                 return false;
             }
         }
-        Boolean result = evaluateTerminal(condition, storage, scoreboard);
+        Boolean result = evaluateTerminal(condition, storage, scoreboard, entities, source,
+                entityTypeTagResolver);
         if (condition.COM_DATA() != null) {
             details.add(ExecuteTrace.leaf("NBT 存储：" + condition.resourceLocation().getText()));
             details.add(ExecuteTrace.leaf(condition.nbt_expr() != null
@@ -123,47 +282,19 @@ public final class CommandInvocationPredictor {
                     + (names.size() > 2 ? " " + condition.scoreComparator().getText() + " "
                     + names.get(2).getText() + " " + names.get(3).getText()
                     : " matches " + condition.randomRange().getText())));
+        } else if (condition.KW_ENTITY() != null) {
+            String raw = condition.targetSelector().getText();
+            details.add(ExecuteTrace.leaf("实体选择器：" + raw));
+            int count = selectTargets(raw, entities, source, entityTypeTagResolver).size();
+            details.add(ExecuteTrace.leaf("匹配结果：result=" + count));
         }
         return result;
     }
 
-    private static boolean invokes(McFunctionParser.CommandContext command, NbtStorage storage,
-                                   Scoreboard scoreboard) {
-        if (command == null) return false;
-        if (command.com_function() != null) return true;
-        if (command.com_return() != null && command.com_return().KW_RUN() != null) {
-            return invokes(command.com_return().command(), storage, scoreboard);
-        }
-        if (command.com_execute() == null) return false;
-        McFunctionParser.Com_executeContext execute = command.com_execute();
-        for (McFunctionParser.ExecPartContext part : execute.execPart()) {
-            if (part.condition() == null) continue;
-            Boolean result = evaluate(part.condition(), storage, scoreboard);
-            if (result == null) {
-                // 条件包含函数调用或随机提供器：不在这里产生副作用，保守地认为可能调用函数。
-                return true;
-            }
-            boolean holds = part.KW_UNLESS() == null ? result : !result;
-            if (!holds) return false;
-        }
-        if (execute.finalCondition() != null) {
-            Boolean result = evaluateTerminal(execute.finalCondition().terminalCondition(), storage, scoreboard);
-            if (result == null) return true;
-            boolean holds = execute.finalCondition().KW_UNLESS() == null ? result : !result;
-            if (!holds) return false;
-        }
-        return invokes(execute.command(), storage, scoreboard);
-    }
-
-    /** 返回 null 表示不能无副作用地预判。 */
-    private static Boolean evaluate(McFunctionParser.ConditionContext condition, NbtStorage storage,
-                                    Scoreboard scoreboard) {
-        if (condition.KW_FUNCTION() != null) return null;
-        return evaluateTerminal(condition.terminalCondition(), storage, scoreboard);
-    }
-
     private static Boolean evaluateTerminal(McFunctionParser.TerminalConditionContext condition,
-                                            NbtStorage storage, Scoreboard scoreboard) {
+                                            NbtStorage storage, Scoreboard scoreboard,
+                                            List<NbtCompound> entities, TargetSelector.Source source,
+                                            Function<String, List<String>> entityTypeTagResolver) {
         if (condition.COM_DATA() != null) {
             NbtCompound root = storage.findRoot(condition.resourceLocation().getText());
             if (condition.nbt_expr() != null) {
@@ -179,6 +310,10 @@ public final class CommandInvocationPredictor {
             } catch (RuntimeException exception) {
                 return false;
             }
+        }
+        if (condition.KW_ENTITY() != null) {
+            return !selectTargets(condition.targetSelector().getText(), entities, source,
+                    entityTypeTagResolver).isEmpty();
         }
         if (condition.KW_SCORE() != null) {
             var names = condition.name();
@@ -218,6 +353,22 @@ public final class CommandInvocationPredictor {
             }
         }
         return false;
+    }
+
+    private static double resolveCoordinate(McFunctionParser.CoordinateContext coordinate, double current) {
+        if (coordinate.TILDE() != null) {
+            if (coordinate.NUMBER() == null) return current;
+            return current + parseCoordinateNumber(coordinate.NUMBER().getText());
+        }
+        return parseCoordinateNumber(coordinate.getText());
+    }
+
+    private static double parseCoordinateNumber(String text) {
+        try {
+            return Double.parseDouble(text);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("execute positioned 的坐标无效：" + text);
+        }
     }
 
     private static boolean hasSideEffectType(NbtTag tag) {

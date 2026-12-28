@@ -14,6 +14,7 @@ import io.github.bxwbb.simulate.ServerCommandMirror;
 import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SourceLocation;
+import io.github.bxwbb.simulate.TargetSelector;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtPath;
 import io.github.bxwbb.storage.NbtStorage;
@@ -528,6 +529,22 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         synchronized (lock) {
             requireReadableLocked();
             return context.snapshot();
+        }
+    }
+
+    /** 当前执行来源快照（执行者下标与位置），供编辑器步进预演求值选择器。 */
+    public TargetSelector.Source getSourceSnapshot() {
+        synchronized (lock) {
+            requireReadableLocked();
+            return simulator.currentSource();
+        }
+    }
+
+    /** 解析并缓存实体类型标签，供只读预演评估带 type=#tag 的选择器。 */
+    public List<String> resolveEntityTypeTag(String rawId) {
+        synchronized (lock) {
+            requireReadableLocked();
+            return simulator.resolveEntityTypeTag(rawId);
         }
     }
 
