@@ -874,6 +874,30 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsExecuteStoreStorageDottedPathWithoutKeywordValueMiscoloring() {
+        String line = "execute store result storage vm:runtime owner.value int 1 "
+                + "run scoreboard players get @s vmr.owner";
+        int[] styles = McFunctionHighlighter.highlight(line);
+
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "store", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "result", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "vm:runtime", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "owner", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "int", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "run", line.indexOf("1 run") + 2,
+                McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "players", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "get", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "vmr.owner", 0, McFunctionHighlighter.OBJECTIVE);
+    }
+
+    @Test
     void highlightsDataModifyBlockEntityStringAndComputeSources() {
         String fromBlock = "data modify storage t:d n set from block ~ 70 ~-2 nested.value";
         int[] fromBlockStyles = McFunctionHighlighter.highlight(fromBlock);

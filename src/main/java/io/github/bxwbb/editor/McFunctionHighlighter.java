@@ -306,7 +306,7 @@ final class McFunctionHighlighter {
                     if (word.equals("positioned") && inExecute && !afterRun) {
                         index = highlightCoordinates(line, styles, index);
                     } else if (word.equals("store") && inExecute && !afterRun) {
-                        index = highlightExecuteStoreScore(line, styles, index);
+                        index = highlightExecuteStoreTarget(line, styles, index);
                     } else if (word.equals("predicate") && inExecute && !afterRun) {
                         index = highlightPredicateArgument(line, styles, index);
                     }
@@ -1254,8 +1254,8 @@ final class McFunctionHighlighter {
         return end;
     }
 
-    /** `execute store result|success score <targets> <objective>` 的专属着色。 */
-    private static int highlightExecuteStoreScore(String line, int[] styles, int afterStore) {
+    /** `execute store result|success (score|storage) ...` 的专属着色。 */
+    private static int highlightExecuteStoreTarget(String line, int[] styles, int afterStore) {
         int modeStart = skipSpaces(line, afterStore);
         int modeEnd = scanDataWord(line, modeStart);
         if (modeEnd == modeStart) return afterStore;
@@ -1265,11 +1265,38 @@ final class McFunctionHighlighter {
 
         int kindStart = skipSpaces(line, modeEnd);
         int kindEnd = scanDataWord(line, kindStart);
-        if (kindEnd == kindStart || !line.substring(kindStart, kindEnd).equals("score")) {
+        if (kindEnd == kindStart) {
+            return modeEnd;
+        }
+        String kind = line.substring(kindStart, kindEnd);
+        if (!kind.equals("score") && !kind.equals("storage")) {
             return modeEnd;
         }
         Arrays.fill(styles, kindStart, kindEnd, KEYWORD);
-        return highlightStoreScoreArguments(line, styles, kindEnd);
+        if (kind.equals("score")) {
+            return highlightStoreScoreArguments(line, styles, kindEnd);
+        }
+        return highlightStoreStorageArguments(line, styles, kindEnd);
+    }
+
+    /** `execute store result|success storage <storage-id> <path> <type> <scale>`。 */
+    private static int highlightStoreStorageArguments(String line, int[] styles,
+                                                      int afterStorage) {
+        int cursor = highlightDataStorageId(line, styles, afterStorage);
+        cursor = highlightDataPath(line, styles, cursor);
+        cursor = skipSpaces(line, cursor);
+        int typeStart = cursor;
+        int typeEnd = scanDataWord(line, typeStart);
+        if (typeEnd > typeStart) {
+            String type = line.substring(typeStart, typeEnd);
+            if (type.equals("byte") || type.equals("short") || type.equals("int")
+                    || type.equals("long") || type.equals("float") || type.equals("double")) {
+                Arrays.fill(styles, typeStart, typeEnd, KEYWORD);
+            }
+            cursor = typeEnd;
+        }
+        int numberEnd = highlightDataNumber(line, styles, cursor);
+        return numberEnd > cursor ? numberEnd : cursor;
     }
 
     /**
@@ -1467,7 +1494,7 @@ final class McFunctionHighlighter {
         return index;
     }
 
-    /** `scoreboard players set|add|remove <targets> <objective> <score>` 与 `enable <targets> <objective>` 的专属着色。 */
+    /** `scoreboard players set|add|remove|get|reset|enable` 的专属着色。 */
     private static boolean highlightScoreboardPlayersModify(String line, int[] styles) {
         return highlightScoreboardPlayersModify(line, styles, skipSpaces(line, 0));
     }
@@ -1488,6 +1515,7 @@ final class McFunctionHighlighter {
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
         String action = line.substring(start, index);
         if (!action.equals("set") && !action.equals("add") && !action.equals("remove")
+                && !action.equals("get") && !action.equals("reset")
                 && !action.equals("enable")) {
             return false;
         }

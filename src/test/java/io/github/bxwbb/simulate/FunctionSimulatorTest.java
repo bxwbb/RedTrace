@@ -1038,6 +1038,21 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void executeStoreResultStorageAcceptsDottedKeywordPathAndScoreGet() throws IOException {
+        Run run = run("""
+                scoreboard objectives add vmr.owner dummy
+                scoreboard players set @s vmr.owner 42
+                execute store result storage vm:runtime owner.value int 1 run scoreboard players get @s vmr.owner
+                """);
+
+        NbtCompound root = root(run, "vm:runtime");
+        assertEquals(new io.github.bxwbb.storage.NbtInt(42),
+                io.github.bxwbb.storage.NbtPath.parse("owner.value").getOne(root));
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.isEmpty());
+    }
+
+    @Test
     void nestedExecuteAndChainedSubcommandsWork() throws IOException {
         Run run = run("""
                 data modify storage t:d v set value {n:4}

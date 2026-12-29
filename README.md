@@ -1032,6 +1032,7 @@ execute <子命令>... (if|unless) <condition>
   - 结尾条件测试失败、或 `run` 的内部命令执行失败时，分支已经完整执行完：按 success=0/result=0 写入 `0`，并保留内部命令的错误。中途条件中断时则不写入（见上）。
   - `execute store ... run return ...` 会先按 `return` 自身的 success/result 写入，再让所在函数立即结束。
   - `store storage` 的目标使用与 `data modify ... set` 相同的规则：纯键路径不存在会创建，带下标的路径必须已存在。
+- 语法高亮：`store` 的 `result`/`success`、`storage`/`score`、NBT 类型与 `scale` 分色；`store ... storage <id> <path>` 的资源位置和 NBT 路径按键名着色（例如 `owner.value` 的 `value` 是普通路径键，不再被误染成 `data ... value` 关键字），`run` 后的命令继续按自身规则着色。
 - `execute` 自身的状态和结果来自结尾条件或内部命令；中途中断返回失败 0，结尾条件按上述匹配数量/1/0 输出。
 - `execute` 按 Java 版广度优先语义处理：先为所有命令上下文处理完 `if/unless`、`as/at/in/positioned`（含 `positioned as`）和 `store` 记录，再执行 `run`，最后应用 `store`；因此某个分支 `run` 的内部副作用不会影响同一条 `execute` 其他分支的前置条件或选择器求值。
 - **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（数据包谓词 ID 或内联 SNBT，见下）、`if/unless function`、`if/unless block`、`if/unless score`、`if/unless items`、`store result/success storage`、`store result/success score` 和 `run`，以及这些子命令的任意顺序/重复组合。已支持 `as/at/in/positioned`（含 `positioned as`）/`summon` 上下文修饰与 `if/unless entity`；`align`、`anchored`、`facing`、`on`、`rotated` 等其他上下文修饰，`store block/bossbar/entity`，以及 `biome`、`blocks`、`data block/entity`、`dimension`、`loaded`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。`if block` 的局部坐标 `^` 也暂未实现。
@@ -1184,6 +1185,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复 `execute store result|success storage` 的语法高亮：storage 资源位置、NBT 路径、数据类型和 scale 现在分别着色，路径键 `value` 不再被误当作 `data ... value` 关键字；`scoreboard players get`/`reset` 也改用与 `set`/`add`/`remove` 相同的目标和记分项着色。新增用户给出的 `execute store result storage vm:runtime owner.value int 1 run scoreboard players get @s vmr.owner` 高亮回归测试，并补充该命令的解析/执行测试。
 - 实现 `scoreboard players enable <targets> <objective>`：仅允许已存在的 `trigger` 记分项，支持选择器、玩家名/UUID、`#` 虚拟持有者和 `*`，并接受非玩家实体；缺失分数先设为 0，已有分数保持不变，成功 result 为新启用的目标数量，全部目标都已启用时按原版规则报错。启用状态保存在记分板并随 `scoreboard.enabledTriggers` 持久化，上下文复制、`reset` 和删除记分项时同步处理；补充专属高亮、读取/同步检测、非玩家目标、缺失分数、错误分支和持久化回归测试。
 - 移除服务端实体刷新时的 `say` 类型探测：启动快照、`-ue`、`-us` 和按需同步不再收集实体显示名、发送 `execute ... if entity ... run say <token>` 或维护按 UUID 缓存的已验证类型；保留 `data get entity` 返回的 NBT 中已有的 `id`，玩家仍通过 UUID 查询补全 `id:"minecraft:player"`，缺少 `id` 的其他实体保持原样。删除 `MinecraftEntityTypeProbe` 及其测试和测试替身中的 `say` 探测支持，并补充启动/刷新不调用 `say` 的回归断言。
 - 缓存函数解析结果：`FunctionSimulator` 对非宏函数按函数 ID + 原文缓存 `ParsedFunction`，对宏函数按函数 ID + 原文 + 宏参数缓存展开后的解析结果（LRU 上限 512），函数内容变化时自动重新解析。`M-x run` 持续运行中同一个 tick 函数及其被调函数不再每个 tick 重复执行 ANTLR 解析；新增同函数复用、内容变化重新解析以及宏参数隔离/复用的回归测试。
