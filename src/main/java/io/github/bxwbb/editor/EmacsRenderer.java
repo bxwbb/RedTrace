@@ -29,6 +29,9 @@ public final class EmacsRenderer {
     /** 相对行号栏中光标所在行的绝对行号：橙色底、白色加粗文字。 */
     static final String CURRENT_LINE_NUMBER_STYLE =
             "\u001b[1;48;2;250;179;135m\u001b[38;2;255;255;255m";
+    /** 存在诊断错误的行号：红色底、白色加粗文字。 */
+    static final String ERROR_LINE_NUMBER_STYLE =
+            "\u001b[1;48;2;183;28;28m\u001b[38;2;255;255;255m";
     /** 非选中窗口的 mode line 不使用反显白底，改为暗灰色文字以便区分活动窗口。 */
     static final String INACTIVE_MODE_LINE_STYLE = "\u001b[38;2;127;132;156m";
     static final String SEPARATOR_STYLE = "\u001b[38;2;108;112;134m";
@@ -829,7 +832,9 @@ private static int lineNumberFieldWidth(EditorWindow window) {
             int number = current ? bufferLine + 1 : Math.abs(bufferLine - window.lineIndex);
             String text = Integer.toString(number);
             gutter.append(" ".repeat(Math.max(0, numberWidth - 1 - text.length())));
-            if (current) {
+            if (session.hasDiagnosticAt(window, bufferLine)) {
+                gutter.append(ERROR_LINE_NUMBER_STYLE).append(text).append(RESET);
+            } else if (current) {
                 gutter.append(CURRENT_LINE_NUMBER_STYLE).append(text).append(RESET);
             } else {
                 gutter.append(text);

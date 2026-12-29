@@ -127,6 +127,29 @@ class DiagnosticCardUiTest {
     }
 
     @Test
+    void diagnosticLineNumbersUseRedBackgroundEvenWhenTheyAreNotTheCursorLine()
+            throws IOException {
+        Path file = write("pack/data/demo/function/gutter-error.mcfunction",
+                "say before\nexectue as @a run say hi\nsay after\n");
+        EmacsSession session = session(file);
+        Screen idle = EmacsRenderer.render(session, 20, 100);
+
+        assertTrue(idle.lines().get(1).contains(EmacsRenderer.ERROR_LINE_NUMBER_STYLE + "1"),
+                "未移动到错误行时，相对行号也应显示红色背景：" + idle.lines().get(1));
+        assertTrue(idle.lines().get(0).contains(EmacsRenderer.CURRENT_LINE_NUMBER_STYLE + "1"),
+                "普通当前行行号应保持原来的橙色背景：" + idle.lines().get(0));
+        assertFalse(idle.lines().get(2).contains(EmacsRenderer.ERROR_LINE_NUMBER_STYLE),
+                "没有错误的行号不应标红");
+
+        session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
+        Screen onError = EmacsRenderer.render(session, 20, 100);
+        assertTrue(onError.lines().get(1).contains(EmacsRenderer.ERROR_LINE_NUMBER_STYLE + "2"),
+                "当前行本身有错误时也应使用红色背景：" + onError.lines().get(1));
+        assertFalse(onError.lines().get(1).contains(EmacsRenderer.CURRENT_LINE_NUMBER_STYLE),
+                "错误行的行号红色背景应覆盖普通当前行橙色");
+    }
+
+    @Test
     void cursorDwellShowsCardOnlyAfterDelayAndLeavingLineClearsIt() throws IOException {
         Path file = write("pack/data/demo/function/dwell.mcfunction",
                 "say ok\nexectue as @a run say hi\nsay after\n");

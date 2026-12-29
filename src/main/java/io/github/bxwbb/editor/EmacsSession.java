@@ -5817,6 +5817,20 @@ public final class EmacsSession {
         return List.copyOf(result);
     }
 
+    /** 该窗口的某逻辑行（0 起始）是否存在解析、参数或运行期错误。 */
+    boolean hasDiagnosticAt(EditorWindow window, int zeroBasedLineIndex) {
+        if (window == null || !window.buffer.isMcFunction()) {
+            return false;
+        }
+        int lineNumber = zeroBasedLineIndex + 1;
+        for (EditorDiagnostic diagnostic : diagnosticsFor(window.buffer)) {
+            if (diagnostic.line() == lineNumber) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 用最近一次普通模拟的运行期错误替换旧快照；解析错误由当前缓冲区实时解析。 */
     private void replaceRuntimeFailures(List<SimulationRunner.SimulationError> errors) {
         runtimeFailures.clear();
