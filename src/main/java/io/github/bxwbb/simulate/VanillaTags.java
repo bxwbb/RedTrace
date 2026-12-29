@@ -14,17 +14,29 @@ import java.util.Optional;
 final class VanillaTags {
     private static final String ENTITY_TYPE_DIRECTORY =
             "/vanilla/data/minecraft/tags/entity_type/";
+    private static final String ITEM_DIRECTORY =
+            "/vanilla/data/minecraft/tags/item/";
 
     private VanillaTags() {
     }
 
     /** 读取内置实体类型标签 JSON；不存在或路径不安全时返回空。 */
     static Optional<String> loadEntityType(String namespace, String path) throws IOException {
+        return load(ENTITY_TYPE_DIRECTORY, namespace, path);
+    }
+
+    /** 读取内置物品标签 JSON；不存在或路径不安全时返回空。 */
+    static Optional<String> loadItem(String namespace, String path) throws IOException {
+        return load(ITEM_DIRECTORY, namespace, path);
+    }
+
+    private static Optional<String> load(String directory, String namespace, String path)
+            throws IOException {
         if (!"minecraft".equals(namespace) || !isSafePath(path)) {
             return Optional.empty();
         }
         try (InputStream input = VanillaTags.class.getResourceAsStream(
-                ENTITY_TYPE_DIRECTORY + path + ".json")) {
+                directory + path + ".json")) {
             if (input == null) {
                 return Optional.empty();
             }

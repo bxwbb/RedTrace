@@ -35,7 +35,7 @@ final class McFunctionHighlighter {
             "result", "success", "add", "sub", "mul", "div", "mod", "fail", "roll", "reset",
             "score", "objectives", "players", "matches", "operation", "display", "string", "default", "integer",
             "byte", "short", "int", "long", "float", "double", "true", "false",
-            "as", "at", "positioned", "entity", "block");
+            "as", "at", "positioned", "entity", "block", "items");
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile(
             "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[bBsSlLfFdD]?");
@@ -274,6 +274,11 @@ final class McFunctionHighlighter {
                         index = highlightBlockPredicate(line, styles, index);
                         continue;
                     }
+                    if (word.equals("items")) {
+                        Arrays.fill(styles, start, index, KEYWORD);
+                        index = highlightItemsCondition(line, styles, index);
+                        continue;
+                    }
                     if (word.equals("score")) {
                         Arrays.fill(styles, start, index, KEYWORD);
                         index = highlightExecuteScoreCondition(line, styles, index);
@@ -351,6 +356,154 @@ final class McFunctionHighlighter {
             }
         }
         return cursor;
+    }
+
+    /** `if/unless items block|entity <source> <slots> <item_predicate>`。 */
+    private static int highlightItemsCondition(String line, int[] styles, int afterKeyword) {
+        int cursor = skipSpaces(line, afterKeyword);
+        int sourceEnd = scanArgumentUntilWhitespace(line, cursor);
+        if (sourceEnd == cursor) {
+            return afterKeyword;
+        }
+        String source = line.substring(cursor, sourceEnd);
+        if (!source.equals("block") && !source.equals("entity")) {
+            return afterKeyword;
+        }
+        Arrays.fill(styles, cursor, sourceEnd, KEYWORD);
+        cursor = sourceEnd;
+        if (source.equals("block")) {
+            cursor = highlightCoordinates(line, styles, cursor);
+        } else {
+            cursor = skipSpaces(line, cursor);
+            if (cursor < line.length() && isSelectorStart(line, cursor)) {
+                int end = scanSelector(line, cursor);
+                highlightSelector(line, styles, cursor, end);
+                cursor = end;
+            } else {
+                int end = scanArgumentUntilWhitespace(line, cursor);
+                if (end > cursor) {
+                    Arrays.fill(styles, cursor, end, SELECTOR);
+                    cursor = end;
+                }
+            }
+        }
+        cursor = skipSpaces(line, cursor);
+        int slotEnd = scanArgumentUntilWhitespace(line, cursor);
+        if (slotEnd == cursor) {
+            return cursor;
+        }
+        Arrays.fill(styles, cursor, slotEnd, BLOCK_STATE);
+        cursor = slotEnd;
+        cursor = skipSpaces(line, cursor);
+        int predicateEnd = scanArgumentUntilWhitespace(line, cursor);
+        if (predicateEnd > cursor) {
+            highlightItemPredicateToken(line, styles, cursor, predicateEnd);
+        }
+        return Math.max(predicateEnd, cursor);
+    }
+
+    /** 扫描一个以空白结束、但允许在方括号/花括号和字符串内部包含空白的命令参数。 */
+    private static int scanArgumentUntilWhitespace(String line, int start) {
+        int depth = 0;
+        char quote = 0;
+        boolean escaped = false;
+        int index = start;
+        while (index < line.length()) {
+            char c = line.charAt(index);
+            if (quote != 0) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == quote) {
+                    quote = 0;
+                }
+                index++;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '[' || c == '{') {
+                depth++;
+            } else if (c == ']' || c == '}') {
+                if (depth > 0) depth--;
+            } else if (Character.isWhitespace(c) && depth == 0) {
+                break;
+            }
+            index++;
+        }
+        return index;
+    }
+
+    private static void highlightItemPredicateToken(String line, int[] styles,
+                                                     int start, int end) {
+        int identifierEnd = start;
+        while (identifierEnd < end && line.charAt(identifierEnd) != '[') {
+            identifierEnd++;
+        }
+        if (identifierEnd > start) {
+            char first = line.charAt(start);
+            int style = first == '#' ? TAG_NAME : first == '*' ? NUMBER : BLOCK_ID;
+            Arrays.fill(styles, start, identifierEnd, style);
+        }
+        if (identifierEnd >= end || line.charAt(identifierEnd) != '[') {
+            return;
+        }
+        Arrays.fill(styles, identifierEnd, identifierEnd + 1, KEYWORD);
+        int cursor = identifierEnd + 1;
+        while (cursor < end) {
+            cursor = skipSpaces(line, cursor);
+            if (cursor >= end || line.charAt(cursor) == ']') {
+                break;
+            }
+            int componentStart = cursor;
+            while (cursor < end) {
+                char c = line.charAt(cursor);
+                if (c == '=' || c == '~' || c == ',' || c == ']') break;
+                cursor++;
+            }
+            if (cursor > componentStart) {
+                Arrays.fill(styles, componentStart, cursor, OBJECTIVE);
+            }
+            cursor = skipSpaces(line, cursor);
+            if (cursor < end && (line.charAt(cursor) == '=' || line.charAt(cursor) == '~')) {
+                Arrays.fill(styles, cursor, cursor + 1, KEYWORD);
+                cursor++;
+            }
+            cursor = skipSpaces(line, cursor);
+            int valueStart = cursor;
+            if (cursor < end) {
+                char first = line.charAt(cursor);
+                if (first == '{' || first == '[') {
+                    int valueEnd = scanMatching(line, cursor, first, first == '{' ? '}' : ']');
+                    if (valueEnd > cursor) {
+                        highlightSnbtTokens(line, styles, cursor, valueEnd);
+                        cursor = valueEnd;
+                    }
+                } else if (first == '"' || first == '\'') {
+                    int valueEnd = scanString(line, cursor, first);
+                    Arrays.fill(styles, cursor, valueEnd, STRING);
+                    cursor = valueEnd;
+                } else {
+                    while (cursor < end) {
+                        char c = line.charAt(cursor);
+                        if (c == ',' || c == ']') break;
+                        cursor++;
+                    }
+                    if (cursor > valueStart) {
+                        highlightSnbtTokens(line, styles, valueStart, cursor);
+                    }
+                }
+            }
+            cursor = skipSpaces(line, cursor);
+            if (cursor < end && line.charAt(cursor) == ',') {
+                Arrays.fill(styles, cursor, cursor + 1, KEYWORD);
+                cursor++;
+            }
+        }
+        if (cursor < end && line.charAt(cursor) == ']') {
+            Arrays.fill(styles, cursor, cursor + 1, KEYWORD);
+        }
     }
 
     /** `summon <entity> [<pos>] [<nbt>]` 与 `execute summon <entity>` 的实体类型、可选坐标和 NBT。 */

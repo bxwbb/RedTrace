@@ -146,6 +146,7 @@ KW_IN         : 'in' ;
 KW_POSITIONED : 'positioned' ;
 KW_ENTITY     : 'entity' ;
 KW_BLOCK      : 'block' ;
+KW_ITEMS      : 'items' ;
 TILDE         : '~' ;
 
 // ---- 字面量 ----

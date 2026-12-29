@@ -126,6 +126,19 @@ class FunctionSimulatorTest {
         return new Run(context, simulator, recorder, result);
     }
 
+    private Run runWithPack(MinecraftContext context, Path packRoot, String functionPath,
+                            String source) throws IOException {
+        Path file = packRoot.resolve(functionPath);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, source, StandardCharsets.UTF_8);
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, file, packRoot, recorder, SimulationOptions.defaults(),
+                ServerCommandMirror.NOOP);
+        CommandResult result = simulator.run();
+        return new Run(context, simulator, recorder, result);
+    }
+
     private static NbtCompound root(Run run, String id) {
         NbtCompound root = run.context().storage().findRoot(id);
         return assertInstanceOf(NbtCompound.class, root);
@@ -2343,6 +2356,35 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void invocationPredictorEvaluatesItemsConditionWithItemTagResolver() {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(compound("""
+                {id:"minecraft:zombie",UUID:[I;1,2,3,4],Pos:[0.0d,0.0d,0.0d],equipment:{mainhand:{id:"minecraft:diamond_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":3}}}}}
+                """)));
+        String command = "execute if items entity @e weapon.mainhand "
+                + "#vm:valid_tools[minecraft:enchantments~[{enchantments:\"minecraft:sharpness\","
+                + "levels:{min:3}}]] run function demo:foo";
+        Function<String, List<String>> itemTags = id -> id.equals("vm:valid_tools")
+                ? List.of("minecraft:diamond_sword") : List.of();
+
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(command,
+                context.storage(), context.scoreboard(), context.entities(),
+                TargetSelector.Source.ORIGIN, id -> List.of(), context.blocks(), id -> List.of(),
+                null, context.teams(), context.dimensions(), itemTags));
+        var preview = CommandInvocationPredictor.preview(command,
+                context.storage(), context.scoreboard(), context.entities(),
+                TargetSelector.Source.ORIGIN, id -> List.of(), context.blocks(), id -> List.of(),
+                null, context.teams(), context.dimensions(), itemTags);
+        assertTrue(preview.invokesFunction());
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(preview.traces().getFirst(), labels);
+        assertTrue(labels.contains("槽位：weapon.mainhand"), labels.toString());
+        assertTrue(labels.contains("物品谓词："
+                + "#vm:valid_tools[minecraft:enchantments~[{enchantments:\"minecraft:sharpness\",levels:{min:3}}]]"),
+                labels.toString());
+    }
+
+    @Test
     void invocationPredictorCountsExecuteFunctionCallBranches() {
         MinecraftContext context = new MinecraftContext();
         context.entities(List.of(
@@ -2627,6 +2669,87 @@ class FunctionSimulatorTest {
         assertTrue(labels.contains("方块位置：0 64 0"), labels.toString());
         assertTrue(labels.contains("方块谓词：minecraft:stone"), labels.toString());
         assertTrue(labels.contains("匹配结果：result=1"), labels.toString());
+    }
+
+    @Test
+    void executeItemsMatchesEquipmentComponentsItemTagsAndReturnsCounts()
+            throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(compound("""
+                {id:"minecraft:zombie",UUID:[I;1,2,3,4],Pos:[0.0d,0.0d,0.0d],equipment:{mainhand:{id:"minecraft:diamond_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":3},"minecraft:custom_data":{id:"test:bar"}}},offhand:{id:"minecraft:diamond_sword",count:2},head:{id:"minecraft:golden_helmet",count:1}}}
+                """)));
+        context.scoreboard().addObjective("test", "dummy");
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 0, 0,
+                "minecraft:chest", Map.of(), Map.of(),
+                ReferencedBlock.BlockEntityState.PRESENT,
+                compound("""
+                        {id:"minecraft:chest",Items:[{Slot:0b,id:"minecraft:stone",count:5},{Slot:2b,id:"minecraft:diamond_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":3}}}]}
+                        """)));
+        Path pack = tempDir.resolve("items-pack");
+        Path tag = pack.resolve("data/vm/tags/item/valid_tools.json");
+        Files.createDirectories(tag.getParent());
+        Files.writeString(tag, "{\"values\":[\"minecraft:diamond_sword\"]}",
+                StandardCharsets.UTF_8);
+        Run run = runWithPack(context, pack, "data/vm/function/main.mcfunction", """
+                execute as @e if items entity @s weapon.mainhand #vm:valid_tools[minecraft:enchantments~[{enchantments:"minecraft:sharpness",levels:{min:3}}]] run tag @s add vmr.enchanted
+                execute as @e if entity @s[tag=vmr.enchanted] run say enchanted
+                execute if items entity @e weapon.mainhand *[minecraft:custom_data~{id:"test:bar"}] run say custom
+                execute store result score #swords test if items entity @e weapon.mainhand #minecraft:swords
+                execute store result score #weapon test if items entity @e weapon.* #minecraft:swords
+                execute store result score #helmet test if items entity @e armor.* minecraft:golden_helmet
+                execute store result score #exact test if items entity @e weapon.mainhand minecraft:diamond_sword[minecraft:enchantments={"minecraft:sharpness":3}]
+                execute store result score #stone test if items block 0 0 0 container.0 minecraft:stone
+                execute store result score #stoneCount test if items block 0 0 0 container.0 minecraft:stone[count=5]
+                execute store result score #unless test unless items entity @e weapon.mainhand minecraft:cobblestone
+                execute store result score #enchantedBlock test if items block 0 0 0 container.2 *[minecraft:enchantments~[{enchantments:"minecraft:sharpness",levels:{min:3}}]]
+                """);
+
+        assertEquals(List.of("enchanted", "custom"), run.recorder().says,
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.isEmpty(), run.recorder().errors.toString());
+        assertEquals(0, run.simulator().getFailedCommandCount(),
+                run.recorder().errors.toString());
+        assertEquals(Integer.valueOf(1), context.scoreboard().get("#swords", "test"));
+        assertEquals(Integer.valueOf(3), context.scoreboard().get("#weapon", "test"),
+                "weapon.* 应合计主手 1 个和副手 2 个匹配物品");
+        assertEquals(Integer.valueOf(1), context.scoreboard().get("#helmet", "test"));
+        assertEquals(Integer.valueOf(1), context.scoreboard().get("#exact", "test"));
+        assertEquals(Integer.valueOf(5), context.scoreboard().get("#stone", "test"));
+        assertEquals(Integer.valueOf(5), context.scoreboard().get("#stoneCount", "test"),
+                "if items 的 result 是匹配物品数量之和，而不是槽位数");
+        assertEquals(Integer.valueOf(1), context.scoreboard().get("#unless", "test"),
+                "unless 成功时 result 固定为 1");
+        assertEquals(Integer.valueOf(1), context.scoreboard().get("#enchantedBlock", "test"));
+    }
+
+    @Test
+    void executeItemsReadsPlayerInventoryHotbarEnderChestAndSumsEntities()
+            throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                compound("""
+                        {id:"minecraft:player",UUID:[I;1,2,3,4],Pos:[0.0d,0.0d,0.0d],Inventory:[{Slot:0b,id:"minecraft:diamond_pickaxe",count:1},{Slot:9b,id:"minecraft:oak_planks",count:12}],EnderItems:[{Slot:4b,id:"minecraft:emerald",count:3}],equipment:{head:{id:"minecraft:golden_helmet",count:1}}}
+                        """),
+                compound("""
+                        {id:"minecraft:player",UUID:[I;5,6,7,8],Pos:[1.0d,0.0d,0.0d],Inventory:[{Slot:1b,id:"minecraft:diamond_pickaxe",count:2}]}
+                        """)));
+        context.scoreboard().addObjective("test", "dummy");
+        Run run = runWithContext(context, """
+                execute store result score #hotbar test if items entity @a hotbar.0 minecraft:diamond_pickaxe
+                execute store result score #inventory test if items entity @a inventory.0 minecraft:oak_planks
+                execute store result score #ender test if items entity @a enderchest.4 minecraft:emerald
+                execute store result score #allPick test if items entity @a hotbar.* minecraft:diamond_pickaxe
+                execute store result score #helmet test if items entity @a armor.head minecraft:golden_helmet
+                """);
+
+        assertTrue(run.recorder().errors.isEmpty(), run.recorder().errors.toString());
+        assertEquals(Integer.valueOf(1), context.scoreboard().get("#hotbar", "test"));
+        assertEquals(Integer.valueOf(12), context.scoreboard().get("#inventory", "test"),
+                "inventory.0 对应玩家 NBT 的 Slot 9");
+        assertEquals(Integer.valueOf(3), context.scoreboard().get("#ender", "test"));
+        assertEquals(Integer.valueOf(3), context.scoreboard().get("#allPick", "test"),
+                "多个实体和多个槽位的匹配数量应相加");
+        assertEquals(Integer.valueOf(1), context.scoreboard().get("#helmet", "test"));
     }
 
     @Test

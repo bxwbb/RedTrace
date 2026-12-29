@@ -640,6 +640,14 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         }
     }
 
+    /** 解析并缓存物品标签，供只读预演评估 if/unless items。 */
+    public List<String> resolveItemTag(String rawId) {
+        synchronized (lock) {
+            requireReadableLocked();
+            return simulator.resolveItemTag(rawId);
+        }
+    }
+
     /** 读取数据包谓词文件，供编辑器只读预演执行 if/unless predicate <id>。 */
     public NbtTag resolvePredicate(String rawId) {
         synchronized (lock) {

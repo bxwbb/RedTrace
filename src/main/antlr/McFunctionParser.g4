@@ -231,6 +231,45 @@ terminalCondition
     | KW_ENTITY targetSelector
     | KW_BLOCK position blockPredicate
     | KW_SCORE scoreHolder scoreObjective (scoreComparator scoreHolder scoreObjective | KW_MATCHES randomRange)
+    | itemsCondition
+    ;
+
+// execute if/unless items block|entity <source> <slots> <item_predicate>
+itemsCondition
+    : KW_ITEMS (KW_BLOCK position | KW_ENTITY targetSelector) slotRange itemPredicate
+    ;
+
+// slotRange 优先解析原版固定名称（weapon.mainhand、armor.*、container.0 等），
+// 其他名称/命名空间 ID 与 SNBT 槽位源也按语法接收，由模拟器判断是否可用。
+slotRange
+    : resourceLocation
+    | slotName
+    | snbt
+    ;
+
+slotName
+    // 数字槽位名中的 ".0" 会被词法器整体识别为 NUMBER，而不是 DOT + NUMBER。
+    : name (DOT (name | STAR) | NUMBER)*
+    ;
+
+// 物品谓词：* / 物品 ID / #物品标签，后接可选的组件测试列表。
+itemPredicate
+    : (STAR | itemIdentifier) itemComponentTests?
+    ;
+
+itemIdentifier
+    : TAG_ID
+    | HASH_HOLDER
+    | resourceLocation
+    | name (DOT name)*
+    ;
+
+itemComponentTests
+    : LBRACK (itemComponentTest (COMMA itemComponentTest)*)? RBRACK
+    ;
+
+itemComponentTest
+    : (resourceLocation | name) ((OP_SET | TILDE) snbt)?
     ;
 
 // 数据包谓词 id 允许路径包含点和数字段，例如 luisb1202:random2.5。
@@ -356,6 +395,7 @@ name
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
     | KW_AS | KW_AT | KW_IN | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | COM_TEAM | COM_EFFECT | COM_KILL | COM_SUMMON | HASH_HOLDER
+    | KW_ITEMS
     ;
 
 // ==================== 资源位置 ====================

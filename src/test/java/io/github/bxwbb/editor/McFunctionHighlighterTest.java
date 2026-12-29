@@ -31,6 +31,26 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsExecuteItemsConditionTagsAndComponents() {
+        String line = "execute as @a if items entity @s weapon.mainhand "
+                + "#vm:valid_tools[minecraft:enchantments~[{enchantments:\"vm:vein_miner\","
+                + "levels:{min:1}}]] run tag @s add vmr.enchanted";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "if", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "items", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "weapon.mainhand", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "#vm:valid_tools", 0, McFunctionHighlighter.TAG_NAME);
+        assertStyle(styles, line, "minecraft:enchantments", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "\"vm:vein_miner\"", 0, McFunctionHighlighter.STRING);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "tag", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "vmr.enchanted", 0, McFunctionHighlighter.TAG_NAME);
+    }
+
+    @Test
     void highlightsSelectorScoresObjectivesAndRanges() {
         String line = "execute as @e[type=pig,scores={myscore=10,bar=1..5,"
                 + "negative=-5..-1,baz=..15,qux=5..}] run say ok";

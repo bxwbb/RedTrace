@@ -4508,7 +4508,7 @@ public final class EmacsSession {
                 context.storage(), context.scoreboard(), context.entities(),
                 debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
                 context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate,
-                context.teams(), context.dimensions());
+                context.teams(), context.dimensions(), debugSession::resolveItemTag);
         StopInfo stop = debugSession.getStopInfo().orElseThrow();
         return new NextInlineCommandPreview(nextLine,
                 new SourceLocation(stop.location().source(), nextLine + 1), preview);
@@ -4682,7 +4682,7 @@ public final class EmacsSession {
                     context.storage(), context.scoreboard(), context.entities(),
                     debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
                     context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate,
-                    context.teams(), context.dimensions());
+                    context.teams(), context.dimensions(), debugSession::resolveItemTag);
         }
         return null;
     }

@@ -90,6 +90,7 @@ public final class FunctionSimulator {
     private final Map<String, RandomSequence> randomSequences = new LinkedHashMap<>();
     private final Map<String, List<String>> entityTypeTagCache = new HashMap<>();
     private final Map<String, List<String>> blockTagCache = new HashMap<>();
+    private final Map<String, List<String>> itemTagCache = new HashMap<>();
     private long randomDefaultSeed;
     private boolean randomDefaultIncludeWorldSeed = true;
     private boolean randomDefaultIncludeSequenceId = true;
@@ -902,6 +903,12 @@ public final class FunctionSimulator {
                 new LinkedHashSet<>());
     }
 
+    /** 从数据包 tags/item 与内置原版物品标签读取物品标签并展开嵌套标签。 */
+    public List<String> resolveItemTag(String rawId) {
+        return resolveTypeTag(rawId, List.of("item", "items"), itemTagCache, "物品",
+                new LinkedHashSet<>());
+    }
+
     private List<String> resolveTypeTag(String rawId, List<String> kinds,
                                         Map<String, List<String>> cache, String label,
                                         Set<String> visiting) {
@@ -935,7 +942,9 @@ public final class FunctionSimulator {
             TypeTagDefinition packTag = file == null
                     ? null : readTypeTagFile(file, id, label);
             TypeTagDefinition vanillaTag = kinds.contains("entity_type")
-                    ? readBundledEntityTypeTag(namespace, pathName, id, label) : null;
+                    ? readBundledEntityTypeTag(namespace, pathName, id, label)
+                    : kinds.contains("item")
+                    ? readBundledItemTag(namespace, pathName, id, label) : null;
             if (packTag == null && vanillaTag == null) {
                 throw new CommandExecutionException("找不到" + label + "标签：#" + id);
             }
@@ -986,6 +995,18 @@ public final class FunctionSimulator {
                                                        String id, String label) {
         try {
             Optional<String> text = VanillaTags.loadEntityType(namespace, pathName);
+            if (text.isEmpty()) return null;
+            return parseTypeTagDefinition(SnbtParser.parse(text.get()), id, label);
+        } catch (IOException | RuntimeException exception) {
+            throw new CommandExecutionException("读取内置原版" + label + "标签 #" + id + " 失败："
+                    + messageOf(exception));
+        }
+    }
+
+    private TypeTagDefinition readBundledItemTag(String namespace, String pathName,
+                                                 String id, String label) {
+        try {
+            Optional<String> text = VanillaTags.loadItem(namespace, pathName);
             if (text.isEmpty()) return null;
             return parseTypeTagDefinition(SnbtParser.parse(text.get()), id, label);
         } catch (IOException | RuntimeException exception) {
@@ -3883,6 +3904,22 @@ public final class FunctionSimulator {
                 details.add(ExecuteTrace.leaf(outcome.unavailable()
                         ? "匹配结果：未知（引用方块信息不足）"
                         : "匹配结果：result=" + outcome.resultCount()));
+            } else if (condition.itemsCondition() != null) {
+                McFunctionParser.ItemsConditionContext items = condition.itemsCondition();
+                if (items.KW_BLOCK() != null) {
+                    int[] position = resolveBlockPosition(items.position());
+                    details.add(ExecuteTrace.leaf("方块位置：" + position[0] + " "
+                            + position[1] + " " + position[2]));
+                } else {
+                    details.add(ExecuteTrace.leaf("实体选择器："
+                            + items.targetSelector().getText()));
+                }
+                details.add(ExecuteTrace.leaf("槽位：" + items.slotRange().getText()));
+                details.add(ExecuteTrace.leaf("物品谓词："
+                        + items.itemPredicate().getText()));
+                details.add(ExecuteTrace.leaf(outcome.unavailable()
+                        ? "匹配结果：未知（方块实体信息不足）"
+                        : "匹配结果：result=" + outcome.resultCount()));
             }
         }
         boolean holds = unless ? !outcome.matches() : outcome.matches();
@@ -3923,6 +3960,9 @@ public final class FunctionSimulator {
 
     private ConditionResult evaluateTerminalCondition(McFunctionParser.TerminalConditionContext condition,
                                                         CommandCall call) {
+        if (condition.itemsCondition() != null) {
+            return evaluateItemsCondition(condition.itemsCondition(), call);
+        }
         if (condition.KW_BLOCK() != null) {
             Boolean matched = evaluateBlockCondition(condition);
             if (matched == null) {
@@ -4090,6 +4130,82 @@ public final class FunctionSimulator {
                     knownType, block.states(), checks, block.blockEntityState(), block.nbt()));
         }
         return matched;
+    }
+
+    /** execute if/unless items：按槽位读取实体或方块容器中的物品，返回匹配物品数量之和。 */
+    private ConditionResult evaluateItemsCondition(McFunctionParser.ItemsConditionContext items,
+                                                     CommandCall call) {
+        ItemPredicateMatcher predicate = ItemPredicateMatcher.from(items.itemPredicate());
+        String slot = items.slotRange().getText();
+        if (items.KW_BLOCK() != null) {
+            int[] position = resolveBlockPosition(items.position());
+            ReferencedBlock block = context.block(source.dimension(),
+                    position[0], position[1], position[2]);
+            if (block == null) {
+                block = new ReferencedBlock(source.dimension(), position[0], position[1], position[2],
+                        null, null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null);
+                context.putBlock(block);
+            }
+            if (block.blockEntityState() == ReferencedBlock.BlockEntityState.UNKNOWN) {
+                try {
+                    Optional<ReferencedBlock> loaded = serverCommandMirror.loadBlockEntity(
+                            block.dimension(), block.x(), block.y(), block.z());
+                    if (loaded.isPresent()) {
+                        ReferencedBlock fetched = loaded.get();
+                        block = new ReferencedBlock(block.dimension(), block.x(), block.y(), block.z(),
+                                block.type(), block.states(), block.typeChecks(),
+                                fetched.blockEntityState(), fetched.nbt());
+                        context.putBlock(block);
+                    }
+                } catch (IOException exception) {
+                    throw new CommandExecutionException(EditorLocalization.t(
+                            "Failed to sync game state from Minecraft server: %s",
+                            messageOf(exception)));
+                }
+            }
+            if (block.blockEntityState() == ReferencedBlock.BlockEntityState.UNKNOWN) {
+                return new ConditionResult(false, 0, true);
+            }
+            if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT) {
+                return new ConditionResult(false, 0);
+            }
+            ItemSlotResolver.Result slots = ItemSlotResolver.collect(block.nbt(), slot, true);
+            if (!slots.valid()) {
+                return new ConditionResult(false, 0);
+            }
+            return matchedItems(slots.stacks(), predicate);
+        }
+        List<TargetSelector.Target> selected = selectTargets(items.targetSelector().getText(), call);
+        if (selected.isEmpty()) {
+            return new ConditionResult(false, 0);
+        }
+        long total = 0;
+        for (TargetSelector.Target target : selected) {
+            ItemSlotResolver.Result slots = ItemSlotResolver.collect(
+                    target.entity(), slot, false);
+            if (!slots.valid()) {
+                return new ConditionResult(false, 0);
+            }
+            for (NbtCompound stack : slots.stacks()) {
+                if (predicate.matches(stack, this::resolveItemTag)) {
+                    total += ItemPredicateMatcher.itemCount(stack);
+                }
+            }
+        }
+        int count = (int) Math.min(Integer.MAX_VALUE, total);
+        return new ConditionResult(count > 0, count);
+    }
+
+    private ConditionResult matchedItems(List<NbtCompound> stacks,
+                                         ItemPredicateMatcher predicate) {
+        long total = 0;
+        for (NbtCompound stack : stacks) {
+            if (predicate.matches(stack, this::resolveItemTag)) {
+                total += ItemPredicateMatcher.itemCount(stack);
+            }
+        }
+        int count = (int) Math.min(Integer.MAX_VALUE, total);
+        return new ConditionResult(count > 0, count);
     }
 
     private int[] resolveBlockPosition(McFunctionParser.PositionContext position) {
