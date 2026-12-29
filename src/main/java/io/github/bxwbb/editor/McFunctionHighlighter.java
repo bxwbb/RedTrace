@@ -256,11 +256,14 @@ final class McFunctionHighlighter {
                     } else if (word.equals("execute") || word.equals("return")) {
                         inExecute = true;
                         afterRun = false;
-                    } else if (first && (word.equals("say") || word.equals("tellraw"))) {
-                        // say/tellraw 的剩余整行都是消息，其中 # 和关键字不应被当作注释/关键字。
+                    } else if (first && word.equals("say")) {
+                        // say 的剩余整行都是消息，其中 # 和关键字不应被当作注释/关键字。
                         if (index < length) {
                             Arrays.fill(styles, index, length, STRING);
                         }
+                        break;
+                    } else if ((first || afterRun) && word.equals("tellraw")) {
+                        highlightTellrawArguments(line, styles, index);
                         break;
                     }
                     continue;
@@ -375,6 +378,23 @@ final class McFunctionHighlighter {
         int idEnd = highlightDataStorageId(line, styles, sourceEnd);
         int pathEnd = highlightDataPath(line, styles, idEnd);
         return pathEnd > idEnd ? pathEnd : idEnd;
+    }
+
+    /** `tellraw <targets> <text component>`：目标使用选择器/实体目标配色，组件按 JSON 语法着色。 */
+    private static void highlightTellrawArguments(String line, int[] styles, int start) {
+        int targetStart = skipSpaces(line, start);
+        if (targetStart >= line.length()) return;
+        int targetEnd;
+        if (isSelectorStart(line, targetStart)) {
+            targetEnd = scanSelector(line, targetStart);
+            highlightSelector(line, styles, targetStart, targetEnd);
+        } else {
+            targetEnd = highlightDataEntityTarget(line, styles, targetStart);
+        }
+        int componentStart = skipSpaces(line, targetEnd);
+        if (componentStart >= line.length()) return;
+        int[] componentStyles = JsonTagHighlighter.highlight(line.substring(componentStart));
+        System.arraycopy(componentStyles, 0, styles, componentStart, componentStyles.length);
     }
 
     /** 所有有效的 {@code $(key)} 宏占位符统一使用宏样式，包括字符串消息中的占位符。 */

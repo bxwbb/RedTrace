@@ -516,6 +516,26 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void tellrawTargetsUseSelectorColorsAndTextComponentsUseJsonColors() {
+        String line = "tellraw @s {\"text\":\"VeinMiner enabled for you.\",\"color\":\"green\"}";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "tellraw", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "\"text\"", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "\"VeinMiner enabled for you.\"", 0, McFunctionHighlighter.STRING);
+        assertStyle(styles, line, "\"color\"", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "\"green\"", 0, McFunctionHighlighter.STRING);
+
+        String nested = "execute run tellraw @s {\"text\":\"hi\"}";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "tellraw", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(nestedStyles, nested, "\"text\"", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "\"hi\"", 0, McFunctionHighlighter.STRING);
+    }
+
+    @Test
     void highlightsMacroPlaceholdersAndNumbersWithSuffixes() {
         String line = "data modify storage t:d n compute add value $(amount) 1b -2.5f .5d 1e3";
         int[] styles = McFunctionHighlighter.highlight(line);
