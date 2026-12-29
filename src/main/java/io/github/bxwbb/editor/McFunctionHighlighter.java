@@ -428,7 +428,11 @@ final class McFunctionHighlighter {
             return afterKeyword;
         }
         boolean macro = scanMacro(line, identifierStart) == identifierEnd;
-        Arrays.fill(styles, identifierStart, identifierEnd, macro ? MACRO : BLOCK_ID);
+        boolean blockTagLink = !macro && line.charAt(identifierStart) == '#'
+                && identifierEnd > identifierStart + 1
+                && line.substring(identifierStart, identifierEnd).indexOf("$(") < 0;
+        Arrays.fill(styles, identifierStart, identifierEnd,
+                macro ? MACRO : blockTagLink ? FUNCTION_NAME : BLOCK_ID);
         cursor = identifierEnd;
 
         int statesStart = skipSpaces(line, cursor);

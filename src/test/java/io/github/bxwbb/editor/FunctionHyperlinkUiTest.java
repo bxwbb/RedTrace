@@ -113,4 +113,26 @@ class FunctionHyperlinkUiTest {
         assertEquals(predicate.toAbsolutePath().normalize(), session.buffer().path().orElseThrow());
         assertTrue(session.message().startsWith("Jumped to function:"), session.message());
     }
+
+    @Test
+    void blockTagInExecuteConditionOpensBlockTagJsonAndSupportsHoverPreview() throws IOException {
+        Path main = write("pack/data/demo/function/block-tag-link.mcfunction",
+                "$execute unless block ~ ~ ~ #demo:excluded_blocks"
+                        + " if block ~ ~ ~ #$(match) run function demo:lib/queue\n");
+        Path tag = write("pack/data/demo/tags/block/excluded_blocks.json",
+                "{\"values\":[\"minecraft:stone\"]}");
+        EmacsSession session = session(main);
+        session.selectedWindow().charOffset =
+                session.buffer().line(0).indexOf("#demo:excluded_blocks") + 4;
+        session.tickHover(1000L);
+        session.tickHover(1000L + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+        assertTrue(session.hoverPreview() != null
+                        && session.hoverPreview().target().toAbsolutePath().normalize()
+                        .equals(tag.toAbsolutePath().normalize()),
+                "方块标签超链接也应支持悬停代码预览");
+        followLink(session);
+        assertEquals("excluded_blocks.json", session.buffer().displayName());
+        assertEquals(tag.toAbsolutePath().normalize(), session.buffer().path().orElseThrow());
+        assertTrue(session.message().startsWith("Jumped to function:"), session.message());
+    }
 }

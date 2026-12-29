@@ -5535,6 +5535,8 @@ public final class EmacsSession {
             target = FunctionLinks.resolveEntityTypeTag(source, debugPackRoot, token).orElse(null);
         } else if (isPredicateReference(line, start)) {
             target = FunctionLinks.resolvePredicate(source, debugPackRoot, token).orElse(null);
+        } else if (isBlockTagReference(line, start)) {
+            target = FunctionLinks.resolveBlockTag(source, debugPackRoot, token).orElse(null);
         } else {
             target = FunctionLinks.resolve(source, debugPackRoot, token).orElse(null);
         }
@@ -5565,6 +5567,39 @@ public final class EmacsSession {
             index--;
         }
         return line.substring(index + 1, end).equals("predicate");
+    }
+
+    /** 判断函数名高亮 token 是否是 execute if/unless block <pos> 后的方块标签引用。 */
+    private static boolean isBlockTagReference(String line, int tokenStart) {
+        if (tokenStart <= 0 || tokenStart >= line.length() || line.charAt(tokenStart) != '#') {
+            return false;
+        }
+        int index = tokenStart;
+        for (int token = 0; token < 3; token++) {
+            index = skipWhitespaceBackwards(line, index);
+            if (index < 0) return false;
+            int end = index + 1;
+            while (index >= 0 && !Character.isWhitespace(line.charAt(index))) index--;
+            if (end <= index + 1) return false;
+        }
+        index = skipWhitespaceBackwards(line, index + 1);
+        if (index < 0) return false;
+        int blockEnd = index + 1;
+        while (index >= 0 && Character.isLetterOrDigit(line.charAt(index))) index--;
+        if (!line.substring(index + 1, blockEnd).equals("block")) return false;
+        index = skipWhitespaceBackwards(line, index + 1);
+        if (index < 0) return false;
+        int conditionEnd = index + 1;
+        while (index >= 0 && Character.isLetterOrDigit(line.charAt(index))) index--;
+        String condition = line.substring(index + 1, conditionEnd);
+        return condition.equals("if") || condition.equals("unless");
+    }
+
+    /** 从 index 前一个字符开始向前跳过空白，返回最后一个非空白字符下标；没有时返回 -1。 */
+    private static int skipWhitespaceBackwards(String line, int index) {
+        index--;
+        while (index >= 0 && Character.isWhitespace(line.charAt(index))) index--;
+        return index;
     }
 
     /**

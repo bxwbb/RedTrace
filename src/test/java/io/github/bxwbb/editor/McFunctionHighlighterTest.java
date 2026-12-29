@@ -99,7 +99,7 @@ class McFunctionHighlighterTest {
 
         String tagLine = "execute if block 0 64 0 #minecraft:logs[axis=y] run say found";
         int[] tagStyles = McFunctionHighlighter.highlight(tagLine);
-        assertStyle(tagStyles, tagLine, "#minecraft:logs", 0, McFunctionHighlighter.BLOCK_ID);
+        assertStyle(tagStyles, tagLine, "#minecraft:logs", 0, McFunctionHighlighter.FUNCTION_NAME);
         assertStyle(tagStyles, tagLine, "axis", 0, McFunctionHighlighter.BLOCK_STATE);
         int tagAxisValue = tagLine.indexOf("axis=") + "axis=".length();
         assertStyle(tagStyles, tagLine, "y", tagAxisValue, McFunctionHighlighter.STRING);
@@ -113,6 +113,24 @@ class McFunctionHighlighterTest {
         assertStyle(fragmentStyles, fragment, "block", 0, McFunctionHighlighter.KEYWORD);
         assertStyle(fragmentStyles, fragment, "~", 0, McFunctionHighlighter.NUMBER);
         assertStyle(fragmentStyles, fragment, "water", 0, McFunctionHighlighter.BLOCK_ID);
+    }
+
+    @Test
+    void blockTagsInExecuteConditionsUseLinkStyleAndMacroTagsStayMacro() {
+        String line = "$execute unless block ~ ~ ~ #vm:excluded_blocks"
+                + " if block ~ ~ ~ #$(match) run function vm:queue/append_here";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "#vm:excluded_blocks", 0, McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(styles, line, "vm:queue/append_here", 0, McFunctionHighlighter.FUNCTION_NAME);
+        int macroTagStart = line.indexOf("#$(");
+        assertEquals(McFunctionHighlighter.BLOCK_ID, styles[macroTagStart],
+                "含宏占位符的方块标签不能按静态标签链接着色");
+        assertStyle(styles, line, "$(match)", 0, McFunctionHighlighter.MACRO);
+
+        String fragment = "unless block ~ ~ ~ #vm:excluded_blocks";
+        int[] fragmentStyles = McFunctionHighlighter.highlight(fragment);
+        assertStyle(fragmentStyles, fragment, "#vm:excluded_blocks", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
     }
 
     @Test
