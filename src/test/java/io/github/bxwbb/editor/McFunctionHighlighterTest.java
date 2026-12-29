@@ -594,6 +594,16 @@ class McFunctionHighlighterTest {
         assertStyle(macroCallStyles, macroCall, "vm:runtime", 0, McFunctionHighlighter.OBJECTIVE);
         assertStyle(macroCallStyles, macroCall, "owner", 0, McFunctionHighlighter.BLOCK_STATE);
 
+        String entityCall = "function vm:detection/check_present with entity @s data";
+        int[] entityCallStyles = McFunctionHighlighter.highlight(entityCall);
+        assertStyle(entityCallStyles, entityCall, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(entityCallStyles, entityCall, "vm:detection/check_present", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(entityCallStyles, entityCall, "with", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(entityCallStyles, entityCall, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(entityCallStyles, entityCall, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(entityCallStyles, entityCall, "data", 0, McFunctionHighlighter.BLOCK_STATE);
+
         String macroFunction = "$function demo:lib/scan with storage t:d args";
         int[] macroFunctionStyles = McFunctionHighlighter.highlight(macroFunction);
         assertStyle(macroFunctionStyles, macroFunction, "$", 0, McFunctionHighlighter.MACRO);

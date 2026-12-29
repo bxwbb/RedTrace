@@ -104,6 +104,7 @@ com_compute
 // function <name>
 // function <name> <SNBT compound>
 // function <name> with storage <rl> [<path>]
+// function <name> with entity <target> [<path>]
 com_function
     : KW_FUNCTION functionTarget functionArguments?
     ;
@@ -115,6 +116,7 @@ functionTarget
 
 functionArguments
     : KW_WITH CH_STORAGE resourceLocation nbt_expr?
+    | KW_WITH KW_ENTITY entityTarget nbt_expr?
     | snbt
     ;
 

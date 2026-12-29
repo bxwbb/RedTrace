@@ -3520,7 +3520,7 @@ public final class FunctionSimulator {
 
     private CommandResult executeFunction(McFunctionParser.Com_functionContext function, CommandCall call) {
         String name = function.functionTarget().getText();
-        NbtCompound macroArguments = resolveMacroArguments(function.functionArguments());
+        NbtCompound macroArguments = resolveMacroArguments(function.functionArguments(), call);
         List<String> targets = resolveFunctionTargets(name);
         boolean stopAtFirstResult = stopFunctionSequenceAtFirstResult;
         boolean previousStopMode = stopFunctionSequenceAtFirstResult;
@@ -3532,37 +3532,48 @@ public final class FunctionSimulator {
         }
     }
 
-    /** 解析 function 命令的参数：直接 SNBT 复合标签，或 with storage <id> [<path>]。 */
-    private NbtCompound resolveMacroArguments(McFunctionParser.FunctionArgumentsContext arguments) {
+    /** 解析 function 命令的参数：直接 SNBT 复合标签，或 with storage/entity 的 NBT 复合标签。 */
+    private NbtCompound resolveMacroArguments(McFunctionParser.FunctionArgumentsContext arguments,
+                                              CommandCall call) {
         if (arguments == null) {
             return null;
         }
         if (arguments.KW_WITH() != null) {
+            if (arguments.KW_ENTITY() != null) {
+                NbtCompound entity = resolveSingleEntityTarget(
+                        arguments.entityTarget(), "function 宏参数", call);
+                return macroCompound(entity, arguments.nbt_expr());
+            }
             String storageId = arguments.resourceLocation().getText();
             NbtCompound root = context.storage().findRoot(storageId);
             if (root == null) {
                 throw new CommandExecutionException("storage " + storageId + " 不存在，无法传递宏参数");
             }
-            if (arguments.nbt_expr() == null) {
-                return root.copy();
-            }
-            NbtPath path = NbtPath.parse(arguments.nbt_expr().getText());
-            List<NbtTag> values = path.get(root);
-            if (values.size() != 1) {
-                throw new CommandExecutionException(
-                        "宏参数路径 " + path.describe() + " 需要恰好选中一个复合标签，实际选中 "
-                                + values.size() + " 个");
-            }
-            if (!(values.getFirst() instanceof NbtCompound compound)) {
-                throw new CommandExecutionException(
-                        "宏参数必须是复合标签，实际为 " + values.getFirst().toSnbt());
-            }
-            return compound.copy();
+            return macroCompound(root, arguments.nbt_expr());
         }
         NbtTag direct = SnbtParser.build(arguments.snbt());
         if (!(direct instanceof NbtCompound compound)) {
             throw new CommandExecutionException(
                     "function 的直接参数必须是复合标签 SNBT，实际为 " + direct.toSnbt());
+        }
+        return compound.copy();
+    }
+
+    private static NbtCompound macroCompound(NbtCompound root,
+                                             McFunctionParser.Nbt_exprContext pathExpression) {
+        if (pathExpression == null) {
+            return root.copy();
+        }
+        NbtPath path = NbtPath.parse(pathExpression.getText());
+        List<NbtTag> values = path.get(root);
+        if (values.size() != 1) {
+            throw new CommandExecutionException(
+                    "宏参数路径 " + path.describe() + " 需要恰好选中一个复合标签，实际选中 "
+                            + values.size() + " 个");
+        }
+        if (!(values.getFirst() instanceof NbtCompound compound)) {
+            throw new CommandExecutionException(
+                    "宏参数必须是复合标签，实际为 " + values.getFirst().toSnbt());
         }
         return compound.copy();
     }

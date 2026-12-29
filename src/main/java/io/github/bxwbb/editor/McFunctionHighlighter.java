@@ -337,7 +337,7 @@ final class McFunctionHighlighter {
         return styles;
     }
 
-    /** `function <id> with storage <id> [<path>]` 或直接 SNBT 宏参数。 */
+    /** `function <id> with storage|entity ... [<path>]` 或直接 SNBT 宏参数。 */
     private static int highlightFunctionArguments(String line, int[] styles, int start) {
         int cursor = skipSpaces(line, start);
         if (cursor >= line.length()) return start;
@@ -350,14 +350,29 @@ final class McFunctionHighlighter {
             return start;
         }
         Arrays.fill(styles, cursor, wordEnd, KEYWORD);
-        int storageStart = skipSpaces(line, wordEnd);
-        int storageEnd = scanDataWord(line, storageStart);
-        if (storageEnd == storageStart
-                || !line.substring(storageStart, storageEnd).equals("storage")) {
+        int sourceStart = skipSpaces(line, wordEnd);
+        int sourceEnd = scanDataWord(line, sourceStart);
+        if (sourceEnd == sourceStart) {
             return wordEnd;
         }
-        Arrays.fill(styles, storageStart, storageEnd, KEYWORD);
-        int idEnd = highlightDataStorageId(line, styles, storageEnd);
+        String source = line.substring(sourceStart, sourceEnd);
+        if (!source.equals("storage") && !source.equals("entity")) {
+            return wordEnd;
+        }
+        Arrays.fill(styles, sourceStart, sourceEnd, KEYWORD);
+        if (source.equals("entity")) {
+            int targetStart = skipSpaces(line, sourceEnd);
+            int targetEnd;
+            if (isSelectorStart(line, targetStart)) {
+                targetEnd = scanSelector(line, targetStart);
+                highlightSelector(line, styles, targetStart, targetEnd);
+            } else {
+                targetEnd = highlightDataEntityTarget(line, styles, sourceEnd);
+            }
+            int pathEnd = highlightDataPath(line, styles, targetEnd);
+            return pathEnd > targetEnd ? pathEnd : targetEnd;
+        }
+        int idEnd = highlightDataStorageId(line, styles, sourceEnd);
         int pathEnd = highlightDataPath(line, styles, idEnd);
         return pathEnd > idEnd ? pathEnd : idEnd;
     }

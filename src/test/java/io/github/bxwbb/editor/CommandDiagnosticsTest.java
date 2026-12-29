@@ -199,4 +199,10 @@ class CommandDiagnosticsTest {
                 "跳过宏行时仍应保留后续物理行号");
         assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, diagnostics.getFirst().kind());
     }
+
+    @Test
+    void functionWithEntityMacroArgumentsProducesNoParseDiagnostic() throws IOException {
+        assertTrue(CommandDiagnostics.parse(buffer(
+                "function vm:detection/check_present with entity @s data\n")).isEmpty());
+    }
 }

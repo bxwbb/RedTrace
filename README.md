@@ -696,7 +696,7 @@ function #demo:lib/all
 ```
 
 - 函数 id 的格式是 `namespace:path`，解析到 `<pack-root>/data/<namespace>/function/<path>.mcfunction`；也会尝试旧版的 `functions` 目录。`--root` 可以直接指向 `data` 目录。
-- **三种调用形式**：`function <name>` 无参数；`function <name> <arguments>` 直接传入 SNBT 复合标签；`function <name> with storage <id> [<path>]` 从 storage 取参数。省略 path 时使用整个 storage 根复合标签；带 path 时必须恰好选中一个复合标签，否则命令失败。依赖世界数据的 `with block ...` / `with entity ...` 暂不支持（RedTrace 没有方块/实体模型）。函数调用的语法高亮会区分函数名、`with`/`storage`、storage 资源位置和参数路径。
+- **调用形式**：`function <name>` 无参数；`function <name> <arguments>` 直接传入 SNBT 复合标签；`function <name> with storage <id> [<path>]` 从 storage 取参数；`function <name> with entity <target> [<path>]` 从单个实体的 NBT 路径取参数（例如 `with entity @s data`）。省略 path 时使用整个 storage 根或实体数据；带 path 时必须恰好选中一个复合标签，否则命令失败。`with block ...` 暂不支持。函数调用的语法高亮会区分函数名、`with`、`storage`/`entity`、资源位置/实体目标和参数路径。
 - **函数标签**：`<name>` 也可以写成 `#namespace:path`，读取 `<pack-root>/data/<namespace>/tags/function/<path>.json`（兼容旧版 `functions`）。`values` 的字符串或 `{"id":"...","required":false}` 对象按定义顺序执行；嵌套的 `#tag` 会展开，重复的同一函数 id 只执行首次出现，`required:false` 的缺失函数/标签跳过，必需项缺失或标签循环会报错。`function #tag` 直接调用会执行标签中的所有函数；所有非 Void 函数的返回值相加作为 `result`；标签内全是 Void 函数时结果为 Void。
 - **返回值传播**：没有执行过 `return` 就正常到达末尾的函数是 **Void**；单个函数执行 `return` 后立即结束，函数的 success/result 等于该 `return` 自身的输出。`return run function #tag` 会在首个非 Void 返回值处停止整个标签执行，并返回该值；`return run execute store ... run function #tag` 同样在写入 store 后传播第一个非 Void 返回值。`execute if/unless function #tag` 依次执行标签函数，跳过 Void，遇到首个非 Void 结果即据此判断（成功且非 0 为真）并停止后续标签函数。Void 函数用于 `execute store` 时不会写入；`return run function` 遇到 Void 函数时自身失败并输出 0。
 - **主文件/被调函数解析**：主文件在开始前整体解析，主文件语法错误会直接报错退出，不执行任何一行；被调用函数解析失败只会让调用它的那一行失败，调用者可以继续执行。
@@ -704,7 +704,7 @@ function #demo:lib/all
 #### 宏函数
 
 - 函数中只要有一行的首个非空白字符是 `$`，整个函数就是**宏函数**。只有这些 `$` 行是宏命令：去掉 `$`、把 `$(key)` 替换为本次调用传入复合标签的对应值后，再作为普通命令解析；其他行按普通函数行原样解析（不做占位符替换）。每条宏行至少要有一个有效 `$(key)`，`key` 只能由 `[A-Za-z0-9_]` 组成。
-- 通过 `function demo:macro {key:...}` 或 `function demo:macro with storage <id> [<path>]` 传参；`with storage` 不带路径时把整个 storage 根作为参数复合标签。额外未使用的键允许存在，但宏行用到的键缺失会让调用行失败；宏函数没有传参数复合标签也会失败。
+- 通过 `function demo:macro {key:...}`、`function demo:macro with storage <id> [<path>]` 或 `function demo:macro with entity <target> [<path>]` 传参；`with storage` 不带路径时把整个 storage 根作为参数复合标签，`with entity` 则从单个实体的指定 NBT 路径（如 `@s data`）读取复合标签。额外未使用的键允许存在，但宏行用到的键缺失会让调用行失败；宏函数没有传参数复合标签也会失败。
 - **参数替换规则**（按 Wiki）：`Byte/Short/Int/Long` 转成不带 `b/s/L` 后缀的十进制整数；`Float/Double` 转成不带 `f/d` 后缀的普通十进制文本，最多 15 位小数，科学计数法展开（例如 `1.2E1d` → `12`）；`String` 使用不带最外层引号的原始值；`List/Compound/ByteArray/IntArray/LongArray` 使用相应 SNBT 文本。字符串参数插入后如果包含空格/特殊字符，由宏行本身决定是否放在引号或 `say` 消息中。
 - 非宏函数收到直接参数或 `with storage` 复合标签时会忽略这些参数而不报错（参数源仍按语法解析）。替换后形成非法命令、宏行缺少有效占位符、缺少参数等会让整个宏函数在本次调用中解析失败，该 `function` 行报错而调用者继续执行。
 
@@ -1186,6 +1186,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 支持 `function <name> with entity <target> [<path>]` 宏参数来源：从单个实体（如 `@s`）的 NBT 路径读取复合标签作为宏参数，省略路径时使用整个实体数据；路径必须恰好选中一个复合标签。修复所属函数调用的语法高亮：`with`、`entity`、实体目标和后续 NBT 路径分别着色，`data` 等路径键不再被误识别为 `data` 命令。补充实体 NBT 宏参数执行、非复合标签报错、解析诊断和高亮回归测试。
 - 行号栏错误标识：当前缓冲区的解析错误、参数校验错误和运行期错误所在行，其行号使用红色背景、白色加粗文字，即使不是当前行也直接可见；当前行本身有错误时红色背景覆盖普通橙色当前行样式。新增未移动光标、相对行号红色背景以及当前错误行优先级回归测试。
 - 补充宏与函数参数高亮：`function <id> with storage <id> [<path>]` 的 `with`/`storage`、资源位置和参数路径按语义着色；宏行开头的 `$` 与所有有效 `$(key)`（包括 `say`/`tellraw` 消息中的占位符）统一使用宏样式，渲染为淡黄背景、黑色文字的反色效果。宏行悬停：已调用宏函数（调试暂停或最近一次普通模拟/调试记录参数）的行首 `$` 停留约 650ms 后，在原位置显示去掉 `$` 并替换占位符后的实际命令行，未达到阈值或光标离开/按键时恢复，且不修改缓冲区；编辑器诊断跳过宏行、保留其他行的诊断。新增高亮、反色、函数参数、普通/调试悬停展开和宏参数记录回归测试。
 - 修复 `execute store result|success storage` 的语法高亮：storage 资源位置、NBT 路径、数据类型和 scale 现在分别着色，路径键 `value` 不再被误当作 `data ... value` 关键字；`scoreboard players get`/`reset` 也改用与 `set`/`add`/`remove` 相同的目标和记分项着色。新增用户给出的 `execute store result storage vm:runtime owner.value int 1 run scoreboard players get @s vmr.owner` 高亮回归测试，并补充该命令的解析/执行测试。
@@ -1359,7 +1360,7 @@ RedTrace 仍在持续完善，很多命令边界和调试交互都是在实际�
 RedTrace 的目标是**可预测地验证函数文件的数据逻辑**，因此只实现上面的子集：
 
 - 只有 `storage` 数据源；没有世界、方块、实体、玩家、坐标、选择器、`block` / `entity` NBT、标签、`bossbar`、`schedule`、`tick` / `load` 函数等游戏机制。`random` 支持 `value`/`roll`、完整 int_range 形式、可选命名随机序列与 `reset *|<sequence>` 的 seed/两个布尔参数，但使用固定世界种子的模拟伪随机，不保证和原版随机值逐位一致；`return` 支持整数/`fail`/`run` 返回值；实体条件和其他游戏机制不支持。记分板提供纯内存子集：objectives add/remove/list、players set/add/remove/get/reset/operation/enable（=、+=、-=、*=、/=、%=、><、<、>）、execute if/unless score 比较与 matches 范围、execute store result/success score；支持选择器、字面分数持有者、实体 UUID 和 `*`，不支持团队、display/编号格式或作为 NBT/data 读取。
-- 函数命令会读取 `tags/function` 的 JSON（`#namespace:path`）并支持嵌套/`required:false`；`execute if/unless predicate <namespace:path>` 会读取数据包谓词 JSON（`data/<namespace>/predicate/<path>.json`，兼容旧版 `predicates/`，支持 `condition`/`type` 字段及嵌套谓词）；loot table、advancement 等 JSON 资源仍不读取。内联谓词是 RedTrace 的 SNBT 扩展。`function ... with block/entity` 依赖方块实体/实体数据，暂不支持；函数标签也没有实现 `#tick`/`#load` 自动调度。
+- 函数命令会读取 `tags/function` 的 JSON（`#namespace:path`）并支持嵌套/`required:false`；`execute if/unless predicate <namespace:path>` 会读取数据包谓词 JSON（`data/<namespace>/predicate/<path>.json`，兼容旧版 `predicates/`，支持 `condition`/`type` 字段及嵌套谓词）；loot table、advancement 等 JSON 资源仍不读取。内联谓词是 RedTrace 的 SNBT 扩展。`function ... with entity` 已支持从实体 NBT 路径读取宏参数；`function ... with block` 依赖方块实体数据，暂不支持；函数标签也没有实现 `#tick`/`#load` 自动调度。
 - `say` 只是原样输出文本，不解析 JSON 文本组件、选择器或 `@` 替换；`tellraw` 仅模拟纯文本组件子集（`text`/`translate`/`extra`），不处理颜色、点击/悬停事件和真实接收者。
 - `compute`、内联 `predicate` 以及 `data modify ... insert` 的 `index` 处理属于 RedTrace 自己明确规定的语义；版本更新后请以本 README 和测试为准，不要直接假设与原版完全一致。
 - 函数文件在每次调用时解析（宏函数会先展开再解析）；没有 Java 热重载、并发调度或持久化。一次普通命令失败后不会回滚已经完成的数据修改，这与逐个执行命令的直觉一致。

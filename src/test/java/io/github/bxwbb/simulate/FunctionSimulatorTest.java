@@ -1754,6 +1754,28 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void macroFunctionWithEntityReadsCompoundFromEntityNbtPath() throws IOException {
+        Path pack = tempDir.resolve("macro-entity-pack");
+        writeFunction(pack, "demo:macro", "$say $(name)-$(n)\n");
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(entity("""
+                {id:"minecraft:player",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4],
+                 data:{name:"Steve",n:7}}
+                """)));
+
+        Run run = runWithPack(context, pack, "data/demo/function/main.mcfunction", """
+                function demo:macro with entity @s data
+                function demo:macro with entity @s data.name
+                say done
+                """);
+
+        assertEquals(List.of("Steve-7", "done"), run.recorder().says);
+        assertEquals(1, run.simulator().getFailedCommandCount());
+        assertTrue(run.recorder().errors.getFirst().contains("宏参数必须是复合标签"),
+                run.recorder().errors.toString());
+    }
+
+    @Test
     void functionTagsRunDeduplicatedFunctionsSequenceResultsAndOptionalEntries() throws IOException {
         Path pack = tempDir.resolve("function-tag-pack");
         writeFunction(pack, "demo:tag_a", "say a\nreturn 5\nsay a-never\n");
