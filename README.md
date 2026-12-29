@@ -2,7 +2,7 @@
 
 **中文** | [English](README_EN.md)
 
-**当前版本：v1.2.2**
+**当前版本：v1.3.0**
 
 > **模拟目标：Minecraft Java 版 26.3**
 
@@ -32,13 +32,13 @@ RedTrace 不在本地重建实体、方块或世界存档；需要真实世界�
 # 构建编辑器可执行 fat jar 和轻量 API jar
 .\gradlew.bat shadowJar apiJar
 # 编辑器 jar：包含 JLine、内置编辑器/CLI，可直接 java -jar 运行
-java -jar build\libs\RedTrace-1.2.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.3.0-cli-all.jar examples\hello.mcfunction
 # API jar：嵌入 NeoForge 模组或 JVM 程序使用，不包含编辑器和 JLine
-# build\libs\RedTrace-1.2.2-api.jar
+# build\libs\RedTrace-1.3.0-api.jar
 
 # 原来的批处理执行器（最小示例 / 带跟踪的完整示例）
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.2.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.3.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # 运行测试
 .\gradlew.bat test
@@ -64,10 +64,10 @@ Opened E:\...\demo.mcfunction
 
 ```powershell
 # 在真实终端里直接打开文件；省略文件则显示 *RedTrace Menu* 启动菜单
-java -jar build\libs\RedTrace-1.2.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.3.0-cli-all.jar examples\hello.mcfunction
 
 # 帮助和按键列表
-java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
+java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 ```
 
 不指定文件启动时显示只读的 `*RedTrace Menu*` 启动菜单：终端足够高时顶部显示 [title.txt](src/main/resources/title.txt) 的字符拼 RedTrace 标志，否则回退为简洁的 `RedTrace` 文字标题；版本、分隔线和字符按钮成列居中显示，按钮为 `[ 打开文件... ]`、`[ 新建空白缓冲区 ]`、`[ 设置... ]`、`[ 退出 RedTrace ]`。用上下方向键或 `C-p`/`C-n` 循环选择，当前项反显并带 `>` 标记，`Enter` 确认，选项多时自动滚动保持选中项可见。进入“设置...”后可选“语言：…”，语言页提供 `简体中文`、`English` 和 `< 返回`；确认后立即重绘菜单并写回 `RedTrace.ini` 的 `language=`（其他配置行保留）。`C-x C-f` 也可以直接打开文件，`C-x C-c` 退出。菜单逻辑封装为可复用的 `ChoiceMenu`；之前的字符欢迎页 `WelcomeScreen` 保留但当前不再作为启动页。
@@ -160,7 +160,7 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 编辑器启动时会在 **jar 包同目录**读取或创建 `RedTrace.ini`，并在同目录 `language/` 文件夹加载 JSON 语言文件：
 
 ```text
-RedTrace-1.2.2-cli-all.jar
+RedTrace-1.3.0-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -400,7 +400,7 @@ System.out.println(output.text());   // The game is frozen
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.2.2-api.jar"))
+    implementation(files("libs/RedTrace-1.3.0-api.jar"))
 }
 ```
 
@@ -440,7 +440,7 @@ session.stepOver();       // 例如在 Stopped 事件中由编辑器按钮调用
 
 ## 批处理命令行（BatchMain）
 
-原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.2.2-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
+原来的非交互命令行执行器完整保留在 [BatchMain.java](src/main/java/io/github/bxwbb/cli/BatchMain.java)。可以通过 `.\gradlew.bat runBatch --args="..."`，或 `java -cp build\libs\RedTrace-1.3.0-cli-all.jar io.github.bxwbb.cli.BatchMain ...` 调用；因为主类现在是 Emacs 查看器，`java -jar` 默认不再运行批处理模式。
 
 ```text
 io.github.bxwbb.cli.BatchMain [选项] <function-file>
@@ -1142,6 +1142,10 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 ## 更新日志
 
 ### 未发布
+
+- （暂无新改动）
+
+### v1.3.0
 
 - 将调试差异显示扩展到记分板和游戏规则：每条命令前后比较完整记分板与 58 条游戏规则，分数新增/修改/删除、objective 新增/删除、gamerule 修改都会生成结构化差异；调试树沿用红底白字/选中白底红字和 `旧值 → 新值`，已删除的分数和 objective 改为标记仍存在的父节点，暂停行摘要同步显示 `scoreboard ...` 与 `gamerule ...` 变化。新增 formatter 单元测试和记分板/游戏规则调试树 UI 测试。
 - 完整实现 `scoreboard players operation <targets> <targetObjective> <operation> <source> <sourceObjective>`：支持全部 9 种运算（`=`、`+=`、`-=`、`*=`、`/=`、`%=`、`<`、`>`、`><`）、多目标与多来源（目标外层、来源内层逐个执行）、缺失目标/来源分数先建立为 0，以及 Java 版 `Math.floorDiv`/`Math.floorMod`、32 位溢出回绕和除数为 0 失败语义。成功时 result 为各目标最终分数之和；补充专属语法高亮、单目标算术/边界、缺失持有者创建、多目标多来源和返回值的回归测试，并用 26.3 服务端实测验证。

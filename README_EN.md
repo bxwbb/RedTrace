@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.2.2**
+**Current version: v1.3.0**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -36,13 +36,13 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.2.2-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.3.0-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.2.2-api.jar
+# build\libs\RedTrace-1.3.0-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.2.2-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.3.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
@@ -59,8 +59,8 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 Mode badges are Vim-inspired: blue `-- NORMAL --`, green `-- DEBUG --`, and light purple `-- DIRED --`. These badge texts come from the language files; Chinese displays `-- 普通模式 --`, `-- 调试模式 --`, and `-- 目录模式 --` with the same colors. At the far right of the mode line, `▣` indicates Minecraft server status: gray = stopped, yellow = starting, green = running. The indicator follows the debug-owned server lifecycle: yellow while the process starts, green once the server log reports `Done ...! For help`, and gray after it stops; the indicator is kept at the far right even in narrow windows. The selected window's mode line is reverse-video; unselected windows use a dark gray mode line while keeping their colored badge. Text buffers and `*scratch*` are editable; Dired and result buffers are read-only.
 
 ```powershell
-java -jar build\libs\RedTrace-1.2.2-cli-all.jar examples\hello.mcfunction
-java -jar build\libs\RedTrace-1.2.2-cli-all.jar --help
+java -jar build\libs\RedTrace-1.3.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 ```
 
 Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a tall enough terminal the top shows the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt), otherwise it falls back to a concise `RedTrace` text title. The version, divider and character buttons are centered in a column with `[ Open file... ]`, `[ New empty *scratch* buffer ]`, `[ Settings... ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. “Settings...” contains “Language: …”; the language page offers `简体中文`, `English` and `< Back`, and confirming immediately rebuilds the menu and writes `language=` into `RedTrace.ini` while preserving other config lines. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
@@ -144,7 +144,7 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 On startup the editor reads or creates `RedTrace.ini` **next to the jar** and loads JSON language files from the sibling `language/` directory:
 
 ```text
-RedTrace-1.2.2-cli-all.jar
+RedTrace-1.3.0-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
@@ -353,7 +353,7 @@ Only the current paused line is highlighted, with its inline execution summary a
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.2.2-api.jar"))
+    implementation(files("libs/RedTrace-1.3.0-api.jar"))
 }
 ```
 
@@ -974,6 +974,10 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 ## Changelog
 
 ### Unreleased
+
+- (No new changes yet.)
+
+### v1.3.0
 
 - Extended debug change highlighting to scoreboards and game rules: every command compares the full scoreboard and all 58 game rules before/after execution, producing structured differences for added/changed/removed scores, added/removed objectives and changed gamerules. The debug tree reuses red-background/white-text rows, inverted selected rows and `old value → new value`; removed scores/objectives mark their still-existing parent nodes, and paused-line summaries include `scoreboard ...` and `gamerule ...` changes. Added formatter unit tests and scoreboard/gamerule debug-tree UI tests.
 - Completed `scoreboard players operation <targets> <targetObjective> <operation> <source> <sourceObjective>`: all nine operations (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `<`, `>`, `><`), multiple targets and sources (targets outer, sources inner), missing target/source scores created as 0, Java `Math.floorDiv`/`Math.floorMod`, 32-bit overflow wraparound, and failure on division by zero. A successful command returns the sum of every target's final score. Added dedicated highlighting, arithmetic/edge-case, missing-holder, multi-target/multi-source and result tests, verified against a real 26.3 server.
