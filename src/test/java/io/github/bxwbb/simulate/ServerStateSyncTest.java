@@ -123,6 +123,7 @@ class ServerStateSyncTest {
         Files.writeString(file, """
                 scoreboard objectives add pts minecraft.mined:minecraft.stone
                 scoreboard objectives add other minecraft.mined:minecraft.stone
+                scoreboard objectives add trig trigger
                 scoreboard players get Alice pts
                 execute if score Alice pts = Bob other
                 execute if entity @e[scores={pts=1}]
@@ -130,6 +131,7 @@ class ServerStateSyncTest {
                 execute as @e run scoreboard players get @s other
                 tellraw @a {"score":{"name":"Alice","objective":"pts"}}
                 compute default integer {"type":"score","target":"@s","score":"pts"}
+                scoreboard players enable Alice trig
                 """, StandardCharsets.UTF_8);
         MinecraftContext context = new MinecraftContext();
         List<ScoreboardSyncPlan> plans = new ArrayList<>();
@@ -153,7 +155,7 @@ class ServerStateSyncTest {
 
         simulator.run();
 
-        assertEquals(7, plans.size(), plans.toString());
+        assertEquals(8, plans.size(), plans.toString());
         assertEquals(Set.of(new ScoreboardSyncPlan.Target("Alice", "pts")), plans.get(0).targets());
         assertTrue(plans.get(0).allHolderObjectives().isEmpty());
         assertEquals(Set.of(
@@ -169,5 +171,7 @@ class ServerStateSyncTest {
         assertTrue(plans.get(5).allObjectives(),
                 "文本组件中的 score 仍保留整表回退以保持兼容");
         assertTrue(plans.get(6).allObjectives(), "无法从文本拆分的 provider 仍回退整表");
+        assertEquals(Set.of(new ScoreboardSyncPlan.Target("Alice", "trig")),
+                plans.get(7).targets(), "enable 只需读取目标持有者的 trigger 记分项");
     }
 }

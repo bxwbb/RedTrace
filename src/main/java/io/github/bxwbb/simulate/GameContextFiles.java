@@ -132,6 +132,20 @@ public final class GameContextFiles {
                         }
                     }
                 }
+                NbtTag triggersValue = scoreboardCompound.get("enabledTriggers");
+                if (triggersValue instanceof NbtList triggers) {
+                    for (int i = 0; i < triggers.size(); i++) {
+                        NbtTag entry = triggers.get(i);
+                        if (!(entry instanceof NbtCompound trigger)) continue;
+                        String holder = stringOrNull(trigger, "holder");
+                        String objective = stringOrNull(trigger, "objective");
+                        if (holder == null || objective == null) continue;
+                        if (scoreboard.hasObjective(objective)
+                                && "trigger".equals(scoreboard.criteria(objective))) {
+                            scoreboard.enableTrigger(holder, objective);
+                        }
+                    }
+                }
             }
             Teams teams = new Teams();
             NbtTag teamsValue = root.get("teams");
@@ -473,6 +487,19 @@ public final class GameContextFiles {
             }
         }
         if (!first) json.append("\n    ");
+        json.append("],\n");
+        json.append("    \"enabledTriggers\": [");
+        boolean firstTrigger = true;
+        for (String objective : objectives) {
+            for (String holder : context.scoreboard().holders(objective)) {
+                if (!context.scoreboard().isTriggerEnabled(holder, objective)) continue;
+                json.append(firstTrigger ? "\n" : ",\n");
+                firstTrigger = false;
+                json.append("      {\"holder\": ").append(quote(holder))
+                        .append(", \"objective\": ").append(quote(objective)).append('}');
+            }
+        }
+        if (!firstTrigger) json.append("\n    ");
         json.append("]\n");
         json.append("  },\n");
         json.append("  \"teams\": [");

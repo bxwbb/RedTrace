@@ -215,6 +215,7 @@ public final class ScoreboardReadDetector {
         String action = args.get(0).getText();
         boolean reads = action.equals("get") || action.equals("add")
                 || action.equals("remove") || action.equals("operation")
+                || action.equals("enable")
                 || ((action.equals("set") || action.equals("reset"))
                 && args.size() >= 2 && args.get(1).getText().equals("*"));
         if (!reads) {
@@ -333,7 +334,8 @@ public final class ScoreboardReadDetector {
         }
         String action = args.get(0).getText();
         if (action.equals("get") || action.equals("add")
-                || action.equals("remove") || action.equals("operation")) {
+                || action.equals("remove") || action.equals("operation")
+                || action.equals("enable")) {
             return true;
         }
         if ((action.equals("set") || action.equals("reset")) && args.size() >= 2) {

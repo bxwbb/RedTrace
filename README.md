@@ -145,7 +145,7 @@ public record GameContext(NbtStorage storage, Scoreboard scoreboard, long gameTi
 - `C-c C-w`：把当前上下文保存到文件；若调试处于暂停状态，会保存到当前暂停点为止的 storage、记分板和运行时间
 - 调试暂停时，下方树控件顶层显示 `游戏上下文`，其子节点为 `存储`、`计分板`、`游戏规则`（58 条规则及当前值）、`实体`（每个实体的 NBT 字段层级）、`团队`（仅存在团队时显示，每个团队展开为显示名、颜色、友军伤害、隐身可见性、名牌与死亡消息可见性、碰撞规则、前缀、后缀和成员列表）、`维度`（每个维度 ID 及其定义字段层级）和 `引用方块`（每个引用方块的坐标、维度、已确定的类型、谓词检查缓存、方块实体三态和 NBT 字段层级）；后续游戏上下文内容会继续加入该根节点。该树就是原来的存储树控件，所在窗口/展开/选中/滚动行为不变。当前执行来源有执行者时，对应实体行的右侧显示 `执行者` 标记，实体 UUID 标签和节点路径保持不变
 - 调试运行中不能读取或保存上下文；普通文件读取/写入失败会在 echo area 显示原因
-- 保存格式为带 `format` / `version` 的 JSON 文件（默认建议文件名 `game_context.json`，当前 `version` 为 4，仍可读取 version 1/2/3 文件）；storage 的每个根以 SNBT 字符串保存以保留 NBT 类型，计分板保存 objectives 与每个持有者的分数，`gameTicks` 保存模拟时间，`entities` 保存实体数据列表，`dimensions` 保存维度 ID 和维度定义，`blocks` 保存引用方块列表，`teams` 保存团队列表（名称、显示名、各项设置和成员）
+- 保存格式为带 `format` / `version` 的 JSON 文件（默认建议文件名 `game_context.json`，当前 `version` 为 4，仍可读取 version 1/2/3 文件）；storage 的每个根以 SNBT 字符串保存以保留 NBT 类型，计分板保存 objectives、每个持有者的分数与 `trigger` 启用状态，`gameTicks` 保存模拟时间，`entities` 保存实体数据列表，`dimensions` 保存维度 ID 和维度定义，`blocks` 保存引用方块列表，`teams` 保存团队列表（名称、显示名、各项设置和成员）
 - API 可通过 `MinecraftContext.snapshot()` / `load(GameContext)`、`DebugSession.getGameContext()` / `loadGameContext(GameContext)` 以及 `GameContextFiles.save/load` 使用同一上下文文件
 - 实体列表是纯数据 `List<NbtCompound>`：每个元素是一个 unnamed NBT 复合标签，字段遵循 Minecraft Java 版实体数据格式（`id` 命名空间 ID，`Pos` 为 3 个 double 的位置，`Motion` 为 3 个 double 的速度，`Rotation` 为 2 个 float 的 yaw/pitch，`UUID` 为 4 个 int 的整型数组；还可包含 `OnGround`、`Tags`、`Passengers`、`data` 等原版字段）。NBT 类型完整保留，`Passengers` 等嵌套复合标签/列表也按原结构递归保存
 - 上下文 JSON 中 `entities` 是 SNBT 字符串数组（每项对应一个实体复合标签），使用 `GameContext.entities()` 读取、`GameContext.withEntities(List<NbtCompound>)` 或 `MinecraftContext.entities(List<NbtCompound>)` 替换；实体作为纯数据可被目标选择器和相关命令读取/匹配；仍不模拟移动、碰撞、AI、物理等行为
@@ -859,9 +859,9 @@ scoreboard objectives remove <objective>
   - `execute` 的 `if`/`unless`：`score`、`predicate`，以及带 `scores` 过滤器的 `entity`、`as`、`at` 目标选择器；并递归检查 `run` 后的命令
   - `tellraw`/`title` 的 score 文本组件，以及 `interpret` 为 true 的 NBT/storage 文本组件
   - `compute default` 与 `data modify ... compute (default|block|entity)` 的数值提供器：识别 `score` 提供器及条件谓词中读取计分板的部分（score 提供器的执行求值尚未实现，检测已预留）
-  - `scoreboard players get`/`add`/`remove`/`operation`，目标为 `*` 的 `set`/`reset`（读取当前持有者集合），以及 `execute store result/success score *` 和带 `scores` 过滤器的 store 目标选择器；其他目标只检测带 `scores` 过滤器的选择器
+  - `scoreboard players get`/`add`/`remove`/`operation`/`enable`，目标为 `*` 的 `set`/`reset`（读取当前持有者集合），以及 `execute store result/success score *` 和带 `scores` 过滤器的 store 目标选择器；其他目标只检测带 `scores` 过滤器的选择器
   - 目标选择器 `scores=...` 已纳入检测并按其当前分数过滤；外部谓词、`scores` 选择器以及无法直接列出记分项来源的文本/数值提供器等读取按保守策略整批刷新
-- 精确刷新计划：`FunctionSimulator` 根据当前已解析命令只收集实际读取的“持有者 + 记分项”组合（`ScoreboardSyncPlan`）。对于显式玩家名/UUID，以及顶层 `scoreboard players get|add|remove|operation @s ...` 解析出的当前执行者，只把这些持有者加入查询；不刷新服务端实体列表，只执行对应持有者的 `scoreboard players list <holder>`（多个持有者合并为一批）并只写回命令涉及的记分项
+- 精确刷新计划：`FunctionSimulator` 根据当前已解析命令只收集实际读取的“持有者 + 记分项”组合（`ScoreboardSyncPlan`）。对于显式玩家名/UUID，以及顶层 `scoreboard players get|add|remove|operation|enable @s ...` 解析出的当前执行者，只把这些持有者加入查询；不刷新服务端实体列表，只执行对应持有者的 `scoreboard players list <holder>`（多个持有者合并为一批）并只写回命令涉及的记分项
 - 选择器或 `*` 无法预先确定持有者时，先刷新全部实体（`execute as @e run data get entity @s`；若有实体数据缺少 `id`，再执行 `execute as @a run data get entity @s UUID` 补回玩家类型），再只查询命令涉及的记分项；`execute` 分支内部的 `@s` 也按该分支可能的持有者回退到所有实体持有者，但仍只查相关记分项。`tellraw`/`title` 的 score 文本组件、外部谓词、数值 provider 等无法从命令拆出具体记分项的读取仍保守回退到整表刷新
 - 服务端返回 `<holder> has N score(s):` 及其后若干 `[objective]: value`（或 `<holder> has no scores to show`）时解析分数；在线玩家的分数头使用玩家名，按批量查询顺序映射回原 UUID。只把本次命令请求的记分项写回本地；已成功返回的持有者中，请求的记分项若未出现在列表里就清除旧记录，请求之外的记分项不读取也不修改；无法识别的反馈保持原值
 - 直接以名字读取的虚拟/离线持有者（例如 `Alice`、`#test`）会按需查询并写回对应分数；只有选择器/`*` 路径仍只覆盖当前实体 UUID 持有者，不会自动更新未涉及的虚拟持有者
@@ -908,6 +908,18 @@ scoreboard players operation <targets> <targetObjective> <operation> <source> <s
 - 目标与来源支持目标选择器、玩家名/UUID、`#` 虚拟持有者和 `*`（计分板当前追踪的全部持有者）。多目标/多来源时，每个目标在外层、来源在内层依次运算：一个目标完成全部来源运算后，才处理下一个目标。顺序遵循目标选择器的返回顺序；真实 26.3 中 `@e` 默认不是距离顺序，`@p` 或 `@e[sort=nearest]` 才提供由近到远的顺序，RedTrace 不额外重排。
 - 命令成功时 success=1，result 是每个目标完成所有来源运算后的最终分数之和（按 32 位整数相加）；可用 `execute store result` 捕获该值。除数为 0 等失败会中止命令，但此前已经完成的修改保留。
 - 语法高亮：`scoreboard` 命令蓝，`players`/`operation` 关键字紫；目标与来源持有者按选择器或名字面量着色，两个记分项亮天蓝，运算符号关键字紫。
+
+### `scoreboard players enable`
+
+```text
+scoreboard players enable <targets> <objective>
+```
+
+- `<objective>` 必须是已存在且准则为 `trigger` 的记分项；`dummy` 等其他准则会产生命令错误
+- `<targets>` 支持目标选择器、玩家名/UUID、`#` 虚拟持有者和 `*`。命令接受非玩家实体，并同样为它们记录启用状态；只有玩家能够实际使用 `/trigger` 触发记分项
+- 对每个目标，若在 `<objective>` 中没有分数，会先设为 `0`；已有分数保持不变。只有从未启用变为已启用的目标才计数，成功 result 为新启用的目标数量；所有目标都已启用时按原版规则报错且不修改数据
+- 启用状态按“持有者 + 记分项”保存在 `Scoreboard` 中，随上下文复制和 `scoreboard.enabledTriggers` 一起持久化；`scoreboard players reset` 和删除记分项会清除对应状态，成功执行 `/trigger` 后也会再次禁用。当前仅实现 `enable` 子命令，`/trigger` 命令本身的执行尚未接入模拟器
+- 语法高亮：`scoreboard` 命令蓝、`players`/`enable` 关键字紫，目标选择器按选择器配色、名字面量为亮天蓝，`<objective>` 亮天蓝
 
 ### `gamerule`
 
@@ -1172,6 +1184,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 实现 `scoreboard players enable <targets> <objective>`：仅允许已存在的 `trigger` 记分项，支持选择器、玩家名/UUID、`#` 虚拟持有者和 `*`，并接受非玩家实体；缺失分数先设为 0，已有分数保持不变，成功 result 为新启用的目标数量，全部目标都已启用时按原版规则报错。启用状态保存在记分板并随 `scoreboard.enabledTriggers` 持久化，上下文复制、`reset` 和删除记分项时同步处理；补充专属高亮、读取/同步检测、非玩家目标、缺失分数、错误分支和持久化回归测试。
 - 移除服务端实体刷新时的 `say` 类型探测：启动快照、`-ue`、`-us` 和按需同步不再收集实体显示名、发送 `execute ... if entity ... run say <token>` 或维护按 UUID 缓存的已验证类型；保留 `data get entity` 返回的 NBT 中已有的 `id`，玩家仍通过 UUID 查询补全 `id:"minecraft:player"`，缺少 `id` 的其他实体保持原样。删除 `MinecraftEntityTypeProbe` 及其测试和测试替身中的 `say` 探测支持，并补充启动/刷新不调用 `say` 的回归断言。
 - 缓存函数解析结果：`FunctionSimulator` 对非宏函数按函数 ID + 原文缓存 `ParsedFunction`，对宏函数按函数 ID + 原文 + 宏参数缓存展开后的解析结果（LRU 上限 512），函数内容变化时自动重新解析。`M-x run` 持续运行中同一个 tick 函数及其被调函数不再每个 tick 重复执行 ANTLR 解析；新增同函数复用、内容变化重新解析以及宏参数隔离/复用的回归测试。
 - 优化服务端计分板按需同步：新增 `ScoreboardSyncPlan`，由 `FunctionSimulator` 从当前已解析命令提取实际读取的“持有者 + 记分项”组合。显式玩家名/UUID 或顶层 `@s` 只查询对应持有者的相关记分项，不再刷新全部实体；选择器/`*` 或 `execute` 分支内 `@s` 只回退到相关记分项的全部实体持有者；文本组件、外部谓词和数值 provider 等无法拆分的读取继续整表回退。服务端返回分数时只写回请求的记分项，并只清除请求项的旧记录。更新调试/普通服务端按需同步测试及 `M-x run` 定向查询回归测试。
@@ -1340,7 +1353,7 @@ RedTrace 仍在持续完善，很多命令边界和调试交互都是在实际�
 
 RedTrace 的目标是**可预测地验证函数文件的数据逻辑**，因此只实现上面的子集：
 
-- 只有 `storage` 数据源；没有世界、方块、实体、玩家、坐标、选择器、`block` / `entity` NBT、标签、`bossbar`、`schedule`、`tick` / `load` 函数等游戏机制。`random` 支持 `value`/`roll`、完整 int_range 形式、可选命名随机序列与 `reset *|<sequence>` 的 seed/两个布尔参数，但使用固定世界种子的模拟伪随机，不保证和原版随机值逐位一致；`return` 支持整数/`fail`/`run` 返回值；实体条件和其他游戏机制不支持。记分板提供纯内存子集：objectives add/remove/list、players set/add/remove/get/reset/operation（=、+=、-=、*=、/=、%=、><、<、>）、execute if/unless score 比较与 matches 范围、execute store result/success score；只支持字面分数持有者，不支持选择器、团队、display/enable/disable 或作为 NBT/data 读取。
+- 只有 `storage` 数据源；没有世界、方块、实体、玩家、坐标、选择器、`block` / `entity` NBT、标签、`bossbar`、`schedule`、`tick` / `load` 函数等游戏机制。`random` 支持 `value`/`roll`、完整 int_range 形式、可选命名随机序列与 `reset *|<sequence>` 的 seed/两个布尔参数，但使用固定世界种子的模拟伪随机，不保证和原版随机值逐位一致；`return` 支持整数/`fail`/`run` 返回值；实体条件和其他游戏机制不支持。记分板提供纯内存子集：objectives add/remove/list、players set/add/remove/get/reset/operation/enable（=、+=、-=、*=、/=、%=、><、<、>）、execute if/unless score 比较与 matches 范围、execute store result/success score；支持选择器、字面分数持有者、实体 UUID 和 `*`，不支持团队、display/编号格式或作为 NBT/data 读取。
 - 函数命令会读取 `tags/function` 的 JSON（`#namespace:path`）并支持嵌套/`required:false`；`execute if/unless predicate <namespace:path>` 会读取数据包谓词 JSON（`data/<namespace>/predicate/<path>.json`，兼容旧版 `predicates/`，支持 `condition`/`type` 字段及嵌套谓词）；loot table、advancement 等 JSON 资源仍不读取。内联谓词是 RedTrace 的 SNBT 扩展。`function ... with block/entity` 依赖方块实体/实体数据，暂不支持；函数标签也没有实现 `#tick`/`#load` 自动调度。
 - `say` 只是原样输出文本，不解析 JSON 文本组件、选择器或 `@` 替换；`tellraw` 仅模拟纯文本组件子集（`text`/`translate`/`extra`），不处理颜色、点击/悬停事件和真实接收者。
 - `compute`、内联 `predicate` 以及 `data modify ... insert` 的 `index` 处理属于 RedTrace 自己明确规定的语义；版本更新后请以本 README 和测试为准，不要直接假设与原版完全一致。

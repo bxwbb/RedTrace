@@ -568,7 +568,8 @@ public final class FunctionSimulator {
             }
             return true;
         }
-        if (action.equals("get") || action.equals("add") || action.equals("remove")) {
+        if (action.equals("get") || action.equals("add") || action.equals("remove")
+                || action.equals("enable")) {
             if (args.size() < 3) {
                 return false;
             }
@@ -3354,6 +3355,28 @@ public final class FunctionSimulator {
         String objective = args.get(2);
         if (!board.hasObjective(objective)) {
             throw new CommandExecutionException("记分项 " + objective + " 不存在");
+        }
+        if (action.equals("enable")) {
+            if (args.size() != 3) {
+                throw new CommandExecutionException(
+                        "scoreboard players enable 需要 <targets> <objective>");
+            }
+            if (!"trigger".equals(board.criteria(objective))) {
+                throw new CommandExecutionException(
+                        "scoreboard players enable 只能用于 trigger 类型记分项：" + objective);
+            }
+            List<String> holders = resolveScoreHolders(args.get(1), call);
+            int enabled = 0;
+            for (String holder : holders) {
+                if (board.enableTrigger(holder, objective)) {
+                    enabled++;
+                }
+            }
+            if (enabled == 0) {
+                throw new CommandExecutionException(
+                        "没有发生变化：记分项 " + objective + " 的触发器已经启用");
+            }
+            return CommandResult.success(enabled);
         }
         if (action.equals("set")) {
             if (args.size() != 4) {

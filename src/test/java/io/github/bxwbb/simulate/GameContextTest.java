@@ -61,6 +61,36 @@ class GameContextTest {
     }
 
     @Test
+    void triggerEnabledStateRoundTripsInContextFileAndCopiesIndependently() throws IOException {
+        Scoreboard scoreboard = new Scoreboard();
+        scoreboard.addObjective("t", "trigger");
+        scoreboard.addObjective("d", "dummy");
+        scoreboard.set("Alice", "t", 7);
+        assertTrue(scoreboard.enableTrigger("Alice", "t"));
+        assertFalse(scoreboard.enableTrigger("Alice", "t"));
+        assertTrue(scoreboard.enableTrigger("Bob", "t"));
+        assertEquals(0, scoreboard.get("Bob", "t"));
+        assertThrows(CommandExecutionException.class,
+                () -> scoreboard.enableTrigger("Alice", "d"));
+
+        GameContext original = new GameContext(new NbtStorage(), scoreboard, 0);
+        GameContext copy = original.copy();
+        assertTrue(copy.scoreboard().isTriggerEnabled("Alice", "t"));
+        assertTrue(copy.scoreboard().disableTrigger("Alice", "t"));
+        assertTrue(original.scoreboard().isTriggerEnabled("Alice", "t"),
+                "复制后的记分板状态应与原上下文独立");
+
+        Path file = tempDir.resolve("trigger.json");
+        GameContextFiles.save(file, original);
+        GameContext loaded = GameContextFiles.load(file);
+        assertTrue(loaded.scoreboard().isTriggerEnabled("Alice", "t"));
+        assertTrue(loaded.scoreboard().isTriggerEnabled("Bob", "t"));
+        assertEquals(7, loaded.scoreboard().get("Alice", "t"));
+        assertEquals(0, loaded.scoreboard().get("Bob", "t"));
+        assertFalse(loaded.scoreboard().isTriggerEnabled("Alice", "d"));
+    }
+
+    @Test
     void blankContextAndCopyAreIndependent() throws IOException {
         GameContext blank = GameContext.blank();
         assertEquals(0, blank.gameTicks());

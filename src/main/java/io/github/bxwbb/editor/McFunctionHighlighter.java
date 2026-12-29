@@ -1467,7 +1467,7 @@ final class McFunctionHighlighter {
         return index;
     }
 
-    /** `scoreboard players set|add|remove <targets> <objective> <score>` 的专属着色。 */
+    /** `scoreboard players set|add|remove <targets> <objective> <score>` 与 `enable <targets> <objective>` 的专属着色。 */
     private static boolean highlightScoreboardPlayersModify(String line, int[] styles) {
         return highlightScoreboardPlayersModify(line, styles, skipSpaces(line, 0));
     }
@@ -1487,7 +1487,8 @@ final class McFunctionHighlighter {
         start = index;
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
         String action = line.substring(start, index);
-        if (!action.equals("set") && !action.equals("add") && !action.equals("remove")) {
+        if (!action.equals("set") && !action.equals("add") && !action.equals("remove")
+                && !action.equals("enable")) {
             return false;
         }
         int actionEnd = index;

@@ -2043,6 +2043,69 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void scoreboardPlayersEnableUnlocksTriggerAndInitializesMissingScores() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                entity("{id:\"minecraft:pig\",Pos:[1.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}")));
+        String player = "00000001-0000-0002-0000-000300000004";
+        String pig = "00000005-0000-0006-0000-000700000008";
+        Run run = runWithContext(context, """
+                scoreboard objectives add t trigger
+                scoreboard objectives add t2 trigger
+                scoreboard objectives add result dummy
+                scoreboard players set @e[type=pig] t 5
+                scoreboard players enable @e t
+                execute store result score #enabled result run scoreboard players enable @e t2
+                scoreboard players set Bob t 9
+                scoreboard players enable Bob t
+                scoreboard players reset Bob t
+                """);
+
+        Scoreboard board = context.scoreboard();
+        assertEquals(0, board.get(player, "t"), "缺失分数应被建立为 0");
+        assertEquals(5, board.get(pig, "t"), "已有分数应保持原值");
+        assertTrue(board.isTriggerEnabled(player, "t"));
+        assertTrue(board.isTriggerEnabled(pig, "t"), "非玩家实体也应被接受并记录启用状态");
+        assertEquals(2, board.get("#enabled", "result"), "成功结果应返回新启用的目标数量");
+        assertEquals(0, board.get(player, "t2"));
+        assertEquals(0, board.get(pig, "t2"));
+        assertTrue(board.isTriggerEnabled(player, "t2"));
+        assertTrue(board.isTriggerEnabled(pig, "t2"));
+        assertNull(board.get("Bob", "t"));
+        assertFalse(board.isTriggerEnabled("Bob", "t"), "重置分数应同时清除启用状态");
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void scoreboardPlayersEnableRejectsInvalidObjectiveAndAlreadyEnabledTargets()
+            throws IOException {
+        Run run = run("""
+                scoreboard objectives add t trigger
+                scoreboard objectives add d dummy
+                scoreboard players enable Alice t
+                scoreboard players enable Alice t
+                scoreboard players enable Alice d
+                scoreboard players enable Alice missing
+                scoreboard players enable Alice t extra
+                """);
+
+        Scoreboard board = run.context().scoreboard();
+        assertEquals(0, board.get("Alice", "t"));
+        assertTrue(board.isTriggerEnabled("Alice", "t"));
+        assertEquals(4, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(0).contains("已经启用"),
+                run.recorder().errors.get(0));
+        assertTrue(run.recorder().errors.get(1).contains("trigger 类型记分项"),
+                run.recorder().errors.get(1));
+        assertTrue(run.recorder().errors.get(2).contains("记分项 missing 不存在"),
+                run.recorder().errors.get(2));
+        assertTrue(run.recorder().errors.get(3).contains("需要 <targets> <objective>"),
+                run.recorder().errors.get(3));
+        assertFalse(board.hasObjective("missing"));
+    }
+
+    @Test
     void executeStoreScoreAcceptsSelectorsUuidWildcardAndDottedObjectives() throws IOException {
         Path pack = tempDir.resolve("store-score-selectors");
         Path main = writeFunction(pack, "demo:main", """

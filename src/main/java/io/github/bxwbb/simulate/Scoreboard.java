@@ -2,14 +2,20 @@ package io.github.bxwbb.simulate;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
-/** 纯内存记分板：仅模拟 dummy 风格的分数读写、关系判断和 operation。 */
+/** 纯内存记分板：模拟分数读写、关系判断、operation 和 trigger 记分项的启用状态。 */
 public final class Scoreboard {
     private final Map<String, String> objectives = new LinkedHashMap<>();
     private final Map<String, String> displayNames = new LinkedHashMap<>();
     private final Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
+    private final Set<TriggerKey> enabledTriggers = new LinkedHashSet<>();
+
+    private record TriggerKey(String holder, String objective) {
+    }
 
     public boolean hasObjective(String objective) {
         return objectives.containsKey(objective);
@@ -29,6 +35,7 @@ public final class Scoreboard {
         if (objectives.remove(name) == null) return false;
         displayNames.remove(name);
         for (Map<String, Integer> holder : scores.values()) holder.remove(name);
+        enabledTriggers.removeIf(trigger -> trigger.objective().equals(name));
         return true;
     }
 
@@ -68,7 +75,37 @@ public final class Scoreboard {
 
     public boolean reset(String holder, String objective) {
         Map<String, Integer> byObjective = scores.get(holder);
-        return byObjective != null && byObjective.remove(objective) != null;
+        if (byObjective == null || byObjective.remove(objective) == null) {
+            return false;
+        }
+        enabledTriggers.remove(new TriggerKey(holder, objective));
+        return true;
+    }
+
+    /** 该持有者在 trigger 记分项上是否已启用。 */
+    public boolean isTriggerEnabled(String holder, String objective) {
+        return enabledTriggers.contains(new TriggerKey(holder, objective));
+    }
+
+    /**
+     * 启用 trigger 记分项；分数不存在时先建立为 0。
+     *
+     * @return 是否由禁用变为启用；已经启用时返回 false 且不修改分数
+     */
+    public boolean enableTrigger(String holder, String objective) {
+        if (!"trigger".equals(objectives.get(objective))) {
+            throw new CommandExecutionException(
+                    "scoreboard players enable 只能用于 trigger 类型记分项：" + objective);
+        }
+        if (get(holder, objective) == null) {
+            set(holder, objective, 0);
+        }
+        return enabledTriggers.add(new TriggerKey(holder, objective));
+    }
+
+    /** 再次禁用 trigger 记分项；成功执行 /trigger 后也应由调用方调用此方法。 */
+    public boolean disableTrigger(String holder, String objective) {
+        return enabledTriggers.remove(new TriggerKey(holder, objective));
     }
 
     public List<String> holders(String objective) {
@@ -96,6 +133,7 @@ public final class Scoreboard {
         for (Map.Entry<String, Map<String, Integer>> entry : scores.entrySet()) {
             copy.scores.put(entry.getKey(), new LinkedHashMap<>(entry.getValue()));
         }
+        copy.enabledTriggers.addAll(enabledTriggers);
         return copy;
     }
 }

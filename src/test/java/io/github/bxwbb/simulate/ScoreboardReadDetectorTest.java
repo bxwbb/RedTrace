@@ -58,6 +58,7 @@ class ScoreboardReadDetectorTest {
         assertTrue(reads("scoreboard players add Alice pts 1"));
         assertTrue(reads("scoreboard players remove Alice pts 1"));
         assertTrue(reads("scoreboard players operation Alice pts = Bob pts"));
+        assertTrue(reads("scoreboard players enable Alice pts"));
         assertTrue(reads("scoreboard players set * pts 1"));
         assertTrue(reads("scoreboard players reset * pts"));
         assertTrue(reads("scoreboard players set @e[scores={pts=1}] pts 1"));
@@ -120,6 +121,7 @@ class ScoreboardReadDetectorTest {
         Scoreboard scoreboard = new Scoreboard();
         scoreboard.addObjective("q_aplastante", "dummy");
         scoreboard.addObjective("break_spawner", "minecraft.mined:minecraft.stone");
+        scoreboard.addObjective("triggerable", "trigger");
         Function<String, NbtTag> randomPredicate = id -> SnbtParser.parse(
                 "{condition:\"minecraft:random_chance\",chance:0.5}");
         Function<String, NbtTag> scorePredicate = id -> SnbtParser.parse(
@@ -137,6 +139,7 @@ class ScoreboardReadDetectorTest {
                 "谓词读取非 dummy 计分项时仍须刷新");
         assertTrue(readsNonDummy("scoreboard players add Alice break_spawner 1", scoreboard));
         assertFalse(readsNonDummy("scoreboard players add Alice q_aplastante 1", scoreboard));
+        assertTrue(readsNonDummy("scoreboard players enable Alice triggerable", scoreboard));
         assertTrue(readsNonDummy("execute if score Alice break_spawner matches 1", scoreboard));
         assertFalse(readsNonDummy("execute if score Alice q_aplastante matches 1", scoreboard));
         assertFalse(readsNonDummy("execute store result score * q_aplastante run say hi",
