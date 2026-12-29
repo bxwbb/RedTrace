@@ -28,6 +28,7 @@ import io.github.bxwbb.simulate.ReferencedBlock;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,9 +66,15 @@ final class DebugStorageTree {
     }
 
     private final Node root;
+    private final Map<String, String> entityTellrawCommands;
 
     private DebugStorageTree(Node root) {
+        this(root, Map.of());
+    }
+
+    private DebugStorageTree(Node root, Map<String, String> entityTellrawCommands) {
         this.root = root;
+        this.entityTellrawCommands = Map.copyOf(entityTellrawCommands);
     }
 
     static DebugStorageTree empty() {
@@ -118,6 +125,7 @@ final class DebugStorageTree {
         rootChildren.add(new Node(GAME_RULES_PATH, EditorLocalization.t("Game Rules"), TagType.COMPOUND, null,
                 List.copyOf(rules)));
         List<Node> entities = new ArrayList<>();
+        Map<String, String> entityTellrawCommands = new LinkedHashMap<>();
         List<NbtCompound> entityList = context.entities();
         for (int i = 0; i < entityList.size(); i++) {
             String path = ENTITIES_PATH + "/" + i;
@@ -125,6 +133,10 @@ final class DebugStorageTree {
             String label = entityLabel(entity, i);
             String marker = i == executorIndex ? EditorLocalization.t("Executor") : null;
             entities.add(new Node(path, label, TagType.COMPOUND, marker, children(path, entity)));
+            String tellraw = DebugEntityTellraw.commandFor(entity);
+            if (tellraw != null) {
+                entityTellrawCommands.put(path, tellraw);
+            }
         }
         rootChildren.add(new Node(ENTITIES_PATH, EditorLocalization.t("Entities"), TagType.COMPOUND, null,
                 List.copyOf(entities)));
@@ -146,7 +158,7 @@ final class DebugStorageTree {
         rootChildren.add(new Node(BLOCKS_PATH, EditorLocalization.t("Referenced Blocks"), TagType.COMPOUND, null,
                 List.copyOf(blocks)));
         return new DebugStorageTree(new Node(ROOT_PATH, EditorLocalization.t("Game context"), TagType.COMPOUND, null,
-                List.copyOf(rootChildren)));
+                List.copyOf(rootChildren)), entityTellrawCommands);
     }
 
     /** 引用方块的字段层级与上下文 JSON 保持一致，缺失的可选字段不显示。 */
@@ -210,7 +222,7 @@ final class DebugStorageTree {
         return "[" + index + "]";
     }
 
-    private static String entityUuid(NbtCompound entity) {
+    static String entityUuid(NbtCompound entity) {
         if (entity.get("UUID") instanceof NbtIntArray uuid && uuid.size() == 4) {
             long most = ((long) uuid.get(0).value() << 32) | (uuid.get(1).value() & 0xffffffffL);
             long least = ((long) uuid.get(2).value() << 32) | (uuid.get(3).value() & 0xffffffffL);
@@ -320,6 +332,11 @@ final class DebugStorageTree {
             }
         }
         return null;
+    }
+
+    /** 顶层实体节点预生成的点击传送 tellraw 命令；其他节点或字段不完整时返回 null。 */
+    String entityTellrawCommandByPath(String path) {
+        return entityTellrawCommands.get(path);
     }
 
     private static Node findNode(Node node, String targetPath) {

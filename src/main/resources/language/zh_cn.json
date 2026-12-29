@@ -251,6 +251,7 @@
     "Minecraft server is not running":  "Minecraft 服务端未运行",
     "Minecraft server is still starting":  "Minecraft 服务端正在启动",
     "Minecraft server is not ready":  "Minecraft 服务端尚未就绪",
+    "Unable to execute entity tellraw: %s":  "无法执行实体传送 tellraw：%s",
     "Minecraft server command failed: %s":  "Minecraft 服务端命令失败：%s",
     "Minecraft server command returned no text feedback":  "Minecraft 服务端命令没有返回文本反馈",
     "Minecraft server command timed out":  "Minecraft 服务端命令超时",

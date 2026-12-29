@@ -462,6 +462,80 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
+    void selectingEntityTreeNodeSendsTeleportTellrawToServer() throws Exception {
+        EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
+        try {
+            EditorLocalization.initialize(tempDir, Locale.US);
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            server.readyOutputLines = List.of(
+                    "Pig has the following entity data: {id:\"minecraft:pig\","
+                            + "Pos:[1.5d,64.0d,-2.5d],UUID:[I;5,6,7,8]}",
+                    "Steve has the following entity data: {id:\"minecraft:player\","
+                            + "Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}");
+            Path file = write("entity-tree-tellraw.mcfunction", "say one\n");
+            EmacsSession session = session(file, server);
+            session.resize(40, 160);
+            try {
+                press(session, 'c', 'd');
+                session.handleKey(KeyEvent.ctrl('x'));
+                session.handleKey(KeyEvent.character(' '));
+                press(session, 'c', 'r');
+                pumpUntil(session, () -> session.debugSession() != null
+                        && session.debugSession().getState() == DebugState.PAUSED
+                        && session.lineIndex() == 0);
+
+                String pigCommand = expectedTellraw(
+                        "00000005-0000-0006-0000-000700000008", "[I;5,6,7,8]",
+                        "minecraft:pig", "1.5 64 -2.5");
+                String playerCommand = expectedTellraw(
+                        "00000001-0000-0002-0000-000300000004", "[I;1,2,3,4]",
+                        "minecraft:player", "0 0 0");
+                assertFalse(server.sentCommands.stream()
+                                .anyMatch(command -> command.startsWith("tellraw @a")),
+                        server.sentCommands.toString());
+
+                session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
+                for (int i = 0; i < 4; i++) {
+                    press(session, 'n');
+                }
+                assertEquals(DebugStorageTree.ENTITIES_PATH, session.debugSelectedStorageTreePath());
+                session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
+                press(session, 'n');
+                assertEquals(DebugStorageTree.ENTITIES_PATH + "/0",
+                        session.debugSelectedStorageTreePath());
+                assertEquals(1, server.sentCommands.stream().filter(pigCommand::equals).count(),
+                        server.sentCommands.toString());
+
+                press(session, 'n');
+                assertEquals(DebugStorageTree.ENTITIES_PATH + "/1",
+                        session.debugSelectedStorageTreePath());
+                assertEquals(1, server.sentCommands.stream().filter(playerCommand::equals).count(),
+                        server.sentCommands.toString());
+                assertTrue(server.executedCommands.stream()
+                                .noneMatch(command -> command.startsWith("tellraw ")),
+                        server.executedCommands.toString());
+            } finally {
+                if (session.debugSession() != null) {
+                    session.debugSession().close();
+                }
+            }
+        } finally {
+            EditorLocalization.restore(snapshot);
+        }
+    }
+
+    private static String expectedTellraw(String uuid, String uuidArray, String entityType,
+                                          String coordinates) {
+        return "tellraw @a [{\"text\":\"[点击传送至 " + uuid + "]\",\"color\":\"green\","
+                + "\"underlined\":1b,\"click_event\":{\"action\":\"run_command\","
+                + "\"command\":\"tp " + coordinates + "\"},"
+                + "\"hover_event\":{\"action\":\"show_entity\",\"uuid\":" + uuidArray
+                + ",\"id\":\"" + entityType + "\","
+                + "\"name\":{\"selector\":\"" + uuid + "\"}}}]";
+    }
+
+    @Test
     void debugStepPreviewEvaluatesBlockConditionsFromGameContext() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {

@@ -3725,6 +3725,7 @@ public final class EmacsSession {
         debugTreeSelectedPath = rows.get(next).path();
         ensureDebugTreeSelectionVisible();
         message = "";
+        executeSelectedDebugEntityTellraw();
     }
 
     private void toggleSelectedDebugStorageTreeNode() {
@@ -3758,6 +3759,7 @@ public final class EmacsSession {
                 debugTreeSelectedPath = row.path();
                 ensureDebugTreeSelectionVisible();
                 message = "";
+                executeSelectedDebugEntityTellraw();
                 return;
             }
         }
@@ -4427,6 +4429,28 @@ public final class EmacsSession {
             ensureCursorVisible(debugHighlightWindow);
         }
         message = EditorLocalization.t("Jumped to entity: %s", uuid);
+        executeSelectedDebugEntityTellraw();
+    }
+
+    /** 选中游戏上下文树中显示 UUID 的顶层实体节点时，通过调试服务端发送可点击传送的 tellraw。 */
+    private void executeSelectedDebugEntityTellraw() {
+        if (!debugStorageTreeNavigationActive()) {
+            return;
+        }
+        String command = debugStorageTree.entityTellrawCommandByPath(debugTreeSelectedPath);
+        if (command == null) {
+            return;
+        }
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return;
+        }
+        try {
+            mirrorDebugServerCommand(command);
+        } catch (IOException exception) {
+            message = EditorLocalization.t(
+                    "Unable to execute entity tellraw: %s", detailOf(exception));
+        }
     }
 
     private record FunctionLinkAtCursor(String token, Path target, int startOffset, int endOffset) {

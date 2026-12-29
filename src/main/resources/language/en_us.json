@@ -251,6 +251,7 @@
     "Minecraft server is not running":  "Minecraft server is not running",
     "Minecraft server is still starting":  "Minecraft server is still starting",
     "Minecraft server is not ready":  "Minecraft server is not ready",
+    "Unable to execute entity tellraw: %s":  "Unable to execute entity tellraw: %s",
     "Minecraft server command failed: %s":  "Minecraft server command failed: %s",
     "Minecraft server command returned no text feedback":  "Minecraft server command returned no text feedback",
     "Minecraft server command timed out":  "Minecraft server command timed out",
