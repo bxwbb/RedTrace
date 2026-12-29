@@ -147,6 +147,7 @@
     "Game context file path is empty":  "Game context file path is empty",
     "Game context":  "Game context",
     "Game Rules":  "Game Rules",
+    "Teams":  "Teams",
     "No function link at cursor":  "No function link at cursor",
     "Function not found: %s":  "Function not found: %s",
     "Cannot follow function links while debugging; finish or press C-c C-q":  "Cannot follow function links while debugging; finish or press C-c C-q",

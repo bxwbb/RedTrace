@@ -107,6 +107,7 @@ COM_TELLRAW   : 'tellraw' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_TITLE     : 'title' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_GAMERULE  : 'gamerule' ;
 COM_TAG       : 'tag' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
+COM_TEAM      : 'team' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_SUMMON    : 'summon' ;
 CH_MODIFY     : 'modify' ;
 CH_REMOVE     : 'remove' ;

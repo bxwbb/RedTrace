@@ -147,6 +147,7 @@
     "Game context file path is empty":  "游戏上下文文件路径为空",
     "Game context":  "游戏上下文",
     "Game Rules":  "游戏规则",
+    "Teams":  "团队",
     "No function link at cursor":  "光标处没有可跳转的函数链接",
     "Function not found: %s":  "找不到函数：%s",
     "Cannot follow function links while debugging; finish or press C-c C-q":  "调试期间不能跳转函数链接；请先结束或按 C-c C-q",

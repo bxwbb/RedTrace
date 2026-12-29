@@ -27,7 +27,7 @@ import java.util.Map;
  */
 public final class GameContextFiles {
     public static final String FORMAT = "RedTraceGameContext";
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
     public static final String DEFAULT_FILE_NAME = "game_context.json";
 
     private GameContextFiles() {
@@ -130,6 +130,55 @@ public final class GameContextFiles {
                         if (scoreboard.hasObjective(objective)) {
                             scoreboard.set(holder, objective, value.intValue());
                         }
+                    }
+                }
+            }
+            Teams teams = new Teams();
+            NbtTag teamsValue = root.get("teams");
+            if (version >= 4 && teamsValue != null) {
+                if (!(teamsValue instanceof NbtList teamList)) {
+                    throw new IOException("游戏上下文 teams 字段必须是数组");
+                }
+                for (int i = 0; i < teamList.size(); i++) {
+                    NbtTag entry = teamList.get(i);
+                    if (!(entry instanceof NbtCompound teamCompound)) {
+                        throw new IOException("团队列表第 " + i + " 项必须是对象");
+                    }
+                    String name = stringOrNull(teamCompound, "name");
+                    if (name == null) {
+                        throw new IOException("团队列表第 " + i + " 项缺少字符串 name");
+                    }
+                    Team team = new Team(name, stringOrNull(teamCompound, "displayName"));
+                    applyTeamString(teamCompound, "color", team::setColor);
+                    applyTeamString(teamCompound, "nametagVisibility", team::setNametagVisibility);
+                    applyTeamString(teamCompound, "deathMessageVisibility", team::setDeathMessageVisibility);
+                    applyTeamString(teamCompound, "collisionRule", team::setCollisionRule);
+                    applyTeamString(teamCompound, "prefix", team::setPrefix);
+                    applyTeamString(teamCompound, "suffix", team::setSuffix);
+                    applyTeamString(teamCompound, "displayName", team::setDisplayName);
+                    Boolean friendlyFire = booleanOrNull(teamCompound, "friendlyFire");
+                    if (friendlyFire != null) {
+                        team.setFriendlyFire(friendlyFire);
+                    }
+                    Boolean seeFriendlyInvisibles = booleanOrNull(teamCompound, "seeFriendlyInvisibles");
+                    if (seeFriendlyInvisibles != null) {
+                        team.setSeeFriendlyInvisibles(seeFriendlyInvisibles);
+                    }
+                    NbtTag membersValue = teamCompound.get("members");
+                    if (membersValue != null) {
+                        if (!(membersValue instanceof NbtList members)) {
+                            throw new IOException("团队列表第 " + i + " 项 members 必须是数组");
+                        }
+                        for (int memberIndex = 0; memberIndex < members.size(); memberIndex++) {
+                            NbtTag member = members.get(memberIndex);
+                            if (!(member instanceof NbtString holder)) {
+                                throw new IOException("团队列表第 " + i + " 项 members 的元素必须是字符串");
+                            }
+                            team.addMember(holder.value());
+                        }
+                    }
+                    if (!teams.add(team)) {
+                        throw new IOException("团队名称重复：" + name);
                     }
                 }
             }
@@ -282,7 +331,7 @@ public final class GameContextFiles {
                     }
                 }
             }
-            return new GameContext(storage, scoreboard, ticks, gameRules, entities, dimensions, blocks);
+            return new GameContext(storage, scoreboard, ticks, gameRules, entities, dimensions, blocks, teams);
         } catch (IOException exception) {
             throw exception;
         } catch (RuntimeException exception) {
@@ -425,7 +474,35 @@ public final class GameContextFiles {
         }
         if (!first) json.append("\n    ");
         json.append("]\n");
-        json.append("  }\n}\n");
+        json.append("  },\n");
+        json.append("  \"teams\": [");
+        List<Team> teams = context.teams().all();
+        for (int i = 0; i < teams.size(); i++) {
+            Team team = teams.get(i);
+            json.append(i == 0 ? "\n" : ",\n");
+            json.append("    {\n");
+            json.append("      \"name\": ").append(quote(team.name())).append(",\n");
+            json.append("      \"displayName\": ").append(quote(team.displayName())).append(",\n");
+            json.append("      \"color\": ").append(quote(team.color())).append(",\n");
+            json.append("      \"friendlyFire\": ").append(team.friendlyFire()).append(",\n");
+            json.append("      \"seeFriendlyInvisibles\": ").append(team.seeFriendlyInvisibles()).append(",\n");
+            json.append("      \"nametagVisibility\": ").append(quote(team.nametagVisibility())).append(",\n");
+            json.append("      \"deathMessageVisibility\": ").append(quote(team.deathMessageVisibility()))
+                    .append(",\n");
+            json.append("      \"collisionRule\": ").append(quote(team.collisionRule())).append(",\n");
+            json.append("      \"prefix\": ").append(quote(team.prefix())).append(",\n");
+            json.append("      \"suffix\": ").append(quote(team.suffix())).append(",\n");
+            json.append("      \"members\": [");
+            List<String> members = team.members();
+            for (int memberIndex = 0; memberIndex < members.size(); memberIndex++) {
+                if (memberIndex > 0) json.append(", ");
+                json.append(quote(members.get(memberIndex)));
+            }
+            json.append("]\n");
+            json.append("    }");
+        }
+        if (!teams.isEmpty()) json.append('\n');
+        json.append("  ]\n}\n");
         return json.toString();
     }
 
@@ -459,5 +536,28 @@ public final class GameContextFiles {
         NbtTag value = compound.get(key);
         if (value instanceof NbtScalar scalar && !(value instanceof NbtString)) return scalar.asLong();
         return null;
+    }
+
+    private static void applyTeamString(NbtCompound compound, String key,
+                                        java.util.function.Consumer<String> setter) throws IOException {
+        NbtTag value = compound.get(key);
+        if (value == null) {
+            return;
+        }
+        if (!(value instanceof NbtString string)) {
+            throw new IOException("团队字段 " + key + " 必须是字符串");
+        }
+        setter.accept(string.value());
+    }
+
+    private static Boolean booleanOrNull(NbtCompound compound, String key) throws IOException {
+        NbtTag value = compound.get(key);
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof NbtByte byteValue)) {
+            throw new IOException("团队字段 " + key + " 必须是布尔值");
+        }
+        return byteValue.value() != 0;
     }
 }

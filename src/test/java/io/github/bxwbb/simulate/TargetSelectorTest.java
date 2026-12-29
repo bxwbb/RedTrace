@@ -71,9 +71,60 @@ class TargetSelectorTest {
         assertTrue(TargetSelector.parse("@e[distance=..1]").select(entities,
                 new TargetSelector.Source(10, 0, 0, -1)).stream().anyMatch(target -> target.index() == 1));
         CommandExecutionException unsupported = assertThrows(CommandExecutionException.class,
-                () -> TargetSelector.parse("@e[team=red]"));
-        assertTrue(unsupported.getMessage().contains("team"), unsupported.getMessage());
+                () -> TargetSelector.parse("@e[name=Alice]"));
+        assertTrue(unsupported.getMessage().contains("name"), unsupported.getMessage());
         assertFalse(TargetSelector.isSelector("Alice"));
+    }
+
+    @Test
+    void selectorTeamFiltersSupportMembershipNegationAndRepeatedConditions() {
+        List<NbtCompound> entities = entities();
+        TargetSelector.Source origin = TargetSelector.Source.ORIGIN;
+        List<TargetSelector.Target> all = TargetSelector.select("@e", entities, origin);
+        Teams teams = new Teams();
+        teams.addTeam("red", "Red Team");
+        teams.addTeam("blue", "Blue Team");
+        teams.join("red", List.of(FunctionSimulator.scoreHolderKey(all.get(0)),
+                FunctionSimulator.scoreHolderKey(all.get(2))));
+        teams.join("blue", List.of(FunctionSimulator.scoreHolderKey(all.get(1))));
+
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select(
+                "@e[team=red]", entities, origin, tag -> List.of(), null, teams)));
+        assertEquals(List.of(1, 3), indexes(TargetSelector.select(
+                "@e[team=!red]", entities, origin, tag -> List.of(), null, teams)),
+                "反选应包含其他团队成员与没有团队的实体");
+        assertEquals(List.of(1), indexes(TargetSelector.select(
+                "@e[team=blue]", entities, origin, tag -> List.of(), null, teams)));
+        assertTrue(TargetSelector.select(
+                "@e[team=green]", entities, origin, tag -> List.of(), null, teams).isEmpty());
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select(
+                "@e[team=red,team=!blue]", entities, origin, tag -> List.of(), null, teams)),
+                "重复 team 条件必须全部满足");
+        assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@e[team=!]"));
+    }
+
+    @Test
+    void invocationPredictorUsesTeamsForTeamSelectors() {
+        MinecraftContext context = new MinecraftContext();
+        List<NbtCompound> entities = List.of(
+                entity("{id:\"minecraft:player\",UUID:[I;1,2,3,4]}"),
+                entity("{id:\"minecraft:pig\",UUID:[I;5,6,7,8]}"));
+        context.entities(entities);
+        context.teams().addTeam("red", null);
+        context.teams().join("red", List.of(FunctionSimulator.scoreHolderKey(
+                TargetSelector.select("@e[type=pig]", context.entities(),
+                        TargetSelector.Source.ORIGIN).getFirst())));
+        java.util.function.Function<String, List<String>> noTags = tag -> List.of();
+        String matched = "execute as @e[team=red] run function demo:foo";
+        String noMatch = "execute as @e[team=blue] run function demo:foo";
+
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(matched,
+                context.storage(), context.scoreboard(), context.entities(),
+                TargetSelector.Source.ORIGIN, noTags, List.of(), noTags, null, context.teams()));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(noMatch,
+                context.storage(), context.scoreboard(), context.entities(),
+                TargetSelector.Source.ORIGIN, noTags, List.of(), noTags, null, context.teams()));
     }
 
     @Test

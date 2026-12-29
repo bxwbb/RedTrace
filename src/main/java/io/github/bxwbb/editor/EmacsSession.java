@@ -4067,7 +4067,8 @@ public final class EmacsSession {
                 debugHighlightWindow.buffer.line(nextLine),
                 context.storage(), context.scoreboard(), context.entities(),
                 debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
-                context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate);
+                context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate,
+                context.teams());
         StopInfo stop = debugSession.getStopInfo().orElseThrow();
         return new NextInlineCommandPreview(nextLine,
                 new SourceLocation(stop.location().source(), nextLine + 1), preview);
@@ -4240,7 +4241,8 @@ public final class EmacsSession {
             return CommandInvocationPredictor.willInvokeFunction(text,
                     context.storage(), context.scoreboard(), context.entities(),
                     debugSession.getSourceSnapshot(), debugSession::resolveEntityTypeTag,
-                    context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate);
+                    context.blocks(), debugSession::resolveBlockTag, debugSession::resolvePredicate,
+                    context.teams());
         }
         return null;
     }

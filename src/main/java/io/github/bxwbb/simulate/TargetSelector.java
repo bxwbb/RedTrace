@@ -22,8 +22,8 @@ import java.util.function.Function;
  * 目标选择器（当前实体数据的纯数据子集）。
  *
  * <p>支持 @e、@a、@p、@r、@s；支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、
- * gamemode、scores、limit、sort。
- * 队伍、名称、谓词、旋转等参数暂不实现并明确拒绝。</p>
+ * gamemode、team、scores、limit、sort。
+ * 名称、谓词、旋转等参数暂不实现并明确拒绝。</p>
  */
 public final class TargetSelector {
     public enum Variable {
@@ -147,19 +147,25 @@ public final class TargetSelector {
 
     public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
                                       Function<String, List<String>> entityTypeTagResolver) {
-        return select(raw, entities, source, entityTypeTagResolver, null);
+        return select(raw, entities, source, entityTypeTagResolver, null, null);
     }
 
     public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
                                       Scoreboard scoreboard) {
-        return select(raw, entities, source, tag -> List.of(), scoreboard);
+        return select(raw, entities, source, tag -> List.of(), scoreboard, null);
     }
 
     public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
                                       Function<String, List<String>> entityTypeTagResolver,
                                       Scoreboard scoreboard) {
+        return select(raw, entities, source, entityTypeTagResolver, scoreboard, null);
+    }
+
+    public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
+                                      Function<String, List<String>> entityTypeTagResolver,
+                                      Scoreboard scoreboard, Teams teams) {
         Parsed parsed = parse(raw);
-        return parsed.select(entities, source, entityTypeTagResolver, scoreboard);
+        return parsed.select(entities, source, entityTypeTagResolver, scoreboard, teams);
     }
 
     public static Parsed parse(String raw) {
@@ -243,6 +249,14 @@ public final class TargetSelector {
                     };
                     parsed.gameModeFilters.add(new GameModeFilter(mode, negated));
                 }
+                case "team" -> {
+                    boolean negated = value.startsWith("!");
+                    String team = (negated ? value.substring(1) : value).trim();
+                    if (!Team.isValidName(team)) {
+                        throw new CommandExecutionException("team 需要有效的团队名称：" + value);
+                    }
+                    parsed.teamFilters.add(new TeamFilter(team, negated));
+                }
                 case "scores" -> {
                     if (parsed.scoresOptionSeen) {
                         throw new CommandExecutionException(
@@ -270,7 +284,7 @@ public final class TargetSelector {
                 };
                 default -> throw new CommandExecutionException(
                         "目标选择器参数尚未实现：" + key
-                                + "（当前支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、gamemode、scores、limit、sort）");
+                                + "（当前支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、gamemode、team、scores、limit、sort）");
             }
         }
         return parsed;
@@ -289,6 +303,7 @@ public final class TargetSelector {
         final List<TagFilter> tagFilters = new ArrayList<>();
         final List<NbtFilter> nbtFilters = new ArrayList<>();
         final List<GameModeFilter> gameModeFilters = new ArrayList<>();
+        final List<TeamFilter> teamFilters = new ArrayList<>();
         final List<ScoreFilter> scoreFilters = new ArrayList<>();
         boolean scoresOptionSeen;
         Integer limit;
@@ -311,17 +326,23 @@ public final class TargetSelector {
         }
 
         public List<Target> select(List<NbtCompound> entities, Source source) {
-            return select(entities, source, tag -> List.of(), null);
+            return select(entities, source, tag -> List.of(), null, null);
         }
 
         public List<Target> select(List<NbtCompound> entities, Source source,
                                    Function<String, List<String>> entityTypeTagResolver) {
-            return select(entities, source, entityTypeTagResolver, null);
+            return select(entities, source, entityTypeTagResolver, null, null);
         }
 
         public List<Target> select(List<NbtCompound> entities, Source source,
                                    Function<String, List<String>> entityTypeTagResolver,
                                    Scoreboard scoreboard) {
+            return select(entities, source, entityTypeTagResolver, scoreboard, null);
+        }
+
+        public List<Target> select(List<NbtCompound> entities, Source source,
+                                   Function<String, List<String>> entityTypeTagResolver,
+                                   Scoreboard scoreboard, Teams teams) {
             double originX = source.x();
             double originY = source.y();
             double originZ = source.z();
@@ -403,6 +424,20 @@ public final class TargetSelector {
                     }
                     if (!accepted) continue;
                 }
+                if (!teamFilters.isEmpty()) {
+                    if (teams == null) {
+                        throw new CommandExecutionException(
+                                "目标选择器的 team 参数需要团队上下文");
+                    }
+                    String currentTeam = teams.teamNameOf(FunctionSimulator.scoreHolderKey(target));
+                    for (TeamFilter filter : teamFilters) {
+                        if (filter.team().equals(currentTeam) == filter.negated()) {
+                            accepted = false;
+                            break;
+                        }
+                    }
+                    if (!accepted) continue;
+                }
                 if (!scoreFilters.isEmpty()) {
                     if (scoreboard == null) {
                         throw new CommandExecutionException(
@@ -452,6 +487,9 @@ public final class TargetSelector {
     }
 
     private record GameModeFilter(int mode, boolean negated) {
+    }
+
+    private record TeamFilter(String team, boolean negated) {
     }
 
     private record ScoreFilter(String objective, int min, int max) {

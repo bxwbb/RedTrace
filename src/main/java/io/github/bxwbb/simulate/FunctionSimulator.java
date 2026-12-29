@@ -516,6 +516,9 @@ public final class FunctionSimulator {
         if (command.com_tag() != null) {
             return executeTag(command.com_tag(), call);
         }
+        if (command.com_team() != null) {
+            return executeTeam(command.com_team(), call);
+        }
         if (command.com_data() != null) {
             return executeData(command.com_data(), call);
         }
@@ -809,7 +812,7 @@ public final class FunctionSimulator {
     /** 解析并求值当前来源下的目标选择器。 */
     private List<TargetSelector.Target> selectTargets(String raw, CommandCall call) {
         return TargetSelector.select(raw, context.entityData(), source,
-                this::resolveEntityTypeTag, context.scoreboard());
+                this::resolveEntityTypeTag, context.scoreboard(), context.teams());
     }
 
     /** 从数据包 tags/entity_type 读取实体类型标签并展开嵌套标签，结果按实体类型 ID 去重。 */
@@ -1195,6 +1198,227 @@ public final class FunctionSimulator {
             }
         }
         return changed > 0 ? CommandResult.success(changed) : CommandResult.failed();
+    }
+
+    /** Java 版 /team add|remove|empty|modify|join|leave|list。 */
+    private CommandResult executeTeam(McFunctionParser.Com_teamContext teamContext, CommandCall call) {
+        String raw = teamContext.MESSAGE() == null ? "" : teamContext.MESSAGE().getText().stripLeading();
+        TeamArgs args = new TeamArgs(raw);
+        String action = args.nextWord();
+        if (action.isEmpty()) {
+            throw new CommandExecutionException(
+                    "team 需要子命令：add、remove、empty、modify、join、leave 或 list");
+        }
+        return switch (action) {
+            case "add" -> {
+                String teamName = args.nextWord();
+                requireTeamName(teamName, "team add");
+                String displayName = args.rest();
+                if (displayName.isEmpty()) {
+                    displayName = teamName;
+                } else {
+                    validateTeamComponent(displayName, "team add 的显示名");
+                }
+                if (!context.teams().addTeam(teamName, displayName)) {
+                    throw new CommandExecutionException("团队 " + teamName + " 已存在");
+                }
+                yield CommandResult.success(context.teams().size());
+            }
+            case "remove" -> {
+                String teamName = args.nextWord();
+                requireTeamName(teamName, "team remove");
+                requireNoTeamExtraArguments(args, "team remove");
+                requireTeam(teamName);
+                context.teams().remove(teamName);
+                yield CommandResult.success(context.teams().size());
+            }
+            case "empty" -> {
+                String teamName = args.nextWord();
+                requireTeamName(teamName, "team empty");
+                requireNoTeamExtraArguments(args, "team empty");
+                requireTeam(teamName);
+                yield CommandResult.success(context.teams().empty(teamName));
+            }
+            case "modify" -> {
+                String teamName = args.nextWord();
+                requireTeamName(teamName, "team modify");
+                String option = args.nextWord();
+                String value = args.rest();
+                if (option.isEmpty() || value.isEmpty()) {
+                    throw new CommandExecutionException(
+                            "team modify 需要 <team> <option> <value>");
+                }
+                Team team = requireTeam(teamName);
+                modifyTeam(team, option, value);
+                yield CommandResult.success(0);
+            }
+            case "join" -> {
+                String teamName = args.nextWord();
+                requireTeamName(teamName, "team join");
+                Team team = requireTeam(teamName);
+                String membersRaw = args.rest();
+                List<String> holders;
+                if (membersRaw.isEmpty()) {
+                    String executor = currentExecutorHolderKey();
+                    if (executor == null) {
+                        throw new CommandExecutionException(
+                                "team join 需要成员，或命令来源必须有执行实体");
+                    }
+                    holders = List.of(executor);
+                } else {
+                    holders = resolveScoreHolders(membersRaw, call);
+                }
+                yield CommandResult.success(context.teams().join(team.name(), holders));
+            }
+            case "leave" -> {
+                String membersRaw = args.rest();
+                if (membersRaw.isEmpty()) {
+                    throw new CommandExecutionException("team leave 需要要离开的成员");
+                }
+                List<String> holders = resolveScoreHolders(membersRaw, call);
+                yield CommandResult.success(context.teams().leave(holders));
+            }
+            case "list" -> {
+                String teamName = args.nextWord();
+                if (teamName.isEmpty()) {
+                    listener.onData("teams",
+                            new NbtString(String.join(", ", context.teams().names())),
+                            call.location());
+                    yield CommandResult.success(context.teams().size());
+                }
+                requireTeamName(teamName, "team list");
+                requireNoTeamExtraArguments(args, "team list");
+                Team team = requireTeam(teamName);
+                listener.onData("team " + team.name(),
+                        new NbtString(String.join(", ", team.members())),
+                        call.location());
+                yield CommandResult.success(team.memberCount());
+            }
+            default -> throw new CommandExecutionException("不支持的 team 子命令：" + action);
+        };
+    }
+
+    private Team requireTeam(String teamName) {
+        Team team = context.teams().find(teamName);
+        if (team == null) {
+            throw new CommandExecutionException("团队 " + teamName + " 不存在");
+        }
+        return team;
+    }
+
+    private static void requireTeamName(String teamName, String command) {
+        if (!Team.isValidName(teamName)) {
+            throw new CommandExecutionException(
+                    command + " 的团队名称只能包含 -、+、.、_、A-Z、a-z、0-9：" + teamName);
+        }
+    }
+
+    private static void requireNoTeamExtraArguments(TeamArgs args, String command) {
+        if (!args.rest().isEmpty()) {
+            throw new CommandExecutionException(command + " 不接受额外参数");
+        }
+    }
+
+    private static void validateTeamComponent(String value, String label) {
+        try {
+            SnbtParser.parse(value);
+        } catch (RuntimeException exception) {
+            throw new CommandExecutionException(label + " 不是有效的文本组件：" + value);
+        }
+    }
+
+    private static void modifyTeam(Team team, String option, String value) {
+        switch (option) {
+            case "color" -> {
+                if (!Team.COLORS.contains(value)) {
+                    throw new CommandExecutionException("无效的团队颜色：" + value);
+                }
+                team.setColor(value);
+            }
+            case "friendlyFire" -> team.setFriendlyFire(parseTeamBoolean(value, option));
+            case "seeFriendlyInvisibles" ->
+                    team.setSeeFriendlyInvisibles(parseTeamBoolean(value, option));
+            case "nametagVisibility" -> {
+                if (!Team.VISIBILITIES.contains(value)) {
+                    throw new CommandExecutionException("无效的团队名牌可见性：" + value);
+                }
+                team.setNametagVisibility(value);
+            }
+            case "deathMessageVisibility" -> {
+                if (!Team.VISIBILITIES.contains(value)) {
+                    throw new CommandExecutionException("无效的团队死亡消息可见性：" + value);
+                }
+                team.setDeathMessageVisibility(value);
+            }
+            case "collisionRule" -> {
+                if (!Team.COLLISION_RULES.contains(value)) {
+                    throw new CommandExecutionException("无效的团队碰撞规则：" + value);
+                }
+                team.setCollisionRule(value);
+            }
+            case "prefix" -> {
+                validateTeamComponent(value, "团队前缀");
+                team.setPrefix(value);
+            }
+            case "suffix" -> {
+                validateTeamComponent(value, "团队后缀");
+                team.setSuffix(value);
+            }
+            case "displayName" -> {
+                validateTeamComponent(value, "团队显示名");
+                team.setDisplayName(value);
+            }
+            default -> throw new CommandExecutionException("不支持的团队设置项：" + option);
+        }
+    }
+
+    private static boolean parseTeamBoolean(String value, String option) {
+        return switch (value) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new CommandExecutionException(
+                    "team modify 的 " + option + " 必须是 true 或 false：" + value);
+        };
+    }
+
+    private String currentExecutorHolderKey() {
+        List<NbtCompound> entities = context.entityData();
+        if (source.executorIndex() < 0 || source.executorIndex() >= entities.size()) {
+            return null;
+        }
+        return scoreHolderKey(new TargetSelector.Target(
+                source.executorIndex(), entities.get(source.executorIndex()), 0));
+    }
+
+    private static final class TeamArgs {
+        private final String text;
+        private int index;
+
+        TeamArgs(String text) {
+            this.text = text;
+        }
+
+        String nextWord() {
+            skipSpaces();
+            int start = index;
+            while (index < text.length() && !Character.isWhitespace(text.charAt(index))) {
+                index++;
+            }
+            return text.substring(start, index);
+        }
+
+        String rest() {
+            skipSpaces();
+            String value = text.substring(index).strip();
+            index = text.length();
+            return value;
+        }
+
+        private void skipSpaces() {
+            while (index < text.length() && Character.isWhitespace(text.charAt(index))) {
+                index++;
+            }
+        }
     }
 
     private record TagOperation(String targets, String action, String rest) {
@@ -1997,7 +2221,7 @@ public final class FunctionSimulator {
         String raw = target.getText();
         if (TargetSelector.isSelector(raw)) {
             List<TargetSelector.Target> targets = TargetSelector.select(raw, context.entityData(), source,
-                    this::resolveEntityTypeTag, context.scoreboard());
+                    this::resolveEntityTypeTag, context.scoreboard(), context.teams());
             if (targets.isEmpty()) {
                 throw reportEntityNotFound(raw, call);
             }

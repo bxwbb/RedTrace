@@ -28,7 +28,7 @@ final class McFunctionHighlighter {
     static final int SELECTOR_VALUE = 17;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
-    "scoreboard", "gamerule", "tag", "summon");
+            "scoreboard", "gamerule", "tag", "team", "summon");
     private static final Set<String> KEYWORDS = Set.of(
             "modify", "remove", "get", "storage", "append", "prepend", "insert", "set", "merge",
             "from", "value", "compute", "run", "if", "unless", "predicate", "with", "store",

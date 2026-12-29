@@ -201,7 +201,7 @@ class GameContextTest {
         Path file = tempDir.resolve("blocks.json");
         GameContextFiles.save(file, context);
         String json = Files.readString(file);
-        assertTrue(json.contains("\"version\": 3"), json);
+        assertTrue(json.contains("\"version\": 4"), json);
         assertTrue(json.contains("\"blocks\": ["), json);
         assertTrue(json.contains("\"hasBlockEntity\": true"), json);
         assertTrue(json.contains("\"hasBlockEntity\": false"), json);
@@ -287,6 +287,67 @@ class GameContextTest {
                 ]}
                 """);
         assertThrows(IOException.class, () -> GameContextFiles.load(file));
+    }
+
+    @Test
+    void teamsRoundTripSettingsMembersAndDefaultContextVersion() throws IOException {
+        Teams teams = new Teams();
+        assertTrue(teams.addTeam("red", "{\"text\":\"Red Team\",\"color\":\"red\"}"));
+        Team red = teams.find("red");
+        red.setColor("red");
+        red.setFriendlyFire(false);
+        red.setSeeFriendlyInvisibles(false);
+        red.setNametagVisibility("hideForOwnTeam");
+        red.setDeathMessageVisibility("never");
+        red.setCollisionRule("pushOwnTeam");
+        red.setPrefix("{\"text\":\"[R]\"}");
+        red.setSuffix("{\"text\":\"!\"}");
+        teams.join("red", List.of("00000001-0000-0002-0000-000300000004", "Alice"));
+        assertTrue(teams.addTeam("blue", null));
+        GameContext context = GameContext.blank().withTeams(teams);
+        Path file = tempDir.resolve("teams.json");
+
+        GameContextFiles.save(file, context);
+
+        String json = Files.readString(file);
+        assertTrue(json.contains("\"version\": 4"), json);
+        assertTrue(json.contains("\"teams\": ["), json);
+        assertTrue(json.contains("\"friendlyFire\": false"), json);
+        GameContext loaded = GameContextFiles.load(file);
+        assertEquals(List.of("red", "blue"), loaded.teams().names());
+        Team loadedRed = loaded.teams().find("red");
+        assertNotNull(loadedRed);
+        assertEquals("{\"text\":\"Red Team\",\"color\":\"red\"}", loadedRed.displayName());
+        assertEquals("red", loadedRed.color());
+        assertFalse(loadedRed.friendlyFire());
+        assertFalse(loadedRed.seeFriendlyInvisibles());
+        assertEquals("hideForOwnTeam", loadedRed.nametagVisibility());
+        assertEquals("never", loadedRed.deathMessageVisibility());
+        assertEquals("pushOwnTeam", loadedRed.collisionRule());
+        assertEquals("{\"text\":\"[R]\"}", loadedRed.prefix());
+        assertEquals("{\"text\":\"!\"}", loadedRed.suffix());
+        assertEquals(List.of("00000001-0000-0002-0000-000300000004", "Alice"),
+                loadedRed.members());
+        Team loadedBlue = loaded.teams().find("blue");
+        assertNotNull(loadedBlue);
+        assertEquals("blue", loadedBlue.displayName());
+        assertEquals("reset", loadedBlue.color());
+        assertTrue(loadedBlue.friendlyFire());
+        assertTrue(loadedBlue.seeFriendlyInvisibles());
+        assertEquals("always", loadedBlue.nametagVisibility());
+        assertEquals("always", loadedBlue.deathMessageVisibility());
+        assertEquals("always", loadedBlue.collisionRule());
+        assertEquals("", loadedBlue.prefix());
+        assertEquals("", loadedBlue.suffix());
+        assertTrue(loadedBlue.members().isEmpty());
+
+        GameContext copy = context.copy();
+        copy.teams().find("red").setFriendlyFire(true);
+        assertFalse(context.teams().find("red").friendlyFire(),
+                "上下文快照的团队设置必须独立");
+        Path legacy = tempDir.resolve("legacy-teams.json");
+        Files.writeString(legacy, "{\"format\":\"RedTraceGameContext\",\"version\":3}");
+        assertTrue(GameContextFiles.load(legacy).teams().all().isEmpty());
     }
 
     @Test

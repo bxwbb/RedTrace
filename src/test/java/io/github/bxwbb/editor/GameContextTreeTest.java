@@ -4,6 +4,8 @@ import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleValue;
 import io.github.bxwbb.simulate.ReferencedBlock;
 import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.simulate.Team;
+import io.github.bxwbb.simulate.Teams;
 import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtInt;
 import io.github.bxwbb.storage.NbtStorage;
@@ -21,6 +23,52 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GameContextTreeTest {
+    @Test
+    void debugTreeShowsTeamSettingsAndMembers() {
+        Teams teams = new Teams();
+        teams.addTeam("red", "{\"text\":\"Red Team\"}");
+        Team red = teams.find("red");
+        red.setColor("red");
+        red.setFriendlyFire(false);
+        red.setSeeFriendlyInvisibles(false);
+        red.setNametagVisibility("hideForOtherTeams");
+        red.setDeathMessageVisibility("never");
+        red.setCollisionRule("pushOtherTeams");
+        red.setPrefix("{\"text\":\"[R]\"}");
+        red.setSuffix("{\"text\":\"!\"}");
+        teams.join("red", List.of("00000001-0000-0002-0000-000300000004", "Alice"));
+        GameContext context = GameContext.blank().withTeams(teams);
+        Set<String> expanded = new HashSet<>(List.of(
+                DebugStorageTree.ROOT_PATH,
+                DebugStorageTree.TEAMS_PATH,
+                DebugStorageTree.TEAMS_PATH + "/red",
+                DebugStorageTree.TEAMS_PATH + "/red/members"));
+
+        List<DebugStorageTree.Row> rows = DebugStorageTree.from(context).visibleRows(expanded);
+
+        DebugStorageTree.Row teamsRow = rows.stream()
+                .filter(row -> row.path().equals(DebugStorageTree.TEAMS_PATH))
+                .findFirst().orElseThrow();
+        assertEquals("Teams", teamsRow.label());
+        DebugStorageTree.Row redRow = rows.stream()
+                .filter(row -> row.path().equals(DebugStorageTree.TEAMS_PATH + "/red"))
+                .findFirst().orElseThrow();
+        assertEquals("red", redRow.label());
+        assertEquals("{\"text\":\"Red Team\"}", redRow.valueText());
+        assertTrue(rows.stream().anyMatch(row -> row.path().equals(
+                DebugStorageTree.TEAMS_PATH + "/red/friendlyFire")
+                && row.valueText().equals("false")));
+        assertTrue(rows.stream().anyMatch(row -> row.path().equals(
+                DebugStorageTree.TEAMS_PATH + "/red/color")
+                && row.valueText().equals("red")));
+        assertTrue(rows.stream().anyMatch(row -> row.path().equals(
+                DebugStorageTree.TEAMS_PATH + "/red/members/1")
+                && row.label().equals("Alice")));
+        assertTrue(DebugStorageTree.from(GameContext.blank())
+                .visibleRows(Set.of(DebugStorageTree.ROOT_PATH)).stream()
+                .noneMatch(row -> row.label().equals("Teams")));
+    }
+
     @Test
     void debugTreeShowsGameContextWithStorageScoreboardAndGameRules() {
         NbtStorage storage = new NbtStorage();

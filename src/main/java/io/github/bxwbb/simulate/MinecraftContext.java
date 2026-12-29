@@ -10,11 +10,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-/** 模拟运行时的游戏上下文容器：storage、记分板、模拟时间、游戏规则、实体、维度定义与引用方块，可保存/加载为 GameContext 文件。 */
+/** 模拟运行时的游戏上下文容器：storage、记分板、团队、模拟时间、游戏规则、实体、维度定义与引用方块，可保存/加载为 GameContext 文件。 */
 public final class MinecraftContext {
 
     private NbtStorage storage;
     private Scoreboard scoreboard;
+    private Teams teams;
     private long gameTicks;
     private java.util.Map<String, GameRuleValue> gameRules = GameRules.defaults();
     // -ue 可在模拟线程运行期间替换实体列表；列表本身不可变，只需保证引用可见。
@@ -35,6 +36,7 @@ public final class MinecraftContext {
         Objects.requireNonNull(context, "context");
         this.storage = context.storage();
         this.scoreboard = context.scoreboard();
+        this.teams = context.teams();
         this.gameTicks = context.gameTicks();
         this.gameRules = context.gameRules();
         this.entities = context.entities();
@@ -49,6 +51,10 @@ public final class MinecraftContext {
 
     public Scoreboard scoreboard() {
         return scoreboard;
+    }
+
+    public Teams teams() {
+        return teams;
     }
 
     public SimulationClock clock() {
@@ -187,7 +193,7 @@ public final class MinecraftContext {
     /** 当前可编辑状态的深拷贝，用于保存/快照。 */
     public GameContext snapshot() {
         return new GameContext(storage.copy(), scoreboard.copy(), gameTicks, gameRules,
-                entities, dimensions, blocks);
+                entities, dimensions, blocks, teams.copy());
     }
 
     /** 用读取到的上下文替换当前游戏状态；storage/scoreboard 的现有引用随即失效。 */
@@ -195,6 +201,7 @@ public final class MinecraftContext {
         Objects.requireNonNull(context, "context");
         this.storage = context.storage();
         this.scoreboard = context.scoreboard();
+        this.teams = context.teams();
         this.gameTicks = context.gameTicks();
         this.gameRules = context.gameRules();
         this.entities = context.entities();

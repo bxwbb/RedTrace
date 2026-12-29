@@ -17,6 +17,8 @@ import io.github.bxwbb.storage.NbtStorage;
 import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.simulate.Team;
+import io.github.bxwbb.simulate.Teams;
 import io.github.bxwbb.simulate.DimensionDefinition;
 import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameRuleType;
@@ -36,6 +38,7 @@ final class DebugStorageTree {
     static final String ROOT_PATH = "$";
     static final String STORAGE_PATH = ROOT_PATH + "/__storage__";
     static final String SCOREBOARD_PATH = ROOT_PATH + "/__scoreboard__";
+    static final String TEAMS_PATH = ROOT_PATH + "/__teams__";
     static final String GAME_RULES_PATH = ROOT_PATH + "/__game_rules__";
     static final String ENTITIES_PATH = ROOT_PATH + "/__entities__";
     static final String DIMENSIONS_PATH = ROOT_PATH + "/__dimensions__";
@@ -100,6 +103,10 @@ final class DebugStorageTree {
                 storageNodes(context.storage(), STORAGE_PATH)));
         rootChildren.add(new Node(SCOREBOARD_PATH, EditorLocalization.t("Scoreboard"), TagType.COMPOUND, null,
                 scoreboardNodes(context.scoreboard(), SCOREBOARD_PATH)));
+        if (context.teams().size() > 0) {
+            rootChildren.add(new Node(TEAMS_PATH, EditorLocalization.t("Teams"), TagType.COMPOUND, null,
+                    teamNodes(context.teams(), TEAMS_PATH)));
+        }
         List<Node> rules = new ArrayList<>();
         for (GameRules.Definition definition : GameRules.definitions()) {
             GameRuleValue value = context.gameRule(definition.name());
@@ -245,6 +252,44 @@ final class DebugStorageTree {
             objectives.add(new Node(objectivePath, label, TagType.COMPOUND, null, List.copyOf(scores)));
         }
         return List.copyOf(objectives);
+    }
+
+    private static List<Node> teamNodes(Teams teams, String parentPath) {
+        List<Node> result = new ArrayList<>();
+        for (Team team : teams.all()) {
+            String path = parentPath + "/" + escapeKey(team.name());
+            List<Node> fields = new ArrayList<>();
+            fields.add(new Node(path + "/displayName", "displayName", TagType.STRING,
+                    team.displayName(), List.of()));
+            fields.add(new Node(path + "/color", "color", TagType.STRING,
+                    team.color(), List.of()));
+            fields.add(new Node(path + "/friendlyFire", "friendlyFire", TagType.BYTE,
+                    String.valueOf(team.friendlyFire()), List.of()));
+            fields.add(new Node(path + "/seeFriendlyInvisibles", "seeFriendlyInvisibles",
+                    TagType.BYTE, String.valueOf(team.seeFriendlyInvisibles()), List.of()));
+            fields.add(new Node(path + "/nametagVisibility", "nametagVisibility", TagType.STRING,
+                    team.nametagVisibility(), List.of()));
+            fields.add(new Node(path + "/deathMessageVisibility", "deathMessageVisibility",
+                    TagType.STRING, team.deathMessageVisibility(), List.of()));
+            fields.add(new Node(path + "/collisionRule", "collisionRule", TagType.STRING,
+                    team.collisionRule(), List.of()));
+            fields.add(new Node(path + "/prefix", "prefix", TagType.STRING,
+                    team.prefix(), List.of()));
+            fields.add(new Node(path + "/suffix", "suffix", TagType.STRING,
+                    team.suffix(), List.of()));
+            List<Node> members = new ArrayList<>();
+            List<String> memberKeys = team.members();
+            for (int i = 0; i < memberKeys.size(); i++) {
+                String member = memberKeys.get(i);
+                members.add(new Node(path + "/members/" + i, member, TagType.STRING,
+                        member, List.of()));
+            }
+            fields.add(new Node(path + "/members", "members", TagType.COMPOUND, null,
+                    List.copyOf(members)));
+            result.add(new Node(path, team.name(), TagType.COMPOUND, team.displayName(),
+                    List.copyOf(fields)));
+        }
+        return List.copyOf(result);
     }
 
     /** 按当前展开集合展开为前序可见行，折叠节点的整棵子树不会出现。 */
