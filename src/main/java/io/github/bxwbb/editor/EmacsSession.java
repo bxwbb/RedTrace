@@ -43,6 +43,7 @@ import io.github.bxwbb.simulate.SourceLocation;
 import io.github.bxwbb.simulate.SimulationClock;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
+import io.github.bxwbb.simulate.SimulationTimestamp;
 import io.github.bxwbb.simulate.ServerCommandMirror;
 import io.github.bxwbb.simulate.TargetSelector;
 import io.github.bxwbb.storage.NbtArray;
@@ -95,6 +96,7 @@ public final class EmacsSession {
     private static final String READ_ONLY_MESSAGE =
             "Buffer is read-only";
     private static final String DEBUG_SERVER_READY_COMMAND = "/tick freeze";
+    private static final int DATAPACK_RUN_OUTPUT_LIMIT = 2000;
     private static final long MINECRAFT_SERVER_USE_COMMANDS_TIMEOUT_MILLIS = 15_000;
     private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
     private static final String MINECRAFT_ENTITY_QUERY_COMMAND = "execute as @e run data get entity @s";
@@ -267,6 +269,18 @@ public final class EmacsSession {
     private Path serverSimulationMainFile;
     private final ConcurrentLinkedQueue<ServerSimulationOutcome> serverSimulationOutcomes =
             new ConcurrentLinkedQueue<>();
+    /** M-x run：普通模式持续数据包运行。后台线程只写自己的队列，所有 UI 字段由编辑器线程更新。 */
+    private volatile DataPackRun dataPackRun;
+    private volatile boolean dataPackRunStarting;
+    private volatile Path dataPackRunMainFile;
+    private volatile Path dataPackRunPackRoot;
+    private volatile boolean dataPackRunFinalized;
+    private volatile long dataPackRunGeneration;
+    private boolean dataPackRunAnnounced;
+    private String dataPackRunFinalStatus;
+    private String dataPackRunServerNotice = "";
+    private final List<FormattedText> dataPackRunOutputLines = new ArrayList<>();
+    private long dataPackRunRenderedTicks = -1;
     private Path debugMainFile;
     private Path debugPackRoot;
     private EditorWindow debugSourceWindow;
@@ -1258,7 +1272,8 @@ public final class EmacsSession {
      * 结束时不会自动关闭或清空运行生成的数据。
      */
     private void startManualMinecraftServer(MinecraftServerStartOptions options) {
-        if (debugSessionActive() || serverSimulationPhase != ServerSimulationPhase.IDLE) {
+        if (debugSessionActive() || serverSimulationPhase != ServerSimulationPhase.IDLE
+                || dataPackRunActive()) {
             message = EditorLocalization.t(
                     "Stop the active debug or simulation run before starting a manual Minecraft server");
             return;
@@ -1954,6 +1969,11 @@ public final class EmacsSession {
     /** 在原来的 M-x 输入中解析 mts / minecraft_test_server 的参数，不打开新的提示。 */
     private void executeMinecraftTestServerCommand(String arguments) {
         String options = arguments == null ? "" : arguments.strip();
+        if (dataPackRunActive()) {
+            message = EditorLocalization.t(
+                    "Stop the active datapack run with C-c C-q before using Minecraft server commands");
+            return;
+        }
         if (startsWithMinecraftServerCommandFlag(options, "-rs")) {
             MinecraftServerStartOptions startOptions = parseMinecraftServerStartOptions(
                     options.substring("-rs".length()), true);
@@ -2746,6 +2766,18 @@ public final class EmacsSession {
                 runSimulationLocally(mainFile, EditorLocalization.t(
                         "Minecraft server unavailable; simulated locally: %s", reason));
         }
+        if (dataPackRunStarting && lifecycle != null
+                && lifecycle.status() == MinecraftServerStatus.STOPPED
+                && dataPackRunMainFile != null) {
+            Path mainFile = dataPackRunMainFile;
+            dataPackRunStarting = false;
+            dataPackRunGeneration++;
+            String cleanupError = releaseMinecraftServerAfterSimulation();
+            String reason = appendServerError(EditorLocalization.t(
+                    "Minecraft server stopped before the datapack run started"), cleanupError);
+            startDataPackRunLocally(mainFile, EditorLocalization.t(
+                    "Minecraft server unavailable; simulated locally: %s", reason));
+        }
         if (lifecycle != null && lifecycle.status() == MinecraftServerStatus.STOPPED) {
             synchronized (minecraftServerStateLock) {
                 if (minecraftServerOwner == MinecraftServerOwner.MANUAL
@@ -2769,6 +2801,14 @@ public final class EmacsSession {
         serverSimulationPhase = ServerSimulationPhase.IDLE;
         serverSimulationMainFile = null;
         serverSimulationOutcomes.clear();
+        dataPackRunStarting = false;
+        dataPackRunGeneration++;
+        DataPackRun run = dataPackRun;
+        if (run != null) {
+            run.interrupt();
+            run.join(2_000);
+        }
+        dataPackRunFinalized = true;
         terminateActiveDebugSession(false);
         stopMinecraftServerForExit();
         closeAllMinecraftClients();
@@ -3119,7 +3159,11 @@ public final class EmacsSession {
         } else if (key.isCtrl('f') || isPlainCharacter(key, 'f')) {
             toggleDebugCursorReleased();
         } else if (key.isCtrl('q')) {
-            exitDebugMode();
+            if (dataPackRunActive()) {
+                stopDataPackRun();
+            } else {
+                exitDebugMode();
+            }
         } else if (key.isCtrl('l') || isPlainCharacter(key, 'l')) {
             beginContextLoad();
         } else if (key.isCtrl('w') || isPlainCharacter(key, 'w')) {
@@ -3209,6 +3253,7 @@ public final class EmacsSession {
                     if (debugMode) runDebugSimulationCommand();
                     else runSimulationCommand();
                 }),
+                new ExtendedCommand("run", this::startDataPackRunCommand),
                 new ExtendedCommand("redtrace-step-over", this::debugStepNextCommand),
                 new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
                 new ExtendedCommand("redtrace-continue", this::debugContinueCommand),
@@ -3399,7 +3444,7 @@ public final class EmacsSession {
             message = EditorLocalization.t("Already in debug mode");
             return;
         }
-        if (serverSimulationPhase != ServerSimulationPhase.IDLE) {
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE || dataPackRunActive()) {
             message = EditorLocalization.t("A simulation is already running");
             return;
         }
@@ -3430,7 +3475,7 @@ public final class EmacsSession {
             message = EditorLocalization.t("Save buffer before simulation (C-x s)");
             return;
         }
-        if (serverSimulationPhase != ServerSimulationPhase.IDLE) {
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE || dataPackRunActive()) {
             message = EditorLocalization.t("A simulation is already running");
             return;
         }
@@ -3544,6 +3589,281 @@ public final class EmacsSession {
         }
     }
 
+    boolean dataPackRunActive() {
+        return dataPackRunStarting || (dataPackRun != null && !dataPackRunFinalized);
+    }
+
+    DataPackRun dataPackRun() {
+        return dataPackRun;
+    }
+
+    /**
+     * M-x run：以普通模式持续运行当前数据包。若继承的 Minecraft 服务端可用，
+     * 先复用/自动启动服务端，再在后台按 20 tick/秒执行；否则回退到本地数据包运行。
+     */
+    private void startDataPackRunCommand() {
+        if (debugMode || debugSessionActive()) {
+            message = EditorLocalization.t(
+                    "Datapack run is only available in normal mode; leave debug mode with C-c C-q");
+            return;
+        }
+        if (!selected.buffer.isMcFunction()) {
+            message = EditorLocalization.t("Simulation is only supported in .mcfunction files");
+            return;
+        }
+        if (selected.buffer.isModified()) {
+            message = EditorLocalization.t("Save buffer before simulation (C-x s)");
+            return;
+        }
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE || dataPackRunActive()) {
+            message = EditorLocalization.t("A simulation is already running");
+            return;
+        }
+        Path mainFile = selected.buffer.path().orElseThrow();
+        OutputTarget target = prepareOutputTarget();
+        if (target == null) {
+            return;
+        }
+        boolean useServer = shouldUseMinecraftServerForSimulation();
+        dataPackRun = null;
+        dataPackRunMainFile = mainFile.toAbsolutePath().normalize();
+        dataPackRunPackRoot = null;
+        dataPackRunFinalized = false;
+        dataPackRunFinalStatus = null;
+        dataPackRunAnnounced = false;
+        dataPackRunServerNotice = "";
+        dataPackRunOutputLines.clear();
+        dataPackRunRenderedTicks = -1;
+        long generation = ++dataPackRunGeneration;
+        dataPackRunStarting = useServer;
+        EditorBuffer initial = EditorBuffer.outputFormatted(
+                SimulationRunner.OUTPUT_BUFFER_NAME, buildDataPackReportText(),
+                buildDataPackReportLines());
+        installOutputBuffer(target, initial);
+        if (outputBuffer != initial) {
+            dataPackRunStarting = false;
+            dataPackRunGeneration++;
+            return;
+        }
+        if (useServer) {
+            message = EditorLocalization.t("Datapack run waiting for Minecraft server...");
+            refreshDataPackReport();
+            try {
+                startMinecraftServer(output -> afterServerReadyForDataPackRun(mainFile, output, generation));
+            } catch (IOException | RuntimeException exception) {
+                dataPackRunStarting = false;
+                dataPackRunGeneration++;
+                String cleanupError = releaseMinecraftServerAfterSimulation();
+                String reason = appendServerError(detailOf(exception), cleanupError);
+                startDataPackRunLocally(mainFile, EditorLocalization.t(
+                        "Minecraft server unavailable; simulated locally: %s", reason));
+            }
+        } else {
+            startDataPackRunLocally(mainFile, "");
+        }
+    }
+
+    private void startDataPackRunLocally(Path mainFile, String serverNotice) {
+        dataPackRunStarting = false;
+        dataPackRunGeneration++;
+        dataPackRunServerNotice = serverNotice == null ? "" : serverNotice;
+        DataPackRun run = new DataPackRun(mainFile, gameContext, simulationOptions(),
+                ServerCommandMirror.NOOP, null);
+        dataPackRun = run;
+        dataPackRunPackRoot = run.packRoot();
+        dataPackRunRenderedTicks = -1;
+        dataPackRunAnnounced = true;
+        run.start();
+        refreshDataPackReport();
+        message = appendServerError(EditorLocalization.t(
+                "Datapack run started; see %s", SimulationRunner.OUTPUT_BUFFER_NAME),
+                dataPackRunServerNotice);
+    }
+
+    private void afterServerReadyForDataPackRun(Path mainFile, MinecraftServerCommandOutput output,
+                                                long generation) {
+        if (!dataPackRunStarting || generation != dataPackRunGeneration) {
+            return;
+        }
+        updateGameContextEntitiesFromServer(output);
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        DataPackRun.TickStepper stepper = lifecycle == null ? null : () -> {
+            if (lifecycle.status() != MinecraftServerStatus.RUNNING) {
+                throw new IOException(EditorLocalization.t("Minecraft server is not running"));
+            }
+            lifecycle.send("tick step 1");
+        };
+        if (stepper == null) {
+            dataPackRunStarting = false;
+            dataPackRunGeneration++;
+            startDataPackRunLocally(mainFile, EditorLocalization.t(
+                    "Minecraft server unavailable; simulated locally: %s",
+                    EditorLocalization.t("Minecraft server is not running")));
+            return;
+        }
+        DataPackRun run = new DataPackRun(mainFile, gameContext, simulationOptions(),
+                debugServerCommandMirror(), stepper);
+        dataPackRun = run;
+        dataPackRunPackRoot = run.packRoot();
+        dataPackRunFinalized = false;
+        dataPackRunStarting = false;
+        run.start();
+    }
+
+    /** C-c C-q：请求停止持续的 M-x run；已有调试模式仍按原来的退出调试处理。 */
+    private void stopDataPackRun() {
+        if (dataPackRunStarting) {
+            dataPackRunStarting = false;
+            dataPackRunGeneration++;
+            String cleanupError = releaseMinecraftServerAfterSimulation();
+            dataPackRunFinalStatus = EditorLocalization.t("stopped");
+            dataPackRunFinalized = true;
+            refreshDataPackReport();
+            message = appendServerError(EditorLocalization.t("Datapack run stopped: ticks=%d", 0L),
+                    cleanupError);
+            return;
+        }
+        DataPackRun run = dataPackRun;
+        if (run != null && !dataPackRunFinalized) {
+            run.requestStop();
+            message = EditorLocalization.t("Stopping datapack run...");
+        }
+    }
+
+    /** 终端循环周期调用：把后台队列反映到输出缓冲区和 echo area；完成后释放服务端。 */
+    public void tickDataPackRun() {
+        DataPackRun run = dataPackRun;
+        if (run == null || dataPackRunStarting) {
+            return;
+        }
+        boolean changed = false;
+        List<FormattedText> lines = run.drainOutput();
+        if (!lines.isEmpty()) {
+            appendDataPackOutput(lines);
+            changed = true;
+        }
+        for (SimulationRunner.SimulationError error : run.drainDiagnostics()) {
+            addRuntimeFailure(error.source(), error.line(), error.message());
+        }
+        if (!run.finished() && !dataPackRunAnnounced) {
+            dataPackRunAnnounced = true;
+            message = EditorLocalization.t(
+                    "Datapack run started; see %s", SimulationRunner.OUTPUT_BUFFER_NAME);
+            changed = true;
+        }
+        if (run.ticks() != dataPackRunRenderedTicks) {
+            dataPackRunRenderedTicks = run.ticks();
+            changed = true;
+        }
+        if (run.finished() && !dataPackRunFinalized) {
+            finalizeDataPackRun(run);
+            return;
+        }
+        if (changed) {
+            refreshDataPackReport();
+        }
+    }
+
+    private void finalizeDataPackRun(DataPackRun run) {
+        appendDataPackOutput(run.drainOutput());
+        for (SimulationRunner.SimulationError error : run.drainDiagnostics()) {
+            addRuntimeFailure(error.source(), error.line(), error.message());
+        }
+        dataPackRunFinalized = true;
+        String fatal = run.fatalMessage();
+        dataPackRunFinalStatus = fatal == null
+                ? EditorLocalization.t("stopped")
+                : EditorLocalization.t("failed: %s", fatal);
+        String cleanupError = releaseMinecraftServerAfterSimulation();
+        dataPackRunRenderedTicks = run.ticks();
+        refreshDataPackReport();
+        String base = fatal == null
+                ? EditorLocalization.t("Datapack run stopped: ticks=%d", run.ticks())
+                : EditorLocalization.t("Datapack run failed: %s (see %s)",
+                fatal, SimulationRunner.OUTPUT_BUFFER_NAME);
+        message = appendServerError(appendServerError(base, dataPackRunServerNotice), cleanupError);
+    }
+
+    /** 持续运行可能产生大量输出；只保留最近 2000 行，避免无限增长和每帧重绘过大缓冲区。 */
+    private void appendDataPackOutput(List<FormattedText> lines) {
+        dataPackRunOutputLines.addAll(lines);
+        int overflow = dataPackRunOutputLines.size() - DATAPACK_RUN_OUTPUT_LIMIT;
+        if (overflow > 0) {
+            dataPackRunOutputLines.subList(0, overflow).clear();
+        }
+    }
+
+    private String dataPackRunStatusText() {
+        if (dataPackRunFinalized) {
+            return dataPackRunFinalStatus == null
+                    ? EditorLocalization.t("stopped") : dataPackRunFinalStatus;
+        }
+        if (dataPackRunStarting) {
+            return EditorLocalization.t("waiting for Minecraft server");
+        }
+        return EditorLocalization.t("running");
+    }
+
+    private List<FormattedText> buildDataPackReportLines() {
+        List<FormattedText> lines = new ArrayList<>();
+        lines.add(FormattedText.plain(EditorLocalization.t("RedTrace datapack run")));
+        if (dataPackRunMainFile != null) {
+            lines.add(FormattedText.plain(EditorLocalization.t(
+                    "File: %s", dataPackRunMainFile)));
+        }
+        if (dataPackRunPackRoot != null) {
+            lines.add(FormattedText.plain(EditorLocalization.t(
+                    "Data pack: %s", dataPackRunPackRoot)));
+        }
+        DataPackRun run = dataPackRun;
+        long ticks = run == null ? 0 : run.ticks();
+        long executed = run == null ? 0 : run.executedCommands();
+        long failed = run == null ? 0 : run.failedCommands();
+        lines.add(FormattedText.plain(EditorLocalization.t(
+                "Status: %s", dataPackRunStatusText())));
+        lines.add(FormattedText.plain(EditorLocalization.t("Time: %s",
+                SimulationTimestamp.fromGameTicks(gameContext.gameTicks()))));
+        lines.add(FormattedText.plain(EditorLocalization.t(
+                "Ticks: %d  Commands: %d  Failed: %d", ticks, executed, failed)));
+        lines.add(FormattedText.plain(""));
+        if (dataPackRunOutputLines.isEmpty()) {
+            boolean active = dataPackRunStarting
+                    || (run != null && !dataPackRunFinalized);
+            lines.add(FormattedText.plain(EditorLocalization.t(
+                    active ? "(no output yet)" : "(no chat or data output)")));
+        } else {
+            lines.addAll(dataPackRunOutputLines);
+        }
+        return List.copyOf(lines);
+    }
+
+    private String buildDataPackReportText() {
+        StringBuilder text = new StringBuilder();
+        for (FormattedText line : buildDataPackReportLines()) {
+            text.append(line.plain()).append('\n');
+        }
+        return text.toString();
+    }
+
+    /** 刷新当前数据包运行报告窗口，不改变选中窗口或光标。 */
+    private void refreshDataPackReport() {
+        if (outputWindow == null || outputBuffer == null
+                || !WindowLayout.contains(windowTree, outputWindow)) {
+            return;
+        }
+        EditorBuffer report = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
+                buildDataPackReportText(), buildDataPackReportLines());
+        outputWindow.buffer = report;
+        outputBuffer = report;
+        int lastLine = Math.max(0, report.lineCount() - 1);
+        outputWindow.lineIndex = Math.min(outputWindow.lineIndex, lastLine);
+        outputWindow.charOffset = Math.min(outputWindow.charOffset,
+                report.line(outputWindow.lineIndex).length());
+        int maxTop = Math.max(0, report.lineCount() - outputWindow.viewportRows);
+        outputWindow.topLine = Math.max(0, Math.min(outputWindow.topLine, maxTop));
+        ensureCursorVisible(outputWindow);
+    }
+
     private record OutputTarget(boolean reuseWindow, WindowLayout.Node tree, EditorWindow window) {
     }
 
@@ -3599,7 +3919,7 @@ public final class EmacsSession {
             message = EditorLocalization.t("Save buffer before simulation (C-x s)");
             return;
         }
-        if (serverSimulationPhase != ServerSimulationPhase.IDLE) {
+        if (serverSimulationPhase != ServerSimulationPhase.IDLE || dataPackRunActive()) {
             message = EditorLocalization.t("A simulation is already running");
             return;
         }
@@ -4742,6 +5062,10 @@ public final class EmacsSession {
             message = EditorLocalization.t("Cannot edit while a simulation is running");
             return true;
         }
+        if (dataPackRunActive()) {
+            message = EditorLocalization.t("Cannot edit while a simulation is running");
+            return true;
+        }
         return false;
     }
 
@@ -4752,6 +5076,11 @@ public final class EmacsSession {
 
     boolean skipUnparsableLines() {
         return skipUnparsableLines;
+    }
+
+    /** 当前游戏上下文时钟；持续数据包运行期间由后台线程推进，读取必须可见。 */
+    long gameTicks() {
+        return gameContext.gameTicks();
     }
 
     private SimulationOptions simulationOptions() {
@@ -5147,6 +5476,13 @@ public final class EmacsSession {
         String content = sourceTextFor(path);
         if (content == null) {
             return;
+        }
+        for (RuntimeFailure existing : runtimeFailures) {
+            if (existing.source().equals(path) && existing.line() == line
+                    && existing.sourceContent().equals(content)
+                    && java.util.Objects.equals(existing.message(), message)) {
+                return;
+            }
         }
         runtimeFailures.add(new RuntimeFailure(path, content, line, message));
     }
@@ -5745,12 +6081,20 @@ public final class EmacsSession {
         if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
             throw new IllegalStateException(EditorLocalization.t("Cannot load game context while debug program is running"));
         }
+        if (dataPackRunActive()) {
+            throw new IllegalStateException(EditorLocalization.t(
+                    "Cannot load game context while a datapack run is active"));
+        }
         gameContext.load(Objects.requireNonNull(loaded, "loaded").copy());
     }
 
     public void loadGameContextFile(Path file) throws IOException {
         if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
             throw new IOException(EditorLocalization.t("Cannot load game context while debug program is running"));
+        }
+        if (dataPackRunActive()) {
+            throw new IOException(EditorLocalization.t(
+                    "Cannot load game context while a datapack run is active"));
         }
         GameContext loaded = GameContextFiles.load(file);
         if (debugSession != null && debugSession.getState() == DebugState.PAUSED) {
@@ -5767,6 +6111,10 @@ public final class EmacsSession {
         if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
             throw new IOException(EditorLocalization.t("Cannot save game context while debug program is running"));
         }
+        if (dataPackRunActive()) {
+            throw new IOException(EditorLocalization.t(
+                    "Cannot save game context while a datapack run is active"));
+        }
         GameContext snapshot = gameContextSnapshot();
         GameContextFiles.save(file, snapshot);
         currentContextFile = file.toAbsolutePath().normalize();
@@ -5777,6 +6125,11 @@ public final class EmacsSession {
             message = EditorLocalization.t("Cannot load game context while debug program is running");
             return;
         }
+        if (dataPackRunActive()) {
+            message = EditorLocalization.t(
+                    "Cannot load game context while a datapack run is active");
+            return;
+        }
         beginMinibuffer(EditorLocalization.t("Open game context file: "),
                 MinibufferAction.LOAD_CONTEXT, currentContextFile == null ? "" : currentContextFile.toString());
     }
@@ -5784,6 +6137,11 @@ public final class EmacsSession {
     private void beginContextSave() {
         if (debugSession != null && debugSession.getState() == DebugState.RUNNING) {
             message = EditorLocalization.t("Cannot save game context while debug program is running");
+            return;
+        }
+        if (dataPackRunActive()) {
+            message = EditorLocalization.t(
+                    "Cannot save game context while a datapack run is active");
             return;
         }
         beginMinibuffer(EditorLocalization.t("Write game context file: "),

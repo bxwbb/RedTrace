@@ -16,7 +16,7 @@ public final class MinecraftContext {
     private NbtStorage storage;
     private Scoreboard scoreboard;
     private Teams teams;
-    private long gameTicks;
+    private volatile long gameTicks;
     private java.util.Map<String, GameRuleValue> gameRules = GameRules.defaults();
     // -ue 可在模拟线程运行期间替换实体列表；列表本身不可变，只需保证引用可见。
     private volatile List<NbtCompound> entities = List.of();
@@ -67,6 +67,14 @@ public final class MinecraftContext {
 
     public long gameTicks() {
         return gameTicks;
+    }
+
+    /** 推进模拟游戏时钟；周期输出的时间戳通过动态 clock 立即反映新值。 */
+    public void advanceGameTicks(long ticks) {
+        if (ticks < 0) {
+            throw new IllegalArgumentException("ticks must be non-negative");
+        }
+        gameTicks = Math.addExact(gameTicks, ticks);
     }
 
     public GameRuleValue gameRule(String name) {

@@ -98,13 +98,14 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 | `C-g` | 取消 mark、当前前缀或 minibuffer 输入 |
 | `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
 | `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式在 Minecraft 服务端可用时异步走服务端路径（不可用时本地同步回退），调试模式下带断点异步暂停 |
+| `M-x run` | 以普通模式持续运行当前数据包：执行一次 `#minecraft:load`，之后约每 50ms（20 tick/秒）执行 `#minecraft:tick`、把内部时钟加一刻，并向可用服务端发送 `tick step 1`；`C-c C-q` 停止。详见“数据包持续运行” |
 | `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
 | `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
 | `C-c C-n` / `C-c n` | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
 | `C-c C-f` | 调试暂停时释放/重新锁定源文件光标：释放后方向键、`C-n`/`C-p` 等可自由移动文件光标并滚动视口，再次按下回到当前暂停行及其内联执行树 |
 | `C-c !` | 在当前 `.mcfunction` 行打开错误诊断悬浮卡片：显示源代码、出错列、原因、修复建议和补充说明；也可以把光标停在出错行等待卡片自动打开。`Esc` 关闭，关闭后光标不离开该行时不会自动重开 |
 | `C-c C-d` | 进入调试模式，mode line 左端显示绿色 `-- DEBUG --` |
-| `C-c C-q` | 退出调试模式并取消活动调试会话，清除高亮并恢复蓝色 `-- NORMAL --` |
+| `C-c C-q` | 普通模式数据包持续运行时停止该运行；未运行时退出调试模式并取消活动调试会话，清除高亮并恢复蓝色 `-- NORMAL --` |
 | 可打印字符 | 在普通文本缓冲区当前光标处插入文本 |
 | `Enter` | 文本缓冲区中换行；目录列表中打开选中的文件、进入子目录，或通过 `..` 返回上级 |
 | `Backspace` / `Delete` / `C-d` | 删除光标前 / 后一个字符；行首退格或在行尾向后删除会合并相邻行 |
@@ -293,6 +294,16 @@ System.out.println(output.text());   // The game is frozen
   - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
 - 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令；服务端路径会把实际执行的命令同步到真实服务端（其中 `tellraw` 会先发送给服务端），本地回退路径则完全在内存中模拟。
 - `tellraw` 文本组件的详细支持范围见下方 `tellraw` 与“Java 版格式化代码”小节；颜色、粗体和斜体的 ANSI 样式会在可显示样式的输出窗口中渲染，非法 JSON 组件作为该条命令错误报告。
+
+### 数据包持续运行（`M-x run`）
+
+- 在普通模式下打开一个已保存的 `.mcfunction` 文件，按 `M-x run` 启动当前数据包的持续运行；由该文件所在目录推断数据包根。`run` 是编辑器扩展命令，不是 `.mcfunction` 顶层指令，也不改变 `execute run` 语法。调试模式下会拒绝并提示先用 `C-c C-q` 退出调试。
+- 启动时先读取 `#minecraft:load` 并执行其内容一次；然后读取 `#minecraft:tick`，立即执行第一轮。之后每轮依次执行 `#minecraft:tick`、把内部 `gameTicks` 加 1、向可用服务端发送 `tick step 1`，本轮不足 50ms 时补足到 50ms，因此约 20 tick/秒。同一轮持续运行中的后续 tick 不会重新执行 load，只有停止后重新启动才会再次执行 load。
+- `#minecraft:load` 和 `#minecraft:tick` 使用现有函数标签解析（`data/minecraft/tags/function/load.json` / `tick.json`，兼容旧 `functions` 目录和嵌套标签、`required` 语义）；入口标签文件不存在时视为空列表，不阻止时钟继续推进。
+- 运行期间使用同一个模拟器实例，storage、记分板、团队、随机序列和函数缓存跨 tick 保留；每轮重置本次命令计数并重新从当前上下文的默认执行者开始。
+- `*RedTrace Output*` 右侧只读报告会持续刷新：`Status` 显示 `waiting for Minecraft server` / `running` / `stopped` / `failed: ...`，`Time` 显示 `时:分:秒#刻`，`Ticks`、`Commands`、`Failed` 显示累计值。游戏时钟加 1 后，后续 tick 的输出时间戳和 `Time` 立即使用新值；每秒 20 刻，之后按正常分钟/小时进位（由现有 `SimulationTimestamp` 计算）。为避免长时间运行耗尽内存，报告只保留最近 2000 行输出，标题和统计仍持续更新。
+- 服务端行为沿用普通模式：若已有手动服务端（运行中或启动中）则复用它并确保冻结；否则在已安装服务端时自动启动临时服务端，执行冻结、gamerule 同步和实体快照后开始运行。每轮通过控制台发送 `tick step 1`（发送后不等待回显）。`C-c C-q` 停止后，自动启动的服务端会停止并清理运行文件，手动服务端保持运行和冻结；没有可用服务端或自动启动失败时回退到本地数据包运行，不发送 `tick step`，并在最终状态中附带回退原因。
+- 按 `C-c C-q` 请求停止：后台线程在当前轮结束后退出，报告状态变为 `stopped`，echo area 显示 `Datapack run stopped: ticks=N`；发生解析/执行上限/服务端步进等致命错误时停止并显示 `Datapack run failed: ...`，普通命令错误仍按模拟器语义记录并继续后续 tick。运行期间会拒绝编辑源文件、再次启动普通/调试模拟、进入调试、手动 `mts` 命令以及加载/保存游戏上下文；源文件光标移动和查看输出仍可使用。
 
 ### 错误诊断悬浮卡片（`C-c !`）
 
@@ -1120,6 +1131,7 @@ NbtTag parsed = SnbtParser.parse("{hello:\"world\",n:3}");
 - `CommandResult` 的 `success()`、`result()`、`error()` 分别表示命令是否成功、整数结果和错误文本。`error() == null` 且 `success() == false` 表示 `execute` 条件不成立。
 - `SimulationListener` 的 `beforeCommand` / `afterCommand` 可用来做跟踪、断言或单步暂停；`NOOP` 是不收集任何事件的实现。
 - 同一个 `FunctionSimulator` 实例再次调用 `run()` 会重新从主文件执行并清零本次计数，但不会清空已有 `storage`；需要干净状态时创建新的 `MinecraftContext`。
+- 需要以数据包入口方式执行 load/tick 标签时可调用 `runFunctionTag("minecraft:load")` / `runFunctionTag("minecraft:tick")`：标签内每个目标函数按顶层入口（深度 0）执行，缺失的根标签视为空，每次调用清零本次命令计数但保留同一实例中的 storage、随机序列与函数缓存；`MinecraftContext.advanceGameTicks(n)` 推进 `gameTicks`，动态输出时钟随即反映新的 `时:分:秒#刻`。
 - 默认上限：函数调用深度 64（主文件深度为 0），总命令行数 100000（包括所有被调函数中的行）。可用 `new SimulationOptions(maxFunctionDepth, maxCommands)` 调整。超限抛出 `SimulationLimitException`，中止整次运行。
 - `SimulationOptions.skipUnparsableLines` 默认 `false`；设为 `true`（例如 `SimulationOptions.defaults().withSkipUnparsableLines(true)`）时，主函数、被调函数和宏展开后无法解析的物理行会被跳过，其余行继续执行并保留原始行号。
 - 入口文件语法错误抛出 `FunctionParseException`，其中 `getDiagnostics()` 给出源码名、行、列和消息；入口文件读取失败抛出 `UncheckedIOException`。
@@ -1158,6 +1170,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 新增普通模式持续数据包运行命令 `M-x run`：从当前已保存 `.mcfunction` 推断数据包根，启动时执行一次 `#minecraft:load`，随后约每 50ms（20 tick/秒）执行 `#minecraft:tick`、内部 `gameTicks` 加一刻并向可用服务端发送 `tick step 1`；`C-c C-q` 停止。`*RedTrace Output*` 报告持续刷新 `Status`、`Time`（`时:分:秒#刻`，20 tick = 1 秒并正常进位）、`Ticks`、`Commands`、`Failed`，输出时间戳同步使用推进后的时钟；保留最近 2000 行输出。沿用普通服务端所有权：自动服务端在停止后停止并清理，手动服务端复用并保持冻结；没有服务端或启动失败时回退本地运行且不发送 `tick step`。缺少 `#minecraft:load` / `#minecraft:tick` 标签时按空列表处理；运行期间拒绝编辑、其他模拟、调试、手动 `mts` 和上下文加载/保存。新增 `FunctionSimulator.runFunctionTag`、`MinecraftContext.advanceGameTicks`、入口标签解析以及本地持续 tick、时钟/时间戳、自动/手动服务端、停止清理和启动失败回退的回归测试。
 - 补齐 `gamerule` 的编辑期严格诊断：复用运行时的 58 条规则表，按大小写敏感方式检查规则名、布尔值、32 位整数范围以及 `execute ... run gamerule`、`return run gamerule` 等嵌套形式。`gamerule keepInventory true` 现在会在运行前直接显示“参数错误”卡片、精确列号和 `是否想输入 "keep_inventory"？`；同一行的静态参数诊断不会再被泛化的运行期错误覆盖。新增未知规则、驼峰/大小写修正建议、错误值类型/范围、嵌套命令和运行前后卡片回归测试。
 - 新增错误诊断悬浮卡片：在 `.mcfunction` 出错行按 `C-c !` 或停留 300ms 打开，显示带语法高亮的原始命令、解析错误的行号/列号与 `^` 脱字符、原因、拼写建议和补充说明；`Esc` 关闭且光标仍停留在该行时不自动重开。区分“解析错误 / 参数错误 / 暂不支持 / 执行错误”，支持未保存的解析错误、普通模拟和调试运行期错误；未知命令给出接近的实现命令建议（如 `exectue` → `execute`），已知原版但未实现的命令显示支持列表，运行期错误仅在能定位时显示列号。卡片按窗口宽度换行，优先于函数链接预览，不修改缓冲区或光标。新增诊断分类、拼写建议、缓存失效、交互、渲染与运行期卡片回归测试。
 - 手动启动的 Minecraft 服务端现在在就绪时立即执行 `/tick freeze`；调试或普通模拟复用它后会保持冻结，调试结束、取消或普通模拟结束都不再解冻（移除 `tick query`/`tick unfreeze` 恢复步骤）。自动启动的临时服务端仍在调试/模拟结束时停止并清理。

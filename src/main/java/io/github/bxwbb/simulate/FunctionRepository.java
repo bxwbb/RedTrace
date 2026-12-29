@@ -164,6 +164,15 @@ final class FunctionRepository {
         return result;
     }
 
+    /** 数据包入口标签允许缺省：不存在的 #minecraft:load / #minecraft:tick 视为空列表。 */
+    List<TagEntry> loadTagIfPresent(String id) throws IOException {
+        try {
+            return loadTag(id);
+        } catch (NoSuchFileException exception) {
+            return null;
+        }
+    }
+
     /** 读取数据包谓词 JSON（新版 predicate/，兼容旧版 predicates/）。 */
     NbtTag loadPredicate(String id) throws IOException {
         NbtTag cached = predicates.get(id);

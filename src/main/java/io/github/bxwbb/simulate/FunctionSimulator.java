@@ -112,6 +112,8 @@ public final class FunctionSimulator {
     private int executeAtEntityIndex = -1;
     /** 当前 execute 上下文的坐标是否被 positioned 覆盖，而不是直接使用 at 实体的位置。 */
     private boolean executePositionOverridden;
+    /** runFunctionTag 持续运行期间只加载一次数据包维度定义，避免每个 tick 重复读文件。 */
+    private boolean datapackDimensionsLoaded;
 
     private volatile long executedCommands;
     private volatile long failedCommands;
@@ -143,12 +145,7 @@ public final class FunctionSimulator {
     public CommandResult run() {
         executedCommands = 0;
         failedCommands = 0;
-        try {
-            context.dimensions(DimensionDefinitions.withDatapack(repository.packRoot(), context.dimensions()));
-        } catch (IOException exception) {
-            throw new UncheckedIOException("无法读取数据包维度：" + messageOf(exception), exception);
-        }
-        source = defaultSource(context.entities());
+        initializeDatapackContext();
         LoadedFunction main;
         try {
             main = repository.loadMain();
@@ -157,6 +154,38 @@ public final class FunctionSimulator {
         }
         ParsedFunction parsed = prepare(main, null);
         return executeParsed(parsed, 0);
+    }
+
+    /**
+     * 以数据包入口方式执行一个函数标签（例如 minecraft:load 或 minecraft:tick）。
+     * 每个目标函数作为顶层入口（深度 0）执行；标签文件缺省时视为空。每次调用重置本次命令计数，
+     * 但保留同一个实例中的 storage、记分板、随机序列和函数缓存，便于持续 tick。
+     */
+    public CommandResult runFunctionTag(String tagId) {
+        executedCommands = 0;
+        failedCommands = 0;
+        if (datapackDimensionsLoaded) {
+            source = defaultSource(context.entities());
+        } else {
+            initializeDatapackContext();
+        }
+        List<String> targets = resolveEntryTagTargets(tagId);
+        CommandCall entry = new CommandCall(new SourceLocation("#" + tagId, 0),
+                "#" + tagId, -1, false);
+        for (String target : targets) {
+            invokeFunction(target, null, entry);
+        }
+        return CommandResult.voidResult();
+    }
+
+    private void initializeDatapackContext() {
+        try {
+            context.dimensions(DimensionDefinitions.withDatapack(repository.packRoot(), context.dimensions()));
+        } catch (IOException exception) {
+            throw new UncheckedIOException("无法读取数据包维度：" + messageOf(exception), exception);
+        }
+        datapackDimensionsLoaded = true;
+        source = defaultSource(context.entities());
     }
 
     /** 已执行的命令行数（包括被调用的函数中的行）。 */
@@ -3262,6 +3291,28 @@ public final class FunctionSimulator {
         return new ArrayList<>(ordered);
     }
 
+    /** 数据包入口标签：根标签文件不存在时返回空，其他解析/引用错误仍按标签语义报错。 */
+    private List<String> resolveEntryTagTargets(String tagId) {
+        List<FunctionRepository.TagEntry> entries;
+        try {
+            entries = repository.loadTagIfPresent(tagId);
+        } catch (IOException exception) {
+            throw new CommandExecutionException("无法加载函数标签 #" + tagId + "：" + messageOf(exception));
+        }
+        if (entries == null) {
+            return List.of();
+        }
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        Set<String> visiting = new LinkedHashSet<>();
+        visiting.add(tagId);
+        try {
+            collectFunctionTagEntries(tagId, entries, ordered, visiting);
+        } finally {
+            visiting.remove(tagId);
+        }
+        return new ArrayList<>(ordered);
+    }
+
     private void collectFunctionTag(String tagId, LinkedHashSet<String> ordered, Set<String> visiting) {
         if (!visiting.add(tagId)) {
             throw new CommandExecutionException("函数标签循环引用：#" + tagId);
@@ -3273,29 +3324,37 @@ public final class FunctionSimulator {
             } catch (IOException exception) {
                 throw new CommandExecutionException("无法加载函数标签 #" + tagId + "：" + messageOf(exception));
             }
-            for (FunctionRepository.TagEntry entry : entries) {
-                if (entry.tagReference()) {
-                    try {
-                        collectFunctionTag(entry.id().substring(1), ordered, visiting);
-                    } catch (CommandExecutionException exception) {
-                        if (entry.required()) {
-                            throw exception;
-                        }
+            collectFunctionTagEntries(tagId, entries, ordered, visiting);
+        } finally {
+            visiting.remove(tagId);
+        }
+    }
+
+    private void collectFunctionTagEntries(String tagId, List<FunctionRepository.TagEntry> entries,
+                                           LinkedHashSet<String> ordered, Set<String> visiting) {
+        if (entries == null) {
+            return;
+        }
+        for (FunctionRepository.TagEntry entry : entries) {
+            if (entry.tagReference()) {
+                try {
+                    collectFunctionTag(entry.id().substring(1), ordered, visiting);
+                } catch (CommandExecutionException exception) {
+                    if (entry.required()) {
+                        throw exception;
                     }
-                } else {
-                    try {
-                        repository.loadFunction(entry.id());
-                        ordered.add(entry.id());
-                    } catch (IOException exception) {
-                        if (entry.required()) {
-                            throw new CommandExecutionException(
-                                    "函数标签 #" + tagId + " 引用的函数不存在：" + entry.id());
-                        }
+                }
+            } else {
+                try {
+                    repository.loadFunction(entry.id());
+                    ordered.add(entry.id());
+                } catch (IOException exception) {
+                    if (entry.required()) {
+                        throw new CommandExecutionException(
+                                "函数标签 #" + tagId + " 引用的函数不存在：" + entry.id());
                     }
                 }
             }
-        } finally {
-            visiting.remove(tagId);
         }
     }
 
