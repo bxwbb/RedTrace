@@ -333,5 +333,18 @@
     "Minecraft tick step failed: %s":  "Minecraft tick step failed: %s",
     "Stop the active datapack run with C-c C-q before using Minecraft server commands":  "Stop the active datapack run with C-c C-q before using Minecraft server commands",
     "Cannot load game context while a datapack run is active":  "Cannot load game context while a datapack run is active",
-    "Cannot save game context while a datapack run is active":  "Cannot save game context while a datapack run is active"
+    "Cannot save game context while a datapack run is active":  "Cannot save game context while a datapack run is active",
+    "Preparing Minecraft client %s...":  "Preparing Minecraft client %s...",
+    "Minecraft client %s: %s":  "Minecraft client %s: %s",
+    "resolving metadata...":  "resolving metadata...",
+    "checking client files...":  "checking client files...",
+    "downloading... %d%% (%d / %d MB, %d / %d files)":  "downloading... %d%% (%d / %d MB, %d / %d files)",
+    "downloading... %d%% (%d / %d MB)":  "downloading... %d%% (%d / %d MB)",
+    "downloading... %d / %d files":  "downloading... %d / %d files",
+    "downloading...":  "downloading...",
+    "starting client...":  "starting client...",
+    "Minecraft server requires accepting the Minecraft EULA. Accept it? Type yes or no (EULA: %s): ":  "Minecraft server requires accepting the Minecraft EULA. Accept it? Type yes or no (EULA: %s): ",
+    "Minecraft server is not installed. Accept the Minecraft EULA to download and install it? Type yes or no (EULA: %s): ":  "Minecraft server is not installed. Accept the Minecraft EULA to download and install it? Type yes or no (EULA: %s): ",
+    "Minecraft server download is already in progress; the requested operation will continue when it finishes":  "Minecraft server download is already in progress; the requested operation will continue when it finishes",
+    "Minecraft EULA declined; the requested operation was cancelled":  "Minecraft EULA declined; the requested operation was cancelled"
 }

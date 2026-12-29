@@ -3,7 +3,7 @@ package io.github.bxwbb.server;
 import java.nio.file.Path;
 
 /** 在后台线程解析官方 26.3 元数据、下载并校验服务端；进度字段可被 UI 线程轮询。 */
-public final class MinecraftServerDownloadTask implements Runnable {
+public class MinecraftServerDownloadTask implements Runnable {
     public enum State {
         RESOLVING, DOWNLOADING, DONE, FAILED
     }

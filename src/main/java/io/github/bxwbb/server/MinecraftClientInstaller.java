@@ -23,6 +23,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * 在 RedTrace 可配置的临时目录中准备官方 Java 版 26.3 客户端。
@@ -98,20 +101,32 @@ public final class MinecraftClientInstaller {
      */
     public static NbtCompound ensureInstalled(Path minecraftDir, String version, ProxyConfig proxy)
             throws IOException {
+        return ensureInstalled(minecraftDir, version, proxy, ignored -> { });
+    }
+
+    /** 带进度回调的客户端准备入口；回调可能来自多个下载线程，字段均为不可变快照。 */
+    public static NbtCompound ensureInstalled(Path minecraftDir, String version, ProxyConfig proxy,
+                                              Consumer<MinecraftClientProgress> progress)
+            throws IOException {
         Objects.requireNonNull(minecraftDir, "minecraftDir");
         Objects.requireNonNull(version, "version");
+        Objects.requireNonNull(progress, "progress");
+        progress.accept(new MinecraftClientProgress(
+                MinecraftClientProgress.Stage.PREPARING, 0, 0, 0, 0));
         Path root = minecraftDir.toAbsolutePath().normalize();
         Files.createDirectories(versionDirectory(root, version));
         NbtCompound metadata = readLocalMetadata(versionJson(root, version));
         if (metadata == null) {
             metadata = downloadVersionMetadata(root, version, proxy);
         }
+        progress.accept(new MinecraftClientProgress(
+                MinecraftClientProgress.Stage.CHECKING, 0, 0, 0, 0));
         NbtCompound client = requiredCompound(requiredCompound(metadata, "downloads"), "client");
-        downloadSingle(new DownloadItem(versionJar(root, version),
-                requiredString(client, "url"), requiredString(client, "sha1"),
-                requiredLong(client, "size")), proxy, true);
-        ensureLibraries(root, metadata, proxy);
-        ensureAssets(root, metadata, proxy);
+        downloadSingleWithProgress(new DownloadItem(versionJar(root, version),
+                        requiredString(client, "url"), requiredString(client, "sha1"),
+                        requiredLong(client, "size")), proxy, true, progress, 0, 1);
+        ensureLibraries(root, metadata, proxy, progress);
+        ensureAssets(root, metadata, proxy, progress);
         return metadata;
     }
 
@@ -174,8 +189,10 @@ public final class MinecraftClientInstaller {
         return metadata;
     }
 
-    private static void ensureLibraries(Path minecraftDir, NbtCompound metadata, ProxyConfig proxy)
-            throws IOException {
+    private static void ensureLibraries(Path minecraftDir, NbtCompound metadata, ProxyConfig proxy,
+                                        Consumer<MinecraftClientProgress> progress) throws IOException {
+        progress.accept(new MinecraftClientProgress(
+                MinecraftClientProgress.Stage.CHECKING, 0, 0, 0, 0));
         Path librariesRoot = librariesDirectory(minecraftDir).toAbsolutePath().normalize();
         Map<Path, DownloadItem> missing = new LinkedHashMap<>();
         for (LibraryArtifact artifact : allowedLibraries(metadata, currentEnvironment())) {
@@ -189,16 +206,19 @@ public final class MinecraftClientInstaller {
                         new DownloadItem(target, artifact.url(), artifact.sha1(), artifact.size()));
             }
         }
-        downloadAll(missing.values(), proxy);
+        downloadAll(missing.values(), proxy, progress);
     }
 
-    private static void ensureAssets(Path minecraftDir, NbtCompound metadata, ProxyConfig proxy)
-            throws IOException {
+    private static void ensureAssets(Path minecraftDir, NbtCompound metadata, ProxyConfig proxy,
+                                     Consumer<MinecraftClientProgress> progress) throws IOException {
+        progress.accept(new MinecraftClientProgress(
+                MinecraftClientProgress.Stage.CHECKING, 0, 0, 0, 0));
         NbtCompound assetIndex = requiredCompound(metadata, "assetIndex");
         String assetIndexId = requiredString(assetIndex, "id");
         Path indexPath = assetIndexFile(minecraftDir.toAbsolutePath().normalize(), assetIndexId);
-        downloadSingle(new DownloadItem(indexPath, requiredString(assetIndex, "url"),
-                requiredString(assetIndex, "sha1"), requiredLong(assetIndex, "size")), proxy, true);
+        downloadSingleWithProgress(new DownloadItem(indexPath, requiredString(assetIndex, "url"),
+                requiredString(assetIndex, "sha1"), requiredLong(assetIndex, "size")),
+                proxy, true, progress, 0, 1);
         NbtCompound index = parseCompound(Files.readAllBytes(indexPath), "Minecraft client asset index");
         NbtCompound objects = requiredCompound(index, "objects");
         Path objectsRoot = assetsDirectory(minecraftDir.toAbsolutePath().normalize())
@@ -220,22 +240,51 @@ public final class MinecraftClientInstaller {
                         RESOURCE_SERVER + hash.substring(0, 2) + "/" + hash, hash, size));
             }
         }
-        downloadAll(missing.values(), proxy);
+        downloadAll(missing.values(), proxy, progress);
     }
 
-    private static void downloadAll(Collection<DownloadItem> items, ProxyConfig proxy) throws IOException {
+    private static void downloadAll(Collection<DownloadItem> items, ProxyConfig proxy,
+                                    Consumer<MinecraftClientProgress> progress) throws IOException {
         if (items.isEmpty()) return;
+        List<DownloadItem> itemList = new ArrayList<>(items);
+        long totalBytes = 0;
+        AtomicLong[] currentBytes = new AtomicLong[itemList.size()];
+        for (int i = 0; i < itemList.size(); i++) {
+            totalBytes += itemList.get(i).size();
+            currentBytes[i] = new AtomicLong();
+        }
+        long total = totalBytes;
+        AtomicLong completedBytes = new AtomicLong();
+        AtomicInteger completedFiles = new AtomicInteger();
         ExecutorService executor = Executors.newFixedThreadPool(
-                Math.min(DOWNLOAD_THREADS, items.size()), runnable -> {
+                Math.min(DOWNLOAD_THREADS, itemList.size()), runnable -> {
                     Thread thread = new Thread(runnable, "RedTrace-Minecraft-client-download");
                     thread.setDaemon(true);
                     return thread;
                 });
-        List<Future<?>> futures = new ArrayList<>(items.size());
+        List<Future<?>> futures = new ArrayList<>(itemList.size());
         try {
-            for (DownloadItem item : items) {
+            for (int index = 0; index < itemList.size(); index++) {
+                int itemIndex = index;
                 futures.add(executor.submit(() -> {
-                    downloadSingle(item, proxy, false);
+                    DownloadItem item = itemList.get(itemIndex);
+                    downloadSingle(item, proxy, false, (received, ignored) -> {
+                        long previous = currentBytes[itemIndex].getAndSet(received);
+                        completedBytes.addAndGet(received - previous);
+                        progress.accept(new MinecraftClientProgress(
+                                MinecraftClientProgress.Stage.DOWNLOADING,
+                                completedFiles.get(), itemList.size(),
+                                Math.max(0, Math.min(completedBytes.get(), total)),
+                                total));
+                    });
+                    long previous = currentBytes[itemIndex].getAndSet(item.size());
+                    completedBytes.addAndGet(item.size() - previous);
+                    int finished = completedFiles.incrementAndGet();
+                    progress.accept(new MinecraftClientProgress(
+                            MinecraftClientProgress.Stage.DOWNLOADING,
+                            finished, itemList.size(),
+                            Math.max(0, Math.min(completedBytes.get(), total)),
+                            total));
                     return null;
                 }));
             }
@@ -257,15 +306,33 @@ public final class MinecraftClientInstaller {
         }
     }
 
-    private static void downloadSingle(DownloadItem item, ProxyConfig proxy, boolean verifyExistingHash)
+    private static void downloadSingleWithProgress(DownloadItem item, ProxyConfig proxy,
+                                                   boolean verifyExistingHash,
+                                                   Consumer<MinecraftClientProgress> progress,
+                                                   int completedBefore, int totalFiles)
             throws IOException {
+        if (validExisting(item.target(), item.size(), item.sha1(), verifyExistingHash)) {
+            return;
+        }
+        downloadSingle(item, proxy, verifyExistingHash, (received, ignored) ->
+                progress.accept(new MinecraftClientProgress(
+                        MinecraftClientProgress.Stage.DOWNLOADING,
+                        completedBefore, totalFiles,
+                        Math.max(0, Math.min(received, item.size())), item.size())));
+        progress.accept(new MinecraftClientProgress(
+                MinecraftClientProgress.Stage.DOWNLOADING,
+                completedBefore + 1, totalFiles, item.size(), item.size()));
+    }
+
+    private static void downloadSingle(DownloadItem item, ProxyConfig proxy, boolean verifyExistingHash,
+                                       MinecraftServerInstaller.ProgressListener listener) throws IOException {
         if (validExisting(item.target(), item.size(), item.sha1(), verifyExistingHash)) return;
         Files.createDirectories(item.target().getParent());
         Path temporary = item.target().resolveSibling(item.target().getFileName().toString() + ".part");
         IOException lastFailure = null;
         for (int attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt++) {
             try {
-                HttpLite.download(item.url(), temporary, proxy, null);
+                HttpLite.download(item.url(), temporary, proxy, listener);
                 long actualSize = Files.size(temporary);
                 if (actualSize != item.size()) {
                     throw new IOException("Minecraft client download size mismatch for " + item.target()

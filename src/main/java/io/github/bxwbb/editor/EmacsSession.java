@@ -4,12 +4,14 @@ import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.server.MinecraftClientLaunch;
 import io.github.bxwbb.server.MinecraftClientLauncher;
+import io.github.bxwbb.server.MinecraftClientProgress;
 import io.github.bxwbb.server.MinecraftClientProcessLauncher;
 import io.github.bxwbb.server.MinecraftServerCommandOutput;
 import io.github.bxwbb.server.MinecraftServerCommandConsole;
 import io.github.bxwbb.server.MinecraftServerDownloadTask;
 import io.github.bxwbb.server.MinecraftServerInstaller;
 import io.github.bxwbb.server.MinecraftServerLifecycle;
+import io.github.bxwbb.server.MinecraftServerFiles;
 import io.github.bxwbb.server.MinecraftServerProcess;
 import io.github.bxwbb.server.MinecraftServerSettings;
 import io.github.bxwbb.server.MinecraftServerStartOptions;
@@ -75,6 +77,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 
 /**
  * 与终端无关的 Emacs 风格文本编辑器状态机。
@@ -108,7 +111,7 @@ public final class EmacsSession {
     private enum MinibufferAction {
         FIND_FILE, WRITE_FILE, CONFIRM_OVERWRITE, CONFIRM_QUIT, LOAD_CONTEXT, SAVE_CONTEXT, GOTO_LINE,
         EXTENDED_COMMAND, SERVER_IP, SERVER_PORT, SERVER_JAVA, SERVER_PROXY, SERVER_CLIENT_DIR,
-        SERVER_EULA
+        SERVER_EULA, SERVER_START_EULA
     }
 
     private EditorWindow selected;
@@ -159,15 +162,24 @@ public final class EmacsSession {
     private String lastExtendedCommand;
     private MinecraftServerDownloadTask serverDownloadTask;
     private String lastServerDownloadMessage = "";
+    private BiFunction<Path, ProxyConfig, MinecraftServerDownloadTask> serverDownloadFactory =
+            MinecraftServerDownloadTask::new;
+    /** 因服务端缺失或未接受 EULA 挂起的操作；确认并下载完成后自动继续。 */
+    private Runnable pendingServerStartAction;
     private MinecraftServerStatus minecraftServerStatus = MinecraftServerStatus.STOPPED;
     private final ConcurrentLinkedQueue<String> minecraftServerNotices = new ConcurrentLinkedQueue<>();
     private MinecraftServerLifecycle serverLifecycle;
+    private boolean minecraftServerLifecycleInjected;
     private MinecraftServerSettings activeMinecraftServerSettings;
     private final Object minecraftServerStateLock = new Object();
     private MinecraftServerOwner minecraftServerOwner = MinecraftServerOwner.NONE;
     private long minecraftServerUseGeneration;
     private MinecraftClientLauncher minecraftClientLauncher;
     private ExecutorService minecraftClientExecutor;
+    private volatile long clientLaunchGeneration;
+    private volatile String clientLaunchPlayer;
+    private volatile MinecraftClientProgress clientLaunchProgress;
+    private String lastClientProgressMessage = "";
     private final List<MinecraftClientLaunch> minecraftClientLaunches = new CopyOnWriteArrayList<>();
     private final Object minecraftClientLaunchLock = new Object();
     private volatile boolean minecraftClientClosed;
@@ -226,7 +238,8 @@ public final class EmacsSession {
         }
     }
 
-    private record MinecraftClientOutcome(String playerName, MinecraftClientLaunch launch, String error) {
+    private record MinecraftClientOutcome(String playerName, MinecraftClientLaunch launch, String error,
+                                          long generation) {
     }
 
     private enum MinecraftPlayerEventKind {
@@ -1111,6 +1124,108 @@ public final class EmacsSession {
         }
     }
 
+    /**
+     * 服务端启动前的按需准备：若真实服务端未安装或未同意 EULA，则挂起当前操作，
+     * 直接询问 EULA；同意后缺文件时自动下载，完成后由 tickServerDownload 继续原操作。
+     * 测试注入的服务端替身保持原有启动语义，不走此文件系统预检。
+     */
+    private boolean ensureMinecraftServerReadyToStart(Runnable continueAction) {
+        if (minecraftServerLifecycleInjected) {
+            return true;
+        }
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        if (applicationDir == null) {
+            return true;
+        }
+        boolean installed = MinecraftServerInstaller.isInstalled(applicationDir);
+        MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
+        if (installed && settings.eulaAccepted()) {
+            if (!MinecraftServerFiles.eulaAccepted(applicationDir)) {
+                try {
+                    MinecraftServerInstaller.writeEula(applicationDir, true);
+                } catch (IOException exception) {
+                    message = EditorLocalization.t(
+                            "Failed to save Minecraft EULA setting: %s", detailOf(exception));
+                    return false;
+                }
+            }
+            return true;
+        }
+        pendingServerStartAction = continueAction;
+        if (serverDownloadTask != null && serverDownloadTask.active()) {
+            message = EditorLocalization.t(
+                    "Minecraft server download is already in progress; the requested operation will continue when it finishes");
+            return false;
+        }
+        if (!settings.eulaAccepted()) {
+            String prompt = installed
+                    ? EditorLocalization.t(
+                    "Minecraft server requires accepting the Minecraft EULA. Accept it? Type yes or no (EULA: %s): ",
+                    MinecraftServerInstaller.EULA_URL)
+                    : EditorLocalization.t(
+                    "Minecraft server is not installed. Accept the Minecraft EULA to download and install it? Type yes or no (EULA: %s): ",
+                    MinecraftServerInstaller.EULA_URL);
+            beginMinibuffer(prompt, MinibufferAction.SERVER_START_EULA, "");
+            return false;
+        }
+        startServerDownload();
+        if (serverDownloadTask == null || !serverDownloadTask.active()) {
+            pendingServerStartAction = null;
+        }
+        return false;
+    }
+
+    private void confirmServerStartEula(String input) {
+        String value = input.strip().toLowerCase(java.util.Locale.ROOT);
+        boolean accepted;
+        if (value.equals("yes") || value.equals("y") || value.equals("是") || value.equals("同意")) {
+            accepted = true;
+        } else if (value.equals("no") || value.equals("n") || value.equals("否") || value.equals("不同意")) {
+            accepted = false;
+        } else {
+            pendingServerStartAction = null;
+            message = EditorLocalization.t("Please type yes or no");
+            return;
+        }
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        if (applicationDir == null) {
+            pendingServerStartAction = null;
+            message = EditorLocalization.t("Configuration directory is unavailable");
+            return;
+        }
+        Runnable resume = pendingServerStartAction;
+        try {
+            MinecraftServerInstaller.writeEula(applicationDir, accepted);
+            MinecraftServerSettings.load(applicationDir).withEula(accepted).save(applicationDir);
+        } catch (IOException exception) {
+            pendingServerStartAction = null;
+            message = EditorLocalization.t(
+                    "Failed to save Minecraft EULA setting: %s", detailOf(exception));
+            return;
+        }
+        if (!accepted) {
+            pendingServerStartAction = null;
+            message = EditorLocalization.t(
+                    "Minecraft EULA declined; the requested operation was cancelled");
+            return;
+        }
+        if (MinecraftServerInstaller.isInstalled(applicationDir)) {
+            pendingServerStartAction = null;
+            if (resume != null) {
+                resume.run();
+            } else {
+                message = EditorLocalization.t(
+                        "Minecraft EULA accepted; eula.txt written with eula=true");
+            }
+            return;
+        }
+        pendingServerStartAction = resume;
+        startServerDownload();
+        if (serverDownloadTask == null || !serverDownloadTask.active()) {
+            pendingServerStartAction = null;
+        }
+    }
+
     private void startServerDownload() {
         Path applicationDir = EditorLocalization.applicationDirectory();
         if (applicationDir == null) {
@@ -1133,7 +1248,7 @@ public final class EmacsSession {
             message = EditorLocalization.t("Invalid proxy: %s", exception.getMessage());
             return;
         }
-        serverDownloadTask = new MinecraftServerDownloadTask(applicationDir, proxy);
+        serverDownloadTask = serverDownloadFactory.apply(applicationDir, proxy);
         lastServerDownloadMessage = "";
         message = EditorLocalization.t("Resolving Minecraft 26.3 server metadata...");
         serverDownloadTask.start();
@@ -1143,7 +1258,11 @@ public final class EmacsSession {
     public void tickServerDownload() {
         MinecraftServerDownloadTask task = serverDownloadTask;
         if (task == null) return;
-        String status = switch (task.state()) {
+        MinecraftServerDownloadTask.State state = task.state();
+        if (state == MinecraftServerDownloadTask.State.FAILED) {
+            pendingServerStartAction = null;
+        }
+        String status = switch (state) {
             case RESOLVING -> EditorLocalization.t("Resolving Minecraft 26.3 server metadata...");
             case DOWNLOADING -> {
                 long receivedMb = Math.round(task.received() / 1048576.0);
@@ -1159,13 +1278,22 @@ public final class EmacsSession {
                     task.sha1());
             case FAILED -> EditorLocalization.t("Minecraft 26.3 server download failed: %s", task.error());
         };
-        if (status.equals(lastServerDownloadMessage)) return;
-        lastServerDownloadMessage = status;
-        if (task.state() == MinecraftServerDownloadTask.State.DONE
-                && selected.buffer.isMenu() && StartMenus.SERVER.equals(selected.buffer.menu().id())) {
-            showStartMenu(StartMenus.SERVER, "server-download");
+        Runnable resume = null;
+        if (state == MinecraftServerDownloadTask.State.DONE && pendingServerStartAction != null) {
+            resume = pendingServerStartAction;
+            pendingServerStartAction = null;
         }
-        message = status;
+        if (!status.equals(lastServerDownloadMessage)) {
+            lastServerDownloadMessage = status;
+            if (state == MinecraftServerDownloadTask.State.DONE && resume == null
+                    && selected.buffer.isMenu() && StartMenus.SERVER.equals(selected.buffer.menu().id())) {
+                showStartMenu(StartMenus.SERVER, "server-download");
+            }
+            message = status;
+        }
+        if (resume != null) {
+            resume.run();
+        }
     }
 
     private MinecraftServerLifecycle minecraftServerLifecycle() {
@@ -1179,6 +1307,12 @@ public final class EmacsSession {
     /** 测试替身入口：在首次启动调试前替换 Minecraft 服务器生命周期实现。 */
     void setMinecraftServerLifecycle(MinecraftServerLifecycle lifecycle) {
         this.serverLifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
+        this.minecraftServerLifecycleInjected = true;
+    }
+
+    /** 测试替身入口：替换服务端下载任务的创建方式，不访问网络。 */
+    void setServerDownloadFactory(BiFunction<Path, ProxyConfig, MinecraftServerDownloadTask> factory) {
+        this.serverDownloadFactory = Objects.requireNonNull(factory, "factory");
     }
 
     /** 服务端输出线程只记录玩家加入/离开事件；刷新和关闭在 UI 线程或模拟线程的安全点执行。 */
@@ -1276,6 +1410,9 @@ public final class EmacsSession {
                 || dataPackRunActive()) {
             message = EditorLocalization.t(
                     "Stop the active debug or simulation run before starting a manual Minecraft server");
+            return;
+        }
+        if (!ensureMinecraftServerReadyToStart(() -> startManualMinecraftServer(options))) {
             return;
         }
         if (serverDownloadTask != null && serverDownloadTask.active()) {
@@ -2082,14 +2219,24 @@ public final class EmacsSession {
         MinecraftServerSettings settings = activeMinecraftServerSettings != null
                 ? activeMinecraftServerSettings.withClientDirectory(current.clientDirectory())
                 : current;
-        message = EditorLocalization.t("Starting Minecraft client %s...", playerName);
+        long generation = ++clientLaunchGeneration;
+        clientLaunchPlayer = playerName;
+        clientLaunchProgress = new MinecraftClientProgress(
+                MinecraftClientProgress.Stage.PREPARING, 0, 0, 0, 0);
+        lastClientProgressMessage = "";
+        message = EditorLocalization.t("Preparing Minecraft client %s...", playerName);
         try {
             minecraftClientExecutor().submit(() -> {
                 MinecraftClientLauncher clientLauncher = minecraftClientLauncher();
                 MinecraftClientLaunch launch = null;
                 try {
                     launch = clientLauncher.launch(
-                            playerName, settings, EditorLocalization.currentLanguage());
+                            playerName, settings, EditorLocalization.currentLanguage(),
+                            progress -> {
+                                if (clientLaunchGeneration == generation) {
+                                    clientLaunchProgress = progress;
+                                }
+                            });
                     if (!registerMinecraftClientLaunch(launch)) {
                         closeLaunchedMinecraftClient(clientLauncher, launch);
                         return;
@@ -2097,7 +2244,7 @@ public final class EmacsSession {
                     clientLauncher.verifyStartup(launch);
                     if (!minecraftClientClosed) {
                         minecraftClientOutcomes.add(
-                                new MinecraftClientOutcome(playerName, launch, null));
+                                new MinecraftClientOutcome(playerName, launch, null, generation));
                     }
                 } catch (IOException | RuntimeException exception) {
                     if (launch != null) {
@@ -2106,11 +2253,17 @@ public final class EmacsSession {
                     }
                     if (!minecraftClientClosed) {
                         minecraftClientOutcomes.add(
-                                new MinecraftClientOutcome(playerName, null, detailOf(exception)));
+                                new MinecraftClientOutcome(
+                                        playerName, null, detailOf(exception), generation));
                     }
                 }
             });
         } catch (RuntimeException exception) {
+            if (clientLaunchGeneration == generation) {
+                clientLaunchPlayer = null;
+                clientLaunchProgress = null;
+                lastClientProgressMessage = "";
+            }
             message = EditorLocalization.t("Minecraft client launch cannot be started: %s",
                     detailOf(exception));
         }
@@ -2455,6 +2608,14 @@ public final class EmacsSession {
     }
 
     private void presentMinecraftClientOutcome(MinecraftClientOutcome outcome) {
+        if (outcome.generation() == clientLaunchGeneration) {
+            clientLaunchPlayer = null;
+            clientLaunchProgress = null;
+            lastClientProgressMessage = "";
+        } else {
+            // 另一个客户端的启动结果到达时，让仍在准备中的客户端进度在下一轮重新显示。
+            lastClientProgressMessage = "";
+        }
         if (outcome.error() != null) {
             String notice = EditorLocalization.t("Minecraft client launch failed: %s", outcome.error());
             addDebugOutputLine(FormattedText.plain("[错误] " + notice)
@@ -2477,6 +2638,51 @@ public final class EmacsSession {
         }
         refreshDebugReport();
         setMinecraftServerCommandMessage(notice);
+    }
+
+    /** 由终端循环周期调用：客户端首次启动的元数据解析、文件检查与下载进度显示在 echo area。 */
+    public void tickMinecraftClientProgress() {
+        String player = clientLaunchPlayer;
+        MinecraftClientProgress progress = clientLaunchProgress;
+        if (player == null || progress == null) {
+            return;
+        }
+        String status = minecraftClientProgressMessage(player, progress);
+        if (status.equals(lastClientProgressMessage)) {
+            return;
+        }
+        lastClientProgressMessage = status;
+        message = status;
+    }
+
+    private static String minecraftClientProgressMessage(String player, MinecraftClientProgress progress) {
+        String detail = switch (progress.stage()) {
+            case PREPARING -> EditorLocalization.t("resolving metadata...");
+            case CHECKING -> EditorLocalization.t("checking client files...");
+            case DOWNLOADING -> {
+                if (progress.totalBytes() > 0) {
+                    int percent = (int) Math.min(100,
+                            progress.completedBytes() * 100 / progress.totalBytes());
+                    long completedMb = Math.round(progress.completedBytes() / 1048576.0);
+                    long totalMb = Math.round(progress.totalBytes() / 1048576.0);
+                    if (progress.totalFiles() > 0) {
+                        yield EditorLocalization.t(
+                                "downloading... %d%% (%d / %d MB, %d / %d files)",
+                                percent, completedMb, totalMb,
+                                progress.completedFiles(), progress.totalFiles());
+                    }
+                    yield EditorLocalization.t("downloading... %d%% (%d / %d MB)",
+                            percent, completedMb, totalMb);
+                }
+                if (progress.totalFiles() > 0) {
+                    yield EditorLocalization.t("downloading... %d / %d files",
+                            progress.completedFiles(), progress.totalFiles());
+                }
+                yield EditorLocalization.t("downloading...");
+            }
+            case STARTING -> EditorLocalization.t("starting client...");
+        };
+        return EditorLocalization.t("Minecraft client %s: %s", player, detail);
     }
 
     private void presentMinecraftServerCommandResult(MinecraftServerCommandResult result) {
@@ -2798,6 +3004,10 @@ public final class EmacsSession {
         synchronized (minecraftClientLaunchLock) {
             minecraftClientClosed = true;
         }
+        clientLaunchGeneration++;
+        clientLaunchPlayer = null;
+        clientLaunchProgress = null;
+        pendingServerStartAction = null;
         serverSimulationPhase = ServerSimulationPhase.IDLE;
         serverSimulationMainFile = null;
         serverSimulationOutcomes.clear();
@@ -3925,6 +4135,9 @@ public final class EmacsSession {
         }
         if (debugSession != null) {
             terminateActiveDebugSession(false);
+        }
+        if (!ensureMinecraftServerReadyToStart(this::runDebugSimulationCommand)) {
+            return;
         }
         Path mainFile = selected.buffer.path().orElseThrow();
         OutputTarget target = prepareOutputTarget();
@@ -5688,6 +5901,9 @@ public final class EmacsSession {
     }
 
     private void cancelMinibuffer() {
+        if (minibufferAction == MinibufferAction.SERVER_START_EULA) {
+            pendingServerStartAction = null;
+        }
         mode = InputMode.NORMAL;
         prompt = "";
         minibuffer.setLength(0);
@@ -5735,6 +5951,7 @@ public final class EmacsSession {
             case SERVER_PROXY -> applyServerProxy(input);
             case SERVER_CLIENT_DIR -> applyServerClientDirectory(input);
             case SERVER_EULA -> confirmServerEula(input);
+            case SERVER_START_EULA -> confirmServerStartEula(input);
         }
     }
 

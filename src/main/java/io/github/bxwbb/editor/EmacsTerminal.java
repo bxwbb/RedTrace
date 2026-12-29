@@ -54,6 +54,7 @@ public final class EmacsTerminal {
                 session.tickHover(System.currentTimeMillis());
                 session.tickServerDownload();
                 session.tickMinecraftServer();
+                session.tickMinecraftClientProgress();
                 session.tickDataPackRun();
                 Size size = terminal.getSize();
                 int rows = size.getRows() > 0 ? size.getRows() : 24;

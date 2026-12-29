@@ -19,6 +19,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * 在 RedTrace 可配置的客户端临时目录中准备官方 26.3 客户端，以离线玩家身份启动 Java 客户端并加入本地调试服务器。
@@ -39,7 +40,14 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
     @Override
     public MinecraftClientLaunch launch(String playerName, MinecraftServerSettings settings, String language)
             throws IOException {
+        return launch(playerName, settings, language, ignored -> { });
+    }
+
+    @Override
+    public MinecraftClientLaunch launch(String playerName, MinecraftServerSettings settings, String language,
+                                        Consumer<MinecraftClientProgress> progress) throws IOException {
         Objects.requireNonNull(settings, "settings");
+        Objects.requireNonNull(progress, "progress");
         String name = playerName == null ? "" : playerName.strip();
         if (name.isEmpty()) {
             throw new IOException("Minecraft player name must not be empty");
@@ -47,7 +55,8 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
         Path clientDirectory = MinecraftClientInstaller.clientDirectory(
                 applicationDir, settings.clientDirectory());
         ProxyConfig proxy = downloadProxy(settings);
-        NbtCompound metadata = MinecraftClientInstaller.ensureInstalled(clientDirectory, version, proxy);
+        NbtCompound metadata = MinecraftClientInstaller.ensureInstalled(
+                clientDirectory, version, proxy, progress);
         Path gameDir = clientDirectory.resolve("game");
         Path nativesDir = clientDirectory.resolve("natives").resolve(version);
         Path logDirectory = clientDirectory.resolve("logs");
@@ -65,6 +74,8 @@ public final class MinecraftClientProcessLauncher implements MinecraftClientLaun
         String address = clientAddress(settings);
         List<String> command = buildCommand(metadata, clientDirectory, version, gameDir, nativesDir,
                 clientJavaExecutable(javaExecutable), name, address);
+        progress.accept(new MinecraftClientProgress(
+                MinecraftClientProgress.Stage.STARTING, 0, 0, 0, 0));
         String timestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
                 .format(LocalDateTime.now());
         Path logFile = logDirectory.resolve("client-" + safeFileName(name) + "-" + timestamp + ".log");

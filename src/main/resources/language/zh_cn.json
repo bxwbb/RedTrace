@@ -333,5 +333,18 @@
     "Minecraft tick step failed: %s":  "向 Minecraft 服务端发送 tick step 失败：%s",
     "Stop the active datapack run with C-c C-q before using Minecraft server commands":  "请先用 C-c C-q 停止正在运行的数据包，再使用 Minecraft 服务端命令",
     "Cannot load game context while a datapack run is active":  "数据包运行期间不能加载游戏上下文",
-    "Cannot save game context while a datapack run is active":  "数据包运行期间不能保存游戏上下文"
+    "Cannot save game context while a datapack run is active":  "数据包运行期间不能保存游戏上下文",
+    "Preparing Minecraft client %s...":  "正在准备 Minecraft 客户端 %s...",
+    "Minecraft client %s: %s":  "Minecraft 客户端 %s：%s",
+    "resolving metadata...":  "正在解析版本元数据...",
+    "checking client files...":  "正在检查客户端文件...",
+    "downloading... %d%% (%d / %d MB, %d / %d files)":  "下载中... %d%%（%d / %d MB，%d / %d 个文件）",
+    "downloading... %d%% (%d / %d MB)":  "下载中... %d%%（%d / %d MB）",
+    "downloading... %d / %d files":  "下载中... %d / %d 个文件",
+    "downloading...":  "下载中...",
+    "starting client...":  "正在启动客户端...",
+    "Minecraft server requires accepting the Minecraft EULA. Accept it? Type yes or no (EULA: %s): ":  "Minecraft 服务端需要接受 Minecraft EULA。是否同意？输入 yes 或 no（EULA：%s）：",
+    "Minecraft server is not installed. Accept the Minecraft EULA to download and install it? Type yes or no (EULA: %s): ":  "Minecraft 服务端尚未安装。是否同意 Minecraft EULA 以下载并安装？输入 yes 或 no（EULA：%s）：",
+    "Minecraft server download is already in progress; the requested operation will continue when it finishes":  "Minecraft 服务端正在下载；下载完成后将自动继续刚才的操作",
+    "Minecraft EULA declined; the requested operation was cancelled":  "已拒绝 Minecraft EULA；刚才的操作已取消"
 }
