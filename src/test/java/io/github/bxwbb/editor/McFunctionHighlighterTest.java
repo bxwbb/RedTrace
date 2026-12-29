@@ -727,6 +727,77 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsDataModifyBlockEntityStringAndComputeSources() {
+        String fromBlock = "data modify storage t:d n set from block ~ 70 ~-2 nested.value";
+        int[] fromBlockStyles = McFunctionHighlighter.highlight(fromBlock);
+        assertStyle(fromBlockStyles, fromBlock, "from", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fromBlockStyles, fromBlock, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fromBlockStyles, fromBlock, "~", fromBlock.indexOf("block ~") + 6,
+                McFunctionHighlighter.NUMBER);
+        assertStyle(fromBlockStyles, fromBlock, "70", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(fromBlockStyles, fromBlock, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(fromBlockStyles, fromBlock, "nested", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(fromBlockStyles, fromBlock, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String fromEntity = "data modify storage t:d n set from entity "
+                + "@e[type=pig,limit=1] Nested.Value";
+        int[] fromEntityStyles = McFunctionHighlighter.highlight(fromEntity);
+        assertStyle(fromEntityStyles, fromEntity, "from", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fromEntityStyles, fromEntity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(fromEntityStyles, fromEntity, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(fromEntityStyles, fromEntity, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(fromEntityStyles, fromEntity, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(fromEntityStyles, fromEntity, "Nested", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(fromEntityStyles, fromEntity, "Value", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String stringBlock = "data modify storage t:d s set string block 0 70 0 txt -2 -1";
+        int[] stringBlockStyles = McFunctionHighlighter.highlight(stringBlock);
+        assertStyle(stringBlockStyles, stringBlock, "string", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(stringBlockStyles, stringBlock, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(stringBlockStyles, stringBlock, "0", stringBlock.indexOf("block 0") + 6,
+                McFunctionHighlighter.NUMBER);
+        assertStyle(stringBlockStyles, stringBlock, "70", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(stringBlockStyles, stringBlock, "txt", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(stringBlockStyles, stringBlock, "-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(stringBlockStyles, stringBlock, "-1", 0, McFunctionHighlighter.NUMBER);
+
+        String stringEntity = "data modify storage t:d s set string entity "
+                + "@e[type=pig,limit=1] CustomName 1 3";
+        int[] stringEntityStyles = McFunctionHighlighter.highlight(stringEntity);
+        assertStyle(stringEntityStyles, stringEntity, "string", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(stringEntityStyles, stringEntity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(stringEntityStyles, stringEntity, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(stringEntityStyles, stringEntity, "CustomName", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(stringEntityStyles, stringEntity, "1", stringEntity.indexOf("CustomName 1") + 11,
+                McFunctionHighlighter.NUMBER);
+        assertStyle(stringEntityStyles, stringEntity, "3", 0, McFunctionHighlighter.NUMBER);
+
+        String computeBlock = "data modify storage t:d c set compute block 0 70 0 integer "
+                + "{\"type\":\"constant\",\"value\":5}";
+        int[] computeBlockStyles = McFunctionHighlighter.highlight(computeBlock);
+        assertStyle(computeBlockStyles, computeBlock, "compute", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeBlockStyles, computeBlock, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeBlockStyles, computeBlock, "0", computeBlock.indexOf("block 0") + 6,
+                McFunctionHighlighter.NUMBER);
+        assertStyle(computeBlockStyles, computeBlock, "70", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(computeBlockStyles, computeBlock, "integer", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeBlockStyles, computeBlock, "type", 0, McFunctionHighlighter.STRING);
+        assertStyle(computeBlockStyles, computeBlock, "constant", 0, McFunctionHighlighter.STRING);
+        assertStyle(computeBlockStyles, computeBlock, "value", 0, McFunctionHighlighter.STRING);
+        assertStyle(computeBlockStyles, computeBlock, "5", 0, McFunctionHighlighter.NUMBER);
+
+        String computeEntity = "data modify storage t:d c set compute entity "
+                + "@e[type=pig,limit=1] float {\"type\":\"constant\",\"value\":2.5f}";
+        int[] computeEntityStyles = McFunctionHighlighter.highlight(computeEntity);
+        assertStyle(computeEntityStyles, computeEntity, "compute", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeEntityStyles, computeEntity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeEntityStyles, computeEntity, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(computeEntityStyles, computeEntity, "float", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(computeEntityStyles, computeEntity, "value", 0, McFunctionHighlighter.STRING);
+        assertStyle(computeEntityStyles, computeEntity, "2.5f", 0, McFunctionHighlighter.NUMBER);
+    }
+
+    @Test
     void highlightsSelectorVariableKeysAndValuesSeparately() {
         String line = "execute as @e[type=!#minecraft:pigs,gamemode=!spectator,"
                 + "distance=..5,sort=nearest,nbt={Inventory:[{Slot:-106b,tag:{kalcifer:1}}]}]"

@@ -711,17 +711,17 @@ final class McFunctionHighlighter {
             }
             case "from" -> {
                 Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
-                int cursor = highlightDataKeyword(line, styles, keywordEnd, "storage");
+                int cursor = highlightDataSourceTarget(line, styles, keywordEnd);
                 if (cursor < 0) return keywordEnd;
-                cursor = highlightDataStorageId(line, styles, cursor);
                 return highlightDataPath(line, styles, cursor);
             }
             case "string" -> {
                 Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
-                int cursor = highlightDataKeyword(line, styles, keywordEnd, "storage");
+                int cursor = highlightDataSourceTarget(line, styles, keywordEnd);
                 if (cursor < 0) return keywordEnd;
-                cursor = highlightDataStorageId(line, styles, cursor);
+                int afterTarget = cursor;
                 cursor = highlightDataPath(line, styles, cursor);
+                if (cursor == afterTarget) return cursor;
                 for (int part = 0; part < 2; part++) {
                     int numberEnd = highlightDataNumber(line, styles, cursor);
                     if (numberEnd == cursor) break;
@@ -731,7 +731,7 @@ final class McFunctionHighlighter {
             }
             case "compute" -> {
                 Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
-                int cursor = highlightDataKeyword(line, styles, keywordEnd, "default");
+                int cursor = highlightDataComputeTarget(line, styles, keywordEnd);
                 if (cursor < 0) return keywordEnd;
                 int kindStart = skipSpaces(line, cursor);
                 int kindEnd = scanDataWord(line, kindStart);
@@ -743,6 +743,58 @@ final class McFunctionHighlighter {
             }
             default -> {
                 return start;
+            }
+        }
+    }
+
+    /** from/string 的数据来源目标：storage <id>、block <坐标> 或 entity <目标>。 */
+    private static int highlightDataSourceTarget(String line, int[] styles, int start) {
+        int keywordStart = skipSpaces(line, start);
+        int keywordEnd = scanDataWord(line, keywordStart);
+        if (keywordEnd == keywordStart) return -1;
+        String keyword = line.substring(keywordStart, keywordEnd);
+        switch (keyword) {
+            case "storage" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                return highlightDataStorageId(line, styles, keywordEnd);
+            }
+            case "block" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                int coordinatesEnd = highlightCoordinates(line, styles, keywordEnd);
+                return coordinatesEnd > keywordEnd ? coordinatesEnd : keywordEnd;
+            }
+            case "entity" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                return highlightDataEntityTarget(line, styles, keywordEnd);
+            }
+            default -> {
+                return -1;
+            }
+        }
+    }
+
+    /** compute 来源的计算上下文目标：default、block <坐标> 或 entity <目标>。 */
+    private static int highlightDataComputeTarget(String line, int[] styles, int start) {
+        int keywordStart = skipSpaces(line, start);
+        int keywordEnd = scanDataWord(line, keywordStart);
+        if (keywordEnd == keywordStart) return -1;
+        String keyword = line.substring(keywordStart, keywordEnd);
+        switch (keyword) {
+            case "default" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                return keywordEnd;
+            }
+            case "block" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                int coordinatesEnd = highlightCoordinates(line, styles, keywordEnd);
+                return coordinatesEnd > keywordEnd ? coordinatesEnd : keywordEnd;
+            }
+            case "entity" -> {
+                Arrays.fill(styles, keywordStart, keywordEnd, KEYWORD);
+                return highlightDataEntityTarget(line, styles, keywordEnd);
+            }
+            default -> {
+                return -1;
             }
         }
     }

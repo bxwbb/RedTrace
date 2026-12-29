@@ -83,9 +83,10 @@ dataAction
 
 dataSource
     : CH_VALUE snbt
-    | CH_FROM CH_STORAGE resourceLocation nbt_expr?
-    | CH_STRING CH_STORAGE resourceLocation (nbt_expr (NUMBER (NUMBER)?)?)?
-    | CH_COMPUTE KW_DEFAULT computeKind snbt
+    | CH_FROM (CH_STORAGE resourceLocation | KW_BLOCK position | KW_ENTITY entityTarget) nbt_expr?
+    | CH_STRING (CH_STORAGE resourceLocation | KW_BLOCK position | KW_ENTITY entityTarget)
+        (nbt_expr (NUMBER (NUMBER)?)?)?
+    | CH_COMPUTE (KW_DEFAULT | KW_BLOCK position | KW_ENTITY entityTarget) computeKind snbt
     ;
 
 computeKind

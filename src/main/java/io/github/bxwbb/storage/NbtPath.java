@@ -83,13 +83,17 @@ public final class NbtPath {
         for (Slot target : targets) {
             target.validate(value);
         }
+        int changed = 0;
         for (Slot target : targets) {
-            target.set(value.copy());
+            if (!Objects.equals(target.get(), value)) {
+                target.set(value.copy());
+                changed++;
+            }
         }
-        return targets.size();
+        return changed;
     }
 
-    /** 递归合并复合标签。缺失的目标按 set 的规则创建。 */
+    /** 递归合并复合标签。缺失的目标按 set 的规则创建；返回内容发生变化的目标数。 */
     public int merge(NbtCompound root, NbtCompound value) {
         List<Slot> targets = locateExisting(root);
         if (targets.isEmpty()) {
@@ -100,10 +104,16 @@ public final class NbtPath {
                 throw new IncorrectOperationException("merge 的目标不是复合标签");
             }
         }
+        int changed = 0;
         for (Slot target : targets) {
-            ((NbtCompound) target.get()).merge(value.copy());
+            NbtCompound compound = (NbtCompound) target.get();
+            NbtCompound before = compound.copy();
+            compound.merge(value.copy());
+            if (!before.equals(compound)) {
+                changed++;
+            }
         }
-        return targets.size();
+        return changed;
     }
 
     public int append(NbtCompound root, NbtTag value) {

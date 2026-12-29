@@ -354,7 +354,7 @@ public final class ScoreboardReadDetector {
         McFunctionParser.Com_dataContext data = command.com_data();
         if (data != null && data.CH_MODIFY() != null && data.dataAction() != null) {
             McFunctionParser.DataSourceContext source = data.dataAction().dataSource();
-            if (source != null && source.KW_DEFAULT() != null) {
+            if (source != null && source.CH_COMPUTE() != null) {
                 return providerReads(source.snbt().getText());
             }
         }

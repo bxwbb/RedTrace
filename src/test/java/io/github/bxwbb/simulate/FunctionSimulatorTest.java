@@ -115,6 +115,17 @@ class FunctionSimulatorTest {
         return new Run(context, simulator, recorder, result);
     }
 
+    private Run runWithContext(MinecraftContext context, String source) throws IOException {
+        Path directory = Files.createTempDirectory(tempDir, "run-context-");
+        Path file = directory.resolve("main.mcfunction");
+        Files.writeString(file, source, StandardCharsets.UTF_8);
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, file, null, recorder, SimulationOptions.defaults(), ServerCommandMirror.NOOP);
+        CommandResult result = simulator.run();
+        return new Run(context, simulator, recorder, result);
+    }
+
     private static NbtCompound root(Run run, String id) {
         NbtCompound root = run.context().storage().findRoot(id);
         return assertInstanceOf(NbtCompound.class, root);
@@ -717,6 +728,218 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void dataModifyFromBlockEntityAndStorageSources() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                compound("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                compound("{id:\"minecraft:pig\",UUID:[I;5,6,7,8],CustomName:\"Piggy\","
+                        + "Health:7.0f,Nested:{Value:3}}")));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 70, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.PRESENT,
+                compound("{id:\"minecraft:chest\",CustomName:\"Chest\",txt:\"hello\","
+                        + "nested:{value:3},Items:[{Slot:0b,id:\"minecraft:stone\",count:5b}]}")));
+        Run run = runWithContext(context, """
+                data modify storage t:s root set value {nested:{value:3}}
+                data modify storage t:d wholeBlock set from block 0 70 0
+                data modify storage t:d pathBlock set from block 0 70 0 nested.value
+                data modify storage t:d wholeEntity set from entity @e[type=pig,limit=1]
+                data modify storage t:d pathEntity set from entity @e[type=pig,limit=1] Health
+                data modify storage t:d pathEntityByName set from entity Piggy Nested.Value
+                data modify storage t:d wholeStorage set from storage t:s root
+                data modify storage t:d pathStorage set from storage t:s root.nested.value
+                data modify storage t:d missingStorage set from storage t:none
+                data modify storage t:d overwritten set value 1
+                data modify storage t:d overwritten set from storage t:none
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        NbtCompound out = root(run, "t:d");
+        NbtCompound wholeBlock = assertInstanceOf(NbtCompound.class, out.require("wholeBlock"));
+        assertEquals("Chest", ((NbtString) wholeBlock.require("CustomName")).value());
+        assertEquals("hello", ((NbtString) wholeBlock.require("txt")).value());
+        assertEquals("3", out.require("pathBlock").toSnbt());
+        NbtCompound wholeEntity = assertInstanceOf(NbtCompound.class, out.require("wholeEntity"));
+        assertEquals("Piggy", ((NbtString) wholeEntity.require("CustomName")).value());
+        assertEquals("7.0f", out.require("pathEntity").toSnbt());
+        assertEquals("3", out.require("pathEntityByName").toSnbt());
+        assertEquals("3", io.github.bxwbb.storage.NbtPath.parse("nested.value")
+                .getOne(assertInstanceOf(NbtCompound.class, out.require("wholeStorage"))).toSnbt());
+        assertEquals("3", out.require("pathStorage").toSnbt());
+        assertEquals("{}", out.require("missingStorage").toSnbt(),
+                "缺失的 storage 按空复合标签作为来源");
+        assertEquals("{}", out.require("overwritten").toSnbt(),
+                "from storage 会用空复合标签覆盖已有目标");
+    }
+
+    @Test
+    void dataModifyStringSourcesSliceByUtf16AndConvertNumbersWithSnbtSuffixes() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                compound("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                compound("{id:\"minecraft:pig\",UUID:[I;5,6,7,8],CustomName:\"Piggy\"}")));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 70, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.PRESENT,
+                compound("{id:\"minecraft:chest\",txt:\"hello\"}")));
+        Run run = runWithContext(context, """
+                data modify storage t:s text set value "abcdef"
+                data modify storage t:s emoji set value "a\uD83D\uDE00bc"
+                data modify storage t:s num set value 12345
+                data modify storage t:s byte set value 5b
+                data modify storage t:s short set value 6s
+                data modify storage t:s long set value 8L
+                data modify storage t:s float set value 2.5f
+                data modify storage t:s double set value 3.25d
+                data modify storage t:s comp set value {a:1}
+                data modify storage t:s nested set value {value:"xyz"}
+                data modify storage t:d whole set string storage t:s text
+                data modify storage t:d range set string storage t:s text 2 4
+                data modify storage t:d negative set string storage t:s text -3
+                data modify storage t:d negativeRange set string storage t:s text -3 -1
+                data modify storage t:d mixed set string storage t:s text 2 -1
+                data modify storage t:d emojiSlice set string storage t:s emoji 1 3
+                data modify storage t:d intText set string storage t:s num
+                data modify storage t:d byteText set string storage t:s byte
+                data modify storage t:d shortText set string storage t:s short
+                data modify storage t:d longText set string storage t:s long
+                data modify storage t:d floatText set string storage t:s float
+                data modify storage t:d doubleText set string storage t:s double
+                data modify storage t:d entityName set string entity @e[type=pig,limit=1] CustomName
+                data modify storage t:d blockText set string block 0 70 0 txt 1 5
+                data modify storage t:d nestedText set string storage t:s nested.value 1 3
+                execute store result storage t:o start int 1 run data modify storage t:d failStart set string storage t:s text 7
+                execute store success storage t:o startOk byte 1 run data modify storage t:d failStart set string storage t:s text 7
+                execute store result storage t:o end int 1 run data modify storage t:d failEnd set string storage t:s text 0 99
+                execute store result storage t:o order int 1 run data modify storage t:d failOrder set string storage t:s text 4 2
+                execute store result storage t:o comp int 1 run data modify storage t:d failComp set string storage t:s comp
+                execute store result storage t:o missing int 1 run data modify storage t:d failMissing set string storage t:s nope
+                execute store result storage t:o ghost int 1 run data modify storage t:d failGhost set from entity Ghost
+                execute store success storage t:o ghostOk byte 1 run data modify storage t:d failGhost set from entity Ghost
+                """);
+
+        NbtCompound out = root(run, "t:d");
+        for (Map.Entry<String, String> entry : Map.ofEntries(
+                Map.entry("whole", "abcdef"),
+                Map.entry("range", "cd"),
+                Map.entry("negative", "def"),
+                Map.entry("negativeRange", "de"),
+                Map.entry("mixed", "cde"),
+                Map.entry("emojiSlice", "\uD83D\uDE00"),
+                Map.entry("intText", "12345"),
+                Map.entry("byteText", "5b"),
+                Map.entry("shortText", "6s"),
+                Map.entry("longText", "8L"),
+                Map.entry("floatText", "2.5f"),
+                Map.entry("doubleText", "3.25d"),
+                Map.entry("entityName", "Piggy"),
+                Map.entry("blockText", "ello"),
+                Map.entry("nestedText", "yz")).entrySet()) {
+            assertEquals(entry.getValue(),
+                    assertInstanceOf(NbtString.class, out.require(entry.getKey())).value(),
+                    entry.getKey());
+        }
+        for (String key : List.of("failStart", "failEnd", "failOrder", "failComp",
+                "failMissing", "failGhost")) {
+            assertNull(out.get(key), key + " 失败时不应写入目标");
+        }
+        NbtCompound stored = root(run, "t:o");
+        for (String key : List.of("start", "end", "order", "comp", "missing", "ghost")) {
+            assertEquals("0", stored.require(key).toSnbt(), key);
+        }
+        assertEquals("0b", stored.require("startOk").toSnbt());
+        assertEquals("0b", stored.require("ghostOk").toSnbt());
+        assertEquals(6, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals(2, run.recorder().warnings.stream()
+                        .filter(w -> w.contains("没有找到实体：Ghost")).count(),
+                run.recorder().warnings.toString());
+    }
+
+    @Test
+    void returnRunEntitySourceWarningEndsFunctionAsFailure() throws IOException {
+        Run run = run("""
+                return run data modify storage t:d missing set from entity Ghost
+                say never
+                """);
+
+        assertFalse(run.result().success());
+        assertEquals(0, run.result().result());
+        assertNull(run.result().error(), "实体未找到是失败 0，不是命令错误");
+        assertTrue(run.recorder().says.isEmpty());
+        assertTrue(run.recorder().warnings.stream().anyMatch(w -> w.contains("没有找到实体：Ghost")),
+                run.recorder().warnings.toString());
+        assertEquals(1, run.recorder().calls.size());
+    }
+
+    @Test
+    void dataModifyComputeSourcesSupportDefaultBlockEntityTargets() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                compound("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                compound("{id:\"minecraft:pig\",UUID:[I;5,6,7,8]}")));
+        Run run = runWithContext(context, """
+                data modify storage t:s n set value 42
+                data modify storage t:d a set compute default integer {"type":"constant","value":5}
+                data modify storage t:d b set compute default float {"type":"constant","value":2.5f}
+                data modify storage t:d c set compute block 0 70 0 integer {"type":"constant","value":6}
+                data modify storage t:d e set compute entity @e[type=pig,limit=1] float {"type":"constant","value":3.5f}
+                data modify storage t:d f set compute default integer {"type":"storage","storage":"t:s","path":"n"}
+                execute store result storage t:o cResult int 1 run data modify storage t:d c set compute block 0 70 0 integer {"type":"constant","value":7}
+                execute store result storage t:o eResult int 1 run data modify storage t:d e set compute entity @e[type=pig,limit=1] float {"type":"constant","value":4.5f}
+                execute store result storage t:o ghost int 1 run data modify storage t:d missing set compute entity Ghost integer {"type":"constant","value":5}
+                """);
+
+        NbtCompound out = root(run, "t:d");
+        assertEquals("5", out.require("a").toSnbt());
+        assertEquals("2.5f", out.require("b").toSnbt());
+        assertEquals("7", out.require("c").toSnbt());
+        assertEquals("4.5f", out.require("e").toSnbt());
+        assertEquals("42", out.require("f").toSnbt());
+        assertNull(out.get("missing"));
+        NbtCompound stored = root(run, "t:o");
+        assertEquals("1", stored.require("cResult").toSnbt());
+        assertEquals("1", stored.require("eResult").toSnbt());
+        assertEquals("0", stored.require("ghost").toSnbt());
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().warnings.stream().anyMatch(w -> w.contains("没有找到实体：Ghost")),
+                run.recorder().warnings.toString());
+    }
+
+    @Test
+    void dataModifyCountsOnlyChangedTargetsAndWritesZeroStoresOnFailure() throws IOException {
+        Run run = run("""
+                data modify storage t:d nums set value [1,2,3]
+                execute store result storage t:o setSame int 1 run data modify storage t:d nums set value [1,2,3]
+                execute store success storage t:o setSameOk byte 1 run data modify storage t:d nums set value [1,2,3]
+                data modify storage t:d same set value 5
+                execute store result storage t:o scalarSame int 1 run data modify storage t:d same set value 5
+                execute store result storage t:o setAll int 1 run data modify storage t:d nums[] set value 9
+                data modify storage t:d comp set value {a:1,b:2}
+                execute store result storage t:o mergeSame int 1 run data modify storage t:d comp merge value {a:1}
+                execute store result storage t:o mergeChange int 1 run data modify storage t:d comp merge value {c:3}
+                data modify storage t:d lists set value [[1],[2],[3]]
+                execute store result storage t:o appendAll int 1 run data modify storage t:d lists[] append value 7
+                execute store result storage t:o prependAll int 1 run data modify storage t:d lists[] prepend value 0
+                execute store result storage t:o insertAll int 1 run data modify storage t:d lists[] insert 0 value 6
+                execute store result storage t:d same int 1 run data get storage t:d same
+                """);
+
+        NbtCompound out = root(run, "t:o");
+        assertEquals("0", out.require("setSame").toSnbt());
+        assertEquals("0b", out.require("setSameOk").toSnbt());
+        assertEquals("0", out.require("scalarSame").toSnbt());
+        assertEquals("3", out.require("setAll").toSnbt());
+        assertEquals("0", out.require("mergeSame").toSnbt());
+        assertEquals("1", out.require("mergeChange").toSnbt());
+        assertEquals("3", out.require("appendAll").toSnbt());
+        assertEquals("3", out.require("prependAll").toSnbt());
+        assertEquals("3", out.require("insertAll").toSnbt());
+        assertEquals("[[6,0,1,7],[6,0,2,7],[6,0,3,7]]",
+                root(run, "t:d").require("lists").toSnbt());
+        assertEquals("5", root(run, "t:d").require("same").toSnbt(),
+                "execute store storage 写入相同值仍应成功");
+        assertEquals(4, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
     void failedCommandsAreReportedButLaterLinesStillRun() throws IOException {
         Run run = run("""
                 data get storage missing:x p
@@ -990,7 +1213,7 @@ class FunctionSimulatorTest {
         Path pack = tempDir.resolve("return-pack");
         Path main = writeFunction(pack, "demo:main", """
                 data modify storage t:d new_class.class set value "io.github.bxwbb.text.Test"
-                data modify storage t:d new_class.fields set value {}
+                data modify storage t:d new_class.fields set value {x:1}
                 execute store result storage t:d new_tmp int 1 run function demo:tool/new_class
                 say done
                 """);

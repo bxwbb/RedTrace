@@ -583,6 +583,9 @@ public final class FunctionSimulator {
             stopFunctionSequenceAtFirstResult = true;
             try {
                 result = executeCommand(ret.command(), call);
+            } catch (TargetSelectionWarning warning) {
+                // 选择器没有匹配属于失败 0 而不是错误；return run 仍须立即结束当前函数。
+                result = CommandResult.failed();
             } catch (CommandExecutionException | IncorrectOperationException
                      | DataDoesNotExistException | IllegalArgumentException exception) {
                 // 内层命令抛出失败也必须由 return 结束当前函数，不能退回普通命令错误后继续下行。
@@ -1966,7 +1969,7 @@ public final class FunctionSimulator {
     private CommandResult executeDataModify(McFunctionParser.Com_dataContext data, CommandCall call) {
         NbtPath path = NbtPath.parse(data.nbt_expr().getText());
         McFunctionParser.DataActionContext action = data.dataAction();
-        NbtTag value = resolveDataSource(action.dataSource());
+        NbtTag value = resolveDataSource(action.dataSource(), call);
 
         if (data.KW_BLOCK() != null) {
             DataBlockTarget target = resolveDataBlock(data.position());
@@ -2053,7 +2056,7 @@ public final class FunctionSimulator {
     private static CommandExecutionException dataModifyPathError(String target, NbtPath path) {
         return new CommandExecutionException(
                 "无法修改 " + target + " 的路径 " + path.describe()
-                        + "：目标不存在、类型不符或下标越界");
+                        + "：目标不存在、类型不符、下标越界，或操作没有改变任何数据");
     }
 
     /** data merge (block|entity|storage) <target> <nbt>。 */
@@ -2313,30 +2316,14 @@ public final class FunctionSimulator {
                 .getBytes(StandardCharsets.UTF_8));
     }
 
-    private NbtTag resolveDataSource(McFunctionParser.DataSourceContext source) {
+    private NbtTag resolveDataSource(McFunctionParser.DataSourceContext source, CommandCall call) {
         if (source.CH_VALUE() != null) {
             return SnbtParser.build(source.snbt()).copy();
         }
-        if (source.KW_DEFAULT() != null) {
-            NbtTag provider = SnbtParser.build(source.snbt());
-            String kind = source.computeKind().getText();
-            if (kind.equals("integer") || kind.equals("int")) {
-                int value = NumericProviderEvaluator.integer(provider, context.storage());
-                emitExecuteTrace(NumericProviderEvaluator.traceInteger(provider, context.storage(), value));
-                return new NbtInt(value);
-            }
-            if (kind.equals("float")) {
-                float value = NumericProviderEvaluator.floating(provider, context.storage());
-                emitExecuteTrace(NumericProviderEvaluator.traceFloat(provider, context.storage(), value));
-                return new NbtFloat(value);
-            }
-            throw new CommandExecutionException("data modify compute 的类型必须是 integer 或 float：" + kind);
+        if (source.CH_COMPUTE() != null) {
+            return resolveComputeDataSource(source, call);
         }
-        String storageId = source.resourceLocation().getText();
-        NbtCompound root = context.storage().findRoot(storageId);
-        if (root == null) {
-            throw new CommandExecutionException("storage " + storageId + " 不存在");
-        }
+        NbtCompound root = resolveDataSourceTarget(source, call);
         if (source.nbt_expr() == null) {
             if (source.CH_STRING() != null) {
                 throw new CommandExecutionException("string 数据源需要字符串或数字标签的路径");
@@ -2346,8 +2333,7 @@ public final class FunctionSimulator {
         NbtPath path = NbtPath.parse(source.nbt_expr().getText());
         List<NbtTag> tags = path.get(root);
         if (tags.isEmpty()) {
-            throw new CommandExecutionException(
-                    "storage " + storageId + " 中不存在路径 " + path.describe());
+            throw new CommandExecutionException("数据源路径 " + path.describe() + " 没有选中任何标签");
         }
         if (tags.size() > 1) {
             throw new CommandExecutionException(
@@ -2360,27 +2346,77 @@ public final class FunctionSimulator {
         String text;
         if (found instanceof NbtString string) {
             text = string.value();
-        } else if (found instanceof NbtScalar scalar) {
-            text = macroArgumentText(scalar);
+        } else if (found instanceof NbtScalar scalar && !(found instanceof NbtString)) {
+            // 26.3 的 string 数据源使用带类型后缀的 SNBT 文本（例如 5b、2.5f、8L）。
+            text = scalar.toSnbt();
         } else {
             throw new CommandExecutionException("string 数据源必须是字符串或数字标签");
         }
+        return sliceStringDataSource(source, text);
+    }
+
+    /** 解析 from/string 的 block、entity 或 storage 目标根标签；缺失的 storage 按空复合标签处理。 */
+    private NbtCompound resolveDataSourceTarget(McFunctionParser.DataSourceContext source, CommandCall call) {
+        if (source.KW_BLOCK() != null) {
+            DataBlockTarget target = resolveDataBlock(source.position());
+            int[] position = target.coordinates();
+            String coordinates = position[0] + " " + position[1] + " " + position[2];
+            ReferencedBlock block = target.block();
+            if (block.blockEntityState() == ReferencedBlock.BlockEntityState.ABSENT) {
+                throw new CommandExecutionException("方块 " + coordinates + " 不是方块实体");
+            }
+            if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT
+                    || block.nbt() == null) {
+                throw new CommandExecutionException("无法读取方块 " + coordinates + " 的方块实体 NBT");
+            }
+            return block.nbt();
+        }
+        if (source.KW_ENTITY() != null) {
+            return resolveSingleEntityTarget(source.entityTarget(), "data 数据源", call);
+        }
+        String storageId = source.resourceLocation().getText();
+        NbtCompound root = context.storage().findRoot(storageId);
+        return root == null ? new NbtCompound() : root;
+    }
+
+    private NbtString sliceStringDataSource(McFunctionParser.DataSourceContext source, String text) {
         List<TerminalNode> nums = source.NUMBER();
-        int length = text.codePointCount(0, text.length());
+        int length = text.length();
         try {
             int start = nums.size() >= 1 ? Integer.parseInt(nums.get(0).getText()) : 0;
             int end = nums.size() >= 2 ? Integer.parseInt(nums.get(1).getText()) : length;
             if (start < 0) start += length;
             if (end < 0) end += length;
             if (start < 0 || start > length || end < 0 || end > length || start > end) {
-                throw new CommandExecutionException("字符串切片下标无效：" + start + ".." + end);
+                throw new CommandExecutionException(
+                        "字符串切片下标无效：" + start + ".." + end + "（长度 " + length + "）");
             }
-            int from = text.offsetByCodePoints(0, start);
-            int to = text.offsetByCodePoints(0, end);
-            return new NbtString(text.substring(from, to));
+            return new NbtString(text.substring(start, end));
         } catch (NumberFormatException exception) {
             throw new CommandExecutionException("string 数据源的 start/end 必须是整数");
         }
+    }
+
+    /** data modify 的 compute 来源：provider 已在其他 compute 命令中支持；block/entity 目标按原版校验。 */
+    private NbtTag resolveComputeDataSource(McFunctionParser.DataSourceContext source, CommandCall call) {
+        if (source.KW_BLOCK() != null) {
+            resolveBlockPosition(source.position());
+        } else if (source.KW_ENTITY() != null) {
+            resolveSingleEntityTarget(source.entityTarget(), "data modify compute entity", call);
+        }
+        NbtTag provider = SnbtParser.build(source.snbt());
+        String kind = source.computeKind().getText();
+        if (kind.equals("integer") || kind.equals("int")) {
+            int value = NumericProviderEvaluator.integer(provider, context.storage());
+            emitExecuteTrace(NumericProviderEvaluator.traceInteger(provider, context.storage(), value));
+            return new NbtInt(value);
+        }
+        if (kind.equals("float")) {
+            float value = NumericProviderEvaluator.floating(provider, context.storage());
+            emitExecuteTrace(NumericProviderEvaluator.traceFloat(provider, context.storage(), value));
+            return new NbtFloat(value);
+        }
+        throw new CommandExecutionException("data modify compute 的类型必须是 integer 或 float：" + kind);
     }
 
     private CommandResult executeCompute(McFunctionParser.Com_computeContext compute) {
@@ -2913,6 +2949,8 @@ public final class FunctionSimulator {
                 } catch (CommandExecutionException | IncorrectOperationException
                          | DataDoesNotExistException | IllegalArgumentException exception) {
                     inner = CommandResult.failure(messageOf(exception));
+                } catch (TargetSelectionWarning ignored) {
+                    inner = CommandResult.failed();
                 } finally {
                     activeTraceNodes = previousTraceNodes;
                 }
@@ -3640,8 +3678,10 @@ public final class FunctionSimulator {
                 case DOUBLE -> new NbtDouble(scaled);
             };
             NbtCompound root = context.storage().root(store.storageId);
+            boolean existed = store.path.exists(root);
             int changed = store.path.set(root, value);
-            if (changed == 0) {
+            // 写入相同值时 set 返回 0，但 execute store 仍算写入成功；只有路径本来不可写才失败。
+            if (changed == 0 && !existed) {
                 throw new CommandExecutionException(
                         "execute store 无法写入 storage " + store.storageId + " 的路径 "
                                 + store.path.describe());

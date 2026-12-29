@@ -170,6 +170,45 @@ class DebugSessionTest {
     }
 
     @Test
+    void dataModifyNewStorageSourcesShowBeforeAfterDifferences() throws Exception {
+        Path file = write("modify-source-summary.mcfunction", """
+                data modify storage t:s root set value {text:"abcdef",n:2}
+                data modify storage t:d value set value 1
+                data modify storage t:d value set from storage t:s root.n
+                data modify storage t:d text set string storage t:s root.text 1 4
+                """);
+        EventLog log = new EventLog();
+        try (DebugSession session = DebugSession.builder(file)
+                .listener(log)
+                .stopOnEntry(false)
+                .traceCommands(true)
+                .build()) {
+            session.start();
+            awaitEnd(session);
+        }
+
+        DebugEvent.Command fromStorage = log.ofType(DebugEvent.Command.class).stream()
+                .filter(event -> event.call().command()
+                        .startsWith("data modify storage t:d value set from storage t:s root.n"))
+                .findFirst().orElseThrow();
+        assertTrue(fromStorage.result().success());
+        assertEquals(1, fromStorage.result().result());
+        assertTrue(fromStorage.storageChanges().contains("storage t:d value: 1 → 2"),
+                fromStorage.storageChanges().toString());
+
+        DebugEvent.Command stringSlice = log.ofType(DebugEvent.Command.class).stream()
+                .filter(event -> event.call().command()
+                        .startsWith("data modify storage t:d text set string storage t:s"))
+                .findFirst().orElseThrow();
+        assertTrue(stringSlice.result().success());
+        assertTrue(stringSlice.storageChanges().contains("storage t:d text: 新增 \"bcd\""),
+                stringSlice.storageChanges().toString());
+        assertTrue(stringSlice.storageMutations().stream()
+                        .anyMatch(mutation -> mutation.path().equals("$/t:d/text")),
+                stringSlice.storageMutations().toString());
+    }
+
+    @Test
     void conditionalBreakpointByFunctionIdEvaluatesStorageAndBuildsCallStack() throws Exception {
         Path pack = tempDir.resolve("cond-pack");
         writeFunction(pack, "demo:lib/inc", "data modify storage t:d n compute add value 1\n");
