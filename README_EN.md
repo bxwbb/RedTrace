@@ -535,6 +535,8 @@ data modify entity <target> <path> set|merge|append|prepend|insert <index>|compu
 
 `data get`, `data merge` and `data modify` support `block`, `entity` and `storage`; `data remove` still supports only `storage`. `<storage-id>` must include a namespace, for example `demo:data`.
 
+When `data get/merge/modify entity` cannot find its target entity, it is no longer a command error: an unmatched target selector or a missing name/UUID reports `[警告] 没有找到实体：<target>` and returns failure `0`, is not counted as a failed command, does not trigger error pausing, and later commands continue. A selector matching multiple entities, an ambiguous target name or an invalid target string remains a command error.
+
 - **`get`**:
   - Targets: `block <pos>` reads block-entity NBT at the current execution dimension/coordinates; when the context lacks block-entity data, debug server mode reads it with `/data get block` and caches it in the referenced block. `entity <target>` accepts a target selector, UUID, offline player name (matched by offline UUID), or the entity's `CustomName`/`name`. `storage <storage-id>` reads command storage.
   - Every successful `data get` has success count `1`, so `execute store success` writes `1`; the values below are the command result used by `execute store result`. On failure, the success count and both store results are `0`.
@@ -863,7 +865,7 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 .\gradlew.bat ciTest
 ```
 
-`test` and `ciTest` both run the complete suite: all 63 test classes and 472 tests. The 12 formerly excluded historical UI test classes (45 cases) have been updated to current editor and debugger behavior and are back in the full gate.
+`test` and `ciTest` both run the complete suite: all 63 test classes and 473 tests. The 12 formerly excluded historical UI test classes (45 cases) have been updated to current editor and debugger behavior and are back in the full gate.
 
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
@@ -871,6 +873,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Changed missing entities in `data get/merge/modify entity` to warnings: an unmatched selector or a missing name/UUID now reports `[警告] 没有找到实体：<target>` and returns failure 0 without counting as a failed command, triggering error pausing or stopping later commands. A selector matching multiple entities, an ambiguous name and an invalid target string remain command errors. The existing warning when a target selector matches no entity is unchanged. Added regression tests.
 - Fixed debug step prediction treating a random or temporarily undecidable condition (for example `execute if predicate luisb1202:random2.5 run data modify ...`) as a function call. An uncertain condition now triggers the "Next line calls a function" step prompt only when the command syntax actually contains `function`, `execute if/unless function`, or a function call in a nested `run` chain. Commands such as `run data modify` and `run say` that contain no function invocation step normally instead of prompting; random conditions around a real `run function` still prompt. Added a step-prediction regression test.
 - Implemented the target-selector `scores={objective=range,...}` argument: exact scores, `a..b`, `a..`, `..b` and `..` 32-bit integer inclusive ranges filter entities by scoreboard values for every command and `execute` condition using target selectors. Repeated objectives are allowed and all conditions apply; entities without a score or with a missing objective do not match, and `scores={}` adds no filtering. Repeated `scores` options, inverted/invalid ranges and Bedrock's `!` negation produce command errors. Scoreboard context is threaded through step prediction and command selector calls, and selector `scores` now has dedicated highlighting: purple key, bold bright cyan objective names, peach ranges and plain braces/commas/equals signs.
 - Implemented `execute if/unless score` fully: `target/source` accept target selectors, player names (including offline names), UUIDs, `#` fake-player names and `*`; comparisons support `=`, `<`, `<=`, `>`, `>=`, and `matches <range>` supports exact values, open/closed ranges and the full range. Holders without a score and `*` make the condition fail; selectors that can match multiple entities, missing objectives, invalid ranges and minimum > maximum produce command errors. Added dedicated highlighting for `execute if/unless score`: keyword-colored `score`/operators/`matches`, three-part selector targets, bold bright cyan holders and objectives, and peach ranges, with step-prediction and regression tests.

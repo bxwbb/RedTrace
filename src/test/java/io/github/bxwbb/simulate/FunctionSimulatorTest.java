@@ -42,6 +42,7 @@ class FunctionSimulatorTest {
         final List<CommandResult> results = new ArrayList<>();
         final List<List<ExecuteTrace>> executeTraces = new ArrayList<>();
         final List<String> errors = new ArrayList<>();
+        final List<String> warnings = new ArrayList<>();
 
         @Override
         public void beforeCommand(CommandCall call) {
@@ -80,6 +81,11 @@ class FunctionSimulatorTest {
         @Override
         public void onData(String path, NbtTag value, SourceLocation location) {
             data.add(path + "=" + value.toSnbt());
+        }
+
+        @Override
+        public void onWarning(String message, SourceLocation location) {
+            warnings.add(message);
         }
     }
 
@@ -402,11 +408,32 @@ class FunctionSimulatorTest {
         assertEquals("17", out.require("uuid").toSnbt());
         assertEquals("1", out.require("whole").toSnbt());
         assertEquals("2", out.require("tags").toSnbt());
-        assertEquals(2, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertEquals(1, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertEquals(1, recorder.errors.size(), recorder.errors.toString());
         assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("恰好一个实体")),
                 recorder.errors.toString());
-        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("没有找到实体")),
-                recorder.errors.toString());
+        assertTrue(recorder.warnings.stream().anyMatch(warning ->
+                        warning.contains("没有找到实体：Nobody")),
+                recorder.warnings.toString());
+    }
+
+    @Test
+    void dataEntityMissingTargetsAreWarningsAndLaterCommandsStillRun() throws IOException {
+        Run run = run("""
+                data get entity @e[type=cow]
+                data merge entity Ghost {n:1}
+                data modify entity @e[type=cow] n set value 1
+                data modify entity Ghost n set value 1
+                say after-warnings
+                """);
+
+        assertEquals(List.of("after-warnings"), run.recorder().says);
+        assertEquals(0, run.simulator().getFailedCommandCount(),
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.isEmpty(), run.recorder().errors.toString());
+        assertEquals(List.of("没有找到实体：@e[type=cow]", "没有找到实体：Ghost",
+                "没有找到实体：@e[type=cow]", "没有找到实体：Ghost"),
+                run.recorder().warnings);
     }
 
     @Test
@@ -654,14 +681,15 @@ class FunctionSimulatorTest {
 
         simulator.run();
 
-        assertEquals(5, simulator.getFailedCommandCount(), recorder.errors.toString());
-        assertEquals(5, recorder.errors.size());
+        assertEquals(4, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertEquals(4, recorder.errors.size());
         assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("需要复合标签")),
                 recorder.errors.toString());
         assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("无法读取方块 0 70 0")),
                 recorder.errors.toString());
-        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("没有找到实体：Nobody")),
-                recorder.errors.toString());
+        assertTrue(recorder.warnings.stream().anyMatch(warning ->
+                        warning.contains("没有找到实体：Nobody")),
+                recorder.warnings.toString());
         assertTrue(recorder.errors.stream().anyMatch(
                         error -> error.contains("data merge entity 需要恰好一个实体")),
                 recorder.errors.toString());

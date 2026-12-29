@@ -1731,14 +1731,14 @@ public final class FunctionSimulator {
         }
 
         if (data.CH_MODIFY() != null) {
-            return executeDataModify(data);
+            return executeDataModify(data, call);
         }
 
         throw new CommandExecutionException("不支持的 data 子命令");
     }
 
     /** data modify (block|entity|storage) <target> <path> <action> <source>。 */
-    private CommandResult executeDataModify(McFunctionParser.Com_dataContext data) {
+    private CommandResult executeDataModify(McFunctionParser.Com_dataContext data, CommandCall call) {
         NbtPath path = NbtPath.parse(data.nbt_expr().getText());
         McFunctionParser.DataActionContext action = data.dataAction();
         NbtTag value = resolveDataSource(action.dataSource());
@@ -1767,7 +1767,8 @@ public final class FunctionSimulator {
         }
 
         if (data.KW_ENTITY() != null) {
-            NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data modify entity");
+            NbtCompound entity = resolveSingleEntityTarget(
+                    data.entityTarget(), "data modify entity", call);
             UUID uuid = entityUuid(entity);
             NbtTag id = entity.get("id");
             int changed = applyDataAction(path, entity, action, value);
@@ -1870,7 +1871,7 @@ public final class FunctionSimulator {
 
     private CommandResult executeDataMergeEntity(McFunctionParser.Com_dataContext data,
                                                   NbtCompound compound, CommandCall call) {
-        NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data merge entity");
+        NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data merge entity", call);
         UUID uuid = entityUuid(entity);
         NbtTag id = entity.get("id");
         entity.merge(compound);
@@ -1901,7 +1902,7 @@ public final class FunctionSimulator {
     }
 
     private CommandResult executeDataGetEntity(McFunctionParser.Com_dataContext data, CommandCall call) {
-        NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data get entity");
+        NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data get entity", call);
         return publishDataGet(entity, "entity " + data.entityTarget().getText(), data, call);
     }
 
@@ -1991,13 +1992,13 @@ public final class FunctionSimulator {
     }
 
     private NbtCompound resolveSingleEntityTarget(McFunctionParser.EntityTargetContext target,
-                                                   String command) {
+                                                   String command, CommandCall call) {
         String raw = target.getText();
         if (TargetSelector.isSelector(raw)) {
             List<TargetSelector.Target> targets = TargetSelector.select(raw, context.entityData(), source,
                     this::resolveEntityTypeTag, context.scoreboard());
             if (targets.isEmpty()) {
-                throw new CommandExecutionException("没有找到实体：" + raw);
+                throw reportEntityNotFound(raw, call);
             }
             if (targets.size() != 1) {
                 throw new CommandExecutionException(command + " 需要恰好一个实体，目标选择器匹配了 "
@@ -2034,7 +2035,13 @@ public final class FunctionSimulator {
         if (named.size() > 1) {
             throw new CommandExecutionException(command + " 目标名称不唯一：" + raw);
         }
-        throw new CommandExecutionException("没有找到实体：" + raw);
+        throw reportEntityNotFound(raw, call);
+    }
+
+    /** 目标不存在属于警告而不是命令错误：返回失败 0，不计入失败命令数，也不触发错误暂停。 */
+    private TargetSelectionWarning reportEntityNotFound(String raw, CommandCall call) {
+        listener.onWarning("没有找到实体：" + raw, call.location());
+        return new TargetSelectionWarning();
     }
 
     private static UUID parseUuid(String raw) {
