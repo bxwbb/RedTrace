@@ -73,6 +73,165 @@ public final class ScoreboardReadDetector {
         }
     }
 
+    /**
+     * 命令是否会读取至少一个非 dummy 计分项。只有这种读取才需要向服务端刷新；
+     * dummy 计分项由本地模拟维护并镜像到服务端，不必因为无关的统计记分项而查询全部实体。
+     * 外部谓词、scores 选择器和文本组件等无法直接列出记分项时保守返回 true。
+     */
+    public static boolean readsNonDummyScoreboard(McFunctionParser.CommandContext command,
+                                                   Scoreboard scoreboard,
+                                                   Function<String, NbtTag> predicateResolver) {
+        if (command == null || scoreboard == null) {
+            return false;
+        }
+        boolean hasNonDummy = false;
+        for (String objective : scoreboard.objectiveNames()) {
+            if (isNonDummyObjective(scoreboard, objective)) {
+                hasNonDummy = true;
+                break;
+            }
+        }
+        if (!hasNonDummy) {
+            return false;
+        }
+        return readsNonDummyInternal(command, scoreboard, predicateResolver);
+    }
+
+    private static boolean readsNonDummyInternal(McFunctionParser.CommandContext command,
+                                                 Scoreboard scoreboard,
+                                                 Function<String, NbtTag> predicateResolver) {
+        if (command == null) {
+            return false;
+        }
+        if (command.com_execute() != null) {
+            return executeReadsNonDummy(command.com_execute(), scoreboard, predicateResolver);
+        }
+        if (command.com_return() != null && command.com_return().KW_RUN() != null) {
+            return readsNonDummyInternal(command.com_return().command(), scoreboard, predicateResolver);
+        }
+        if (command.com_scoreboard() != null) {
+            return scoreboardCommandReadsNonDummy(command.com_scoreboard(), scoreboard);
+        }
+        // 文本组件、数值 provider 等读取的记分项可能藏在 storage/外部数据中，
+        // 无法从命令文本确定，按原来的保守策略处理。
+        return readsScoreboard(command, predicateResolver);
+    }
+
+    private static boolean executeReadsNonDummy(McFunctionParser.Com_executeContext execute,
+                                                Scoreboard scoreboard,
+                                                Function<String, NbtTag> predicateResolver) {
+        for (McFunctionParser.ExecPartContext part : execute.execPart()) {
+            if (part.condition() != null && part.condition().KW_FUNCTION() == null
+                    && terminalReadsNonDummy(part.condition().terminalCondition(),
+                    scoreboard, predicateResolver)) {
+                return true;
+            }
+            McFunctionParser.TargetSelectorContext selector = part.targetSelector();
+            if (selector != null && selectorReads(selector.SELECTOR().getText())) {
+                return true;
+            }
+            if (part.KW_SCORE() != null && part.scoreHolder() != null) {
+                McFunctionParser.ScoreHolderContext holder = part.scoreHolder();
+                McFunctionParser.ScoreObjectiveContext objective = part.scoreObjective();
+                if (holder.STAR() != null) {
+                    if (objective != null && isNonDummyObjective(scoreboard, objective.getText())) {
+                        return true;
+                    }
+                } else if (holder.targetSelector() != null
+                        && selectorReads(holder.targetSelector().SELECTOR().getText())) {
+                    return true;
+                }
+            }
+        }
+        if (execute.finalCondition() != null
+                && terminalReadsNonDummy(execute.finalCondition().terminalCondition(),
+                scoreboard, predicateResolver)) {
+            return true;
+        }
+        return execute.command() != null
+                && readsNonDummyInternal(execute.command(), scoreboard, predicateResolver);
+    }
+
+    private static boolean terminalReadsNonDummy(McFunctionParser.TerminalConditionContext condition,
+                                                 Scoreboard scoreboard,
+                                                 Function<String, NbtTag> predicateResolver) {
+        if (condition == null || condition.COM_DATA() != null) {
+            return false;
+        }
+        if (condition.KW_SCORE() != null) {
+            for (McFunctionParser.ScoreObjectiveContext objective : condition.scoreObjective()) {
+                if (isNonDummyObjective(scoreboard, objective.getText())) {
+                    return true;
+                }
+            }
+            for (McFunctionParser.ScoreHolderContext holder : condition.scoreHolder()) {
+                if (holder.targetSelector() != null
+                        && selectorReads(holder.targetSelector().SELECTOR().getText())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (condition.KW_PREDICATE() != null) {
+            return terminalPredicateReads(condition, predicateResolver);
+        }
+        if (condition.KW_ENTITY() != null) {
+            return selectorReads(condition.targetSelector().SELECTOR().getText());
+        }
+        return false;
+    }
+
+    private static boolean terminalPredicateReads(McFunctionParser.TerminalConditionContext condition,
+                                                  Function<String, NbtTag> predicateResolver) {
+        if (condition.predicateId() != null) {
+            if (predicateResolver == null) {
+                return false;
+            }
+            try {
+                NbtTag predicate = predicateResolver.apply(condition.predicateId().getText());
+                return predicate != null && PredicateEvaluator.usesScoreboard(predicate);
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+        return condition.snbt() != null && predicateReads(condition.snbt().getText());
+    }
+
+    private static boolean scoreboardCommandReadsNonDummy(
+            McFunctionParser.Com_scoreboardContext scoreboardContext, Scoreboard scoreboard) {
+        if (scoreboardContext == null || scoreboardContext.KW_PLAYERS() == null) {
+            return false;
+        }
+        List<McFunctionParser.ScoreArgContext> args = scoreboardContext.scoreArg();
+        if (args.isEmpty()) {
+            return false;
+        }
+        for (int i = 1; i < args.size(); i++) {
+            if (selectorReads(args.get(i).getText())) {
+                return true;
+            }
+        }
+        String action = args.get(0).getText();
+        boolean reads = action.equals("get") || action.equals("add")
+                || action.equals("remove") || action.equals("operation")
+                || ((action.equals("set") || action.equals("reset"))
+                && args.size() >= 2 && args.get(1).getText().equals("*"));
+        if (!reads) {
+            return false;
+        }
+        if (action.equals("operation")) {
+            return args.size() >= 6
+                    && (isNonDummyObjective(scoreboard, args.get(2).getText())
+                    || isNonDummyObjective(scoreboard, args.get(5).getText()));
+        }
+        return args.size() >= 3 && isNonDummyObjective(scoreboard, args.get(2).getText());
+    }
+
+    private static boolean isNonDummyObjective(Scoreboard scoreboard, String objective) {
+        return scoreboard.hasObjective(objective)
+                && !"dummy".equals(scoreboard.criteria(objective));
+    }
+
     private static boolean readsScoreboardInternal(McFunctionParser.CommandContext command) {
         if (command == null) {
             return false;

@@ -323,7 +323,8 @@ public final class FunctionSimulator {
                 ReturnSignal returned = null;
                 try {
                     syncExternalStateBeforeCommand();
-                    if (ScoreboardReadDetector.readsScoreboard(line.command(), this::resolvePredicate)) {
+                    if (ScoreboardReadDetector.readsNonDummyScoreboard(
+                            line.command(), context.scoreboard(), this::resolvePredicate)) {
                         syncScoreboardBeforeCommand();
                     }
                     result = executeCommand(line.command(), call);

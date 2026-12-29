@@ -1,8 +1,12 @@
 package io.github.bxwbb.simulate;
 
+import io.github.bxwbb.antlr.McFunctionParser;
 import io.github.bxwbb.parser.FunctionParser;
 import io.github.bxwbb.parser.SnbtParser;
+import io.github.bxwbb.storage.NbtTag;
 import org.junit.jupiter.api.Test;
+
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -101,5 +105,46 @@ class ScoreboardReadDetectorTest {
         assertFalse(ScoreboardReadDetector.readsScoreboard(command,
                 id -> SnbtParser.parse("{condition:\"weather_check\",raining:false}")));
         assertFalse(ScoreboardReadDetector.readsScoreboard(command));
+    }
+
+    @Test
+    void nonDummySyncDetectionSkipsDummyOnlyReadsAndKeepsNonDummyReads() {
+        Scoreboard scoreboard = new Scoreboard();
+        scoreboard.addObjective("q_aplastante", "dummy");
+        scoreboard.addObjective("break_spawner", "minecraft.mined:minecraft.stone");
+        Function<String, NbtTag> randomPredicate = id -> SnbtParser.parse(
+                "{condition:\"minecraft:random_chance\",chance:0.5}");
+        Function<String, NbtTag> scorePredicate = id -> SnbtParser.parse(
+                "{condition:\"minecraft:entity_scores\",entity:\"Alice\","
+                        + "scores:{break_spawner:1}}");
+
+        McFunctionParser.CommandContext userCommand = command(
+                "execute if predicate luisb1202:random2 run scoreboard players add "
+                        + "@s[tag=afijo_aplastante] q_aplastante 3");
+        assertFalse(ScoreboardReadDetector.readsNonDummyScoreboard(
+                userCommand, scoreboard, randomPredicate),
+                "随机谓词加 dummy 计分项不应刷新无关的 break_spawner");
+        assertTrue(ScoreboardReadDetector.readsNonDummyScoreboard(
+                userCommand, scoreboard, scorePredicate),
+                "谓词读取非 dummy 计分项时仍须刷新");
+        assertTrue(readsNonDummy("scoreboard players add Alice break_spawner 1", scoreboard));
+        assertFalse(readsNonDummy("scoreboard players add Alice q_aplastante 1", scoreboard));
+        assertTrue(readsNonDummy("execute if score Alice break_spawner matches 1", scoreboard));
+        assertFalse(readsNonDummy("execute if score Alice q_aplastante matches 1", scoreboard));
+        assertFalse(readsNonDummy("execute store result score * q_aplastante run say hi",
+                scoreboard));
+        assertTrue(readsNonDummy("execute store result score * break_spawner run say hi",
+                scoreboard));
+        assertTrue(readsNonDummy("execute as @e[scores={break_spawner=1}] run say hi", scoreboard));
+    }
+
+    private static boolean readsNonDummy(String source, Scoreboard scoreboard) {
+        return ScoreboardReadDetector.readsNonDummyScoreboard(
+                command(source), scoreboard, null);
+    }
+
+    private static McFunctionParser.CommandContext command(String source) {
+        return FunctionParser.parse("detector.mcfunction", source + "\n")
+                .lines().getFirst().command();
     }
 }

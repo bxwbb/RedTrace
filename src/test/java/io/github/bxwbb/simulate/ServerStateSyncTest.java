@@ -31,7 +31,7 @@ class ServerStateSyncTest {
     void syncBeforeCommandRunsOnlyForScoreboardReadersAndFailureOnlyFailsThatCommand() throws IOException {
         Path file = Files.createTempFile(tempDir, "sync-", ".mcfunction");
         Files.writeString(file, """
-                scoreboard objectives add pts dummy
+                scoreboard objectives add pts minecraft.mined:minecraft.stone
                 scoreboard players set Alice pts 5
                 scoreboard players get Alice pts
                 say not-reading
@@ -65,7 +65,7 @@ class ServerStateSyncTest {
         simulator.run();
 
         assertEquals(List.of(
-                "mirror:scoreboard objectives add pts dummy",
+                "mirror:scoreboard objectives add pts minecraft.mined:minecraft.stone",
                 "mirror:scoreboard players set Alice pts 5",
                 "sync:1", "mirror:scoreboard players get Alice pts",
                 "mirror:say not-reading",
@@ -77,5 +77,42 @@ class ServerStateSyncTest {
         assertEquals(6, recorder.results.size());
         assertTrue(recorder.results.get(4).error().contains("server offline"),
                 recorder.results.get(4).error());
+    }
+
+    @Test
+    void syncBeforeCommandSkipsCommandsThatOnlyTouchDummyObjectives() throws IOException {
+        Path file = Files.createTempFile(tempDir, "sync-dummy-", ".mcfunction");
+        Files.writeString(file, """
+                scoreboard objectives add break_spawner minecraft.mined:minecraft.stone
+                scoreboard objectives add q_aplastante dummy
+                execute if predicate {"type":"random_chance","chance":1.0} run scoreboard players add Alice q_aplastante 3
+                """, StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        List<String> events = new ArrayList<>();
+        int[] syncs = {0};
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+                events.add("mirror:" + command);
+            }
+
+            @Override
+            public void syncBeforeCommand(MinecraftContext synced) {
+                syncs[0]++;
+                events.add("sync");
+            }
+        };
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, recorder,
+                SimulationOptions.defaults(), mirror);
+
+        simulator.run();
+
+        assertEquals(0, syncs[0], "dummy 计分项不应触发无关非 dummy 计分项的服务端刷新");
+        assertTrue(events.stream().anyMatch(event ->
+                        event.contains("scoreboard players add Alice q_aplastante 3")),
+                events.toString());
+        assertEquals(0, simulator.getFailedCommandCount());
+        assertEquals(3, context.scoreboard().get("Alice", "q_aplastante"));
     }
 }
