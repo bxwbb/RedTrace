@@ -18,10 +18,10 @@ import java.util.Optional;
 /**
  * Minecraft Java 版 26.3 实体类型 ID 与英文显示名的对应关系。
  *
- * <p>服务端 {@code data get entity} 不返回实体的类型 ID，但反馈前缀是实体显示名。
- * 这里用客户端语言文件中的 {@code entity.minecraft.*} 名称反查候选类型 ID；调用方
- * 再用服务端 {@code type=...} 谓词确认，避免掉落物等其他实体因同名显示而被误判。
- * 同一个显示名可能对应多个类型（例如两种 Wind Charge），候选列表会全部返回。</p>
+ * <p>服务端 {@code data get entity} 的反馈前缀可能是实体显示名。这里用客户端语言文件中的
+ * {@code entity.minecraft.*} 名称反查候选类型 ID；同一个显示名可能对应多个类型（例如两种
+ * Wind Charge），候选列表会全部返回。调用方需自行处理同名歧义，掉落物等实体的显示名也
+ * 不一定等于实体类型。</p>
  */
 public final class VanillaEntityTypes {
     private static final Map<String, List<String>> TYPES_BY_DISPLAY_NAME = load();

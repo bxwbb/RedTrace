@@ -13,19 +13,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** 编辑器测试用的 Minecraft 生命周期替身；不启动任何真实进程。 */
 final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
-    private static final Pattern ENTITY_SAY = Pattern.compile(
-            "^execute as (\\S+)(?: if entity @s\\[type=([^]]+)])? run say (.+)$");
-
     int startCalls;
     int stopCalls;
     int cleanupCalls;
@@ -41,8 +35,6 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     final List<String> sentCommands = new CopyOnWriteArrayList<>();
     final List<String> executedCommands = new CopyOnWriteArrayList<>();
     final List<String> chatExecutedCommands = new CopyOnWriteArrayList<>();
-    final Map<UUID, String> probeDisplayNamesByUuid = new ConcurrentHashMap<>();
-    final Map<UUID, String> probeTypesByUuid = new ConcurrentHashMap<>();
     volatile List<String> executeOutputLines = List.of();
     final Map<String, List<String>> executeOutputLinesByCommand = new ConcurrentHashMap<>();
     final Map<String, Queue<List<String>>> executeOutputSequencesByCommand =
@@ -115,7 +107,7 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
         return new MinecraftServerCommandOutput(command, lines, executeTimedOut);
     }
 
-    /** 模拟 executeWithChat：按实体 UUID 返回 `/say` 的显示名聊天行。 */
+    /** 模拟 executeWithChat：按命令返回预设的聊天/反馈输出。 */
     @Override
     public MinecraftServerCommandOutput executeWithChat(List<String> commands, long timeoutMillis)
             throws IOException {
@@ -125,33 +117,14 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
         }
         List<String> lines = new ArrayList<>();
         for (String command : commands) {
-            Matcher matcher = ENTITY_SAY.matcher(command);
-            if (!matcher.matches()) {
-                Queue<List<String>> sequence = executeOutputSequencesByCommand.get(command);
-                List<String> mapped = sequence == null ? null : sequence.poll();
-                if (mapped == null) {
-                    mapped = executeOutputLinesByCommand.get(command);
-                }
-                if (mapped != null) {
-                    lines.addAll(mapped);
-                }
-                continue;
+            Queue<List<String>> sequence = executeOutputSequencesByCommand.get(command);
+            List<String> mapped = sequence == null ? null : sequence.poll();
+            if (mapped == null) {
+                mapped = executeOutputLinesByCommand.get(command);
             }
-            UUID uuid;
-            try {
-                uuid = UUID.fromString(matcher.group(1));
-            } catch (IllegalArgumentException exception) {
-                continue;
+            if (mapped != null) {
+                lines.addAll(mapped);
             }
-            String displayName = probeDisplayNamesByUuid.get(uuid);
-            if (displayName == null) {
-                continue;
-            }
-            String type = probeTypesByUuid.get(uuid);
-            if (matcher.group(2) != null && !matcher.group(2).equals(type)) {
-                continue;
-            }
-            lines.add("[" + displayName + "] " + matcher.group(3));
         }
         return new MinecraftServerCommandOutput(String.join("\n", commands), lines, false);
     }

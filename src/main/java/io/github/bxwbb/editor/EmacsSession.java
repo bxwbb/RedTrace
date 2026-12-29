@@ -137,7 +137,6 @@ public final class EmacsSession {
     private boolean completionListShown;
     private final BreakpointRegistry breakpoints;
     private final MinecraftContext gameContext = new MinecraftContext();
-    private final Map<UUID, String> inferredServerEntityTypes = new ConcurrentHashMap<>();
     private Path currentContextFile;
     private final List<String> findFileHistory = new ArrayList<>();
     private int findFileHistoryIndex = -1;
@@ -1433,7 +1432,6 @@ public final class EmacsSession {
         Path applicationDir = EditorLocalization.applicationDirectory();
         try {
             clearMinecraftPlayerEvents();
-            inferredServerEntityTypes.clear();
             // 手动服务端同样在首次就绪时冻结；之后即使复用它的模拟结束也保持冻结。
             lifecycle.setReadyCommands(List.of(DEBUG_SERVER_READY_COMMAND));
             lifecycle.setReadyOutputListener(ignored -> { });
@@ -1471,7 +1469,6 @@ public final class EmacsSession {
         MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
             clearMinecraftPlayerEvents();
-            inferredServerEntityTypes.clear();
             if (canReuseManualMinecraftServer(lifecycle)) {
                 prepareManualMinecraftServerForUse(lifecycle, readyListener);
                 return;
@@ -1610,21 +1607,16 @@ public final class EmacsSession {
     }
 
     private int updateGameContextEntitiesFromServer(MinecraftServerCommandOutput output) {
-        Map<UUID, String> displayNames = new HashMap<>();
-        List<NbtCompound> entities = parseGameContextEntities(output, displayNames);
-        MinecraftEntityTypeProbe.fillMissingTypes(serverLifecycle, entities, displayNames,
-                inferredServerEntityTypes);
+        List<NbtCompound> entities = parseGameContextEntities(output);
         gameContext.entities(entities);
         return entities.size();
     }
 
     /**
-     * 把 `data get entity` 与玩家 UUID 查询结果解析为上下文实体列表，并补回玩家类型。
-     * 同时把每条 `data get entity` 反馈中实体显示名的前缀按 UUID 收集到
-     * {@code displayNames}，供服务端类型验证使用。
+     * 把 `data get entity` 与玩家 UUID 查询结果解析为上下文实体列表，并补回玩家类型；
+     * 返回的 NBT 中已有的 {@code id} 原样保留。
      */
-    private static List<NbtCompound> parseGameContextEntities(
-            MinecraftServerCommandOutput output, Map<UUID, String> displayNames) {
+    private static List<NbtCompound> parseGameContextEntities(MinecraftServerCommandOutput output) {
         List<NbtCompound> entities = new ArrayList<>();
         Set<UUID> playerUuids = new HashSet<>();
         if (output != null) {
@@ -1633,16 +1625,11 @@ public final class EmacsSession {
                 if (marker < 0) {
                     continue;
                 }
-                String displayName = line.substring(0, marker).strip();
                 String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
                 try {
                     NbtTag parsed = SnbtParser.parse(snbt);
                     if (parsed instanceof NbtCompound entity) {
                         entities.add(entity);
-                        UUID entityUuid = uuidOfEntity(entity);
-                        if (entityUuid != null && !displayName.isEmpty()) {
-                            displayNames.put(entityUuid, displayName);
-                        }
                     } else if (parsed instanceof NbtArray array) {
                         UUID playerUuid = uuidFromUuidArray(array);
                         if (playerUuid != null) {
@@ -1974,7 +1961,7 @@ public final class EmacsSession {
         return trackedObjectives;
     }
 
-    /** 读取服务端实体列表；缺少 id 时补玩家类型和经过服务端验证的实体类型。 */
+    /** 读取服务端实体列表；缺少 id 时按 UUID 补回玩家类型。 */
     private List<NbtCompound> fetchServerEntities(MinecraftServerLifecycle lifecycle)
             throws IOException {
         MinecraftServerCommandOutput entitiesOutput =
@@ -1989,11 +1976,7 @@ public final class EmacsSession {
             entitiesOutput = new MinecraftServerCommandOutput(MINECRAFT_ENTITY_QUERY_COMMAND,
                     combinedLines, false);
         }
-        Map<UUID, String> displayNames = new HashMap<>();
-        List<NbtCompound> entities = parseGameContextEntities(entitiesOutput, displayNames);
-        MinecraftEntityTypeProbe.fillMissingTypes(lifecycle, entities, displayNames,
-                inferredServerEntityTypes);
-        return entities;
+        return parseGameContextEntities(entitiesOutput);
     }
 
     /** 在服务端串行读取实体、玩家类型和分数，不直接修改当前游戏上下文，便于手动刷新在后台执行。 */

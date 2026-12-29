@@ -338,35 +338,43 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
-    void startupAndEntityRefreshInferMissingEntityTypeFromSayDisplayName() throws Exception {
+    void startupAndEntityRefreshUseEntityDataIdsWithoutSayTypeProbe() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
-        UUID arrowUuid = new UUID((13L << 32) | 14L, (15L << 32) | 16L);
         server.readyOutputLines = List.of(entityLine("Arrow",
-                "{Pos:[0.0d,64.0d,0.0d],UUID:[I;13,14,15,16]}"));
-        server.probeDisplayNamesByUuid.put(arrowUuid, "Arrow");
-        server.probeTypesByUuid.put(arrowUuid, "minecraft:arrow");
+                "{id:\"minecraft:arrow\",Pos:[0.0d,64.0d,0.0d],UUID:[I;13,14,15,16]}"));
         session = session(write("entity-type.mcfunction", "say first\n"), server);
 
         startDebugAndPauseAtFirstBreakpoint();
         assertEquals(List.of("minecraft:arrow"), entityIds(session.gameContextSnapshot()));
-        assertTrue(server.chatExecutedCommands.stream().anyMatch(command ->
-                        command.startsWith("execute as " + arrowUuid
-                                + " if entity @s[type=minecraft:arrow] run say rttype")),
-                "启动快照应验证缺少 id 的实体类型：" + server.chatExecutedCommands);
+        assertTrue(server.chatExecutedCommands.isEmpty(),
+                "启动快照应直接使用 data get 返回的 id，不应发送 say 类型探测：" + server.chatExecutedCommands);
 
-        UUID pigUuid = new UUID((5L << 32) | 6L, (7L << 32) | 8L);
         server.executeOutputLinesByCommand.put(ENTITY_QUERY, List.of(entityLine("Pig",
-                "{Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}")));
-        server.executeOutputLinesByCommand.put(PLAYER_UUID_QUERY, List.of());
-        server.probeDisplayNamesByUuid.put(pigUuid, "Pig");
-        server.probeTypesByUuid.put(pigUuid, "minecraft:pig");
+                "{id:\"minecraft:pig\",Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}")));
         invokeExtendedCommand("mts -ue");
         pumpUntil(() -> session.message()
                 .equals("Refreshed 1 Minecraft entities (including players)"));
         assertEquals(List.of("minecraft:pig"), entityIds(session.gameContextSnapshot()));
-        assertEquals(2, server.chatExecutedCommands.size(),
-                "刷新实体时应为新的缺少 id 的实体补做一次类型探测");
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertTrue(server.chatExecutedCommands.isEmpty(),
+                "刷新实体不应发送 say 类型探测：" + server.chatExecutedCommands);
+
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY_WITHOUT_ID)));
+        server.executeOutputLinesByCommand.put(PLAYER_UUID_QUERY, List.of());
+        invokeExtendedCommand("mts -ue");
+        pumpUntil(() -> server.executedCommands.contains(PLAYER_UUID_QUERY)
+                && session.message()
+                .equals("Refreshed 1 Minecraft entities (including players)"));
+        GameContext withoutId = session.gameContextSnapshot();
+        assertEquals(1, withoutId.entities().size());
+        assertNull(withoutId.entities().getFirst().get("id"),
+                "缺少 id 的实体保持原样，不应再通过显示名或 say 推测类型");
+        assertEquals(List.of(ENTITY_QUERY, ENTITY_QUERY, PLAYER_UUID_QUERY),
+                server.executedCommands);
+        assertTrue(server.chatExecutedCommands.isEmpty(),
+                "缺少 id 的实体刷新也不应调用 say：" + server.chatExecutedCommands);
     }
 
     @Test
