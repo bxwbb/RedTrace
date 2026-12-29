@@ -233,7 +233,7 @@ public final class CommandInvocationPredictor {
                 boolean at = part.KW_AS() == null;
                 String raw = part.targetSelector().getText();
                 List<TargetSelector.Target> targets = selectTargets(raw, entities, source,
-                        entityTypeTagResolver);
+                        entityTypeTagResolver, scoreboard);
                 if (targets.isEmpty()) {
                     if (at) {
                         out.add(ExecuteTrace.leaf("at 子命令：" + raw + "，匹配 0 个实体"));
@@ -287,7 +287,7 @@ public final class CommandInvocationPredictor {
                 } else {
                     String raw = part.targetSelector().getText();
                     List<TargetSelector.Target> targets = selectTargets(raw, entities, source,
-                            entityTypeTagResolver);
+                            entityTypeTagResolver, scoreboard);
                     if (targets.isEmpty()) {
                         out.add(ExecuteTrace.leaf(
                                 "positioned as 子命令：" + raw + "，匹配 0 个实体"));
@@ -347,12 +347,13 @@ public final class CommandInvocationPredictor {
 
     private static List<TargetSelector.Target> selectTargets(String raw, List<NbtCompound> entities,
                                                               TargetSelector.Source source,
-                                                              Function<String, List<String>> entityTypeTagResolver) {
+                                                              Function<String, List<String>> entityTypeTagResolver,
+                                                              Scoreboard scoreboard) {
         List<NbtCompound> entityList = entities == null ? List.of() : entities;
         TargetSelector.Source origin = source == null ? TargetSelector.Source.ORIGIN : source;
         Function<String, List<String>> resolver = entityTypeTagResolver == null
                 ? tag -> List.of() : entityTypeTagResolver;
-        return TargetSelector.select(raw, entityList, origin, resolver);
+        return TargetSelector.select(raw, entityList, origin, resolver, scoreboard);
     }
 
     private static String callerUuid(TargetSelector.Target target) {
@@ -403,7 +404,7 @@ public final class CommandInvocationPredictor {
         } else if (condition.KW_ENTITY() != null) {
             String raw = condition.targetSelector().getText();
             details.add(ExecuteTrace.leaf("实体选择器：" + raw));
-            int count = selectTargets(raw, entities, source, entityTypeTagResolver).size();
+            int count = selectTargets(raw, entities, source, entityTypeTagResolver, scoreboard).size();
             details.add(ExecuteTrace.leaf("匹配结果：result=" + count));
         } else if (condition.KW_BLOCK() != null) {
             int[] position = resolveBlockPosition(condition.position(), source);
@@ -465,7 +466,7 @@ public final class CommandInvocationPredictor {
         }
         if (condition.KW_ENTITY() != null) {
             return !selectTargets(condition.targetSelector().getText(), entities, source,
-                    entityTypeTagResolver).isEmpty();
+                    entityTypeTagResolver, scoreboard).isEmpty();
         }
         if (condition.KW_SCORE() != null) {
             var holders = condition.scoreHolder();
@@ -473,14 +474,14 @@ public final class CommandInvocationPredictor {
             String objective = objectives.get(0).getText();
             if (scoreboard == null || !scoreboard.hasObjective(objective)) return false;
             String holder = resolveScoreConditionHolder(holders.get(0), entities, source,
-                    entityTypeTagResolver);
+                    entityTypeTagResolver, scoreboard);
             Integer left = holder == null ? null : scoreboard.get(holder, objective);
             if (left == null) return false;
             if (condition.scoreComparator() != null) {
                 String sourceObjective = objectives.get(1).getText();
                 if (!scoreboard.hasObjective(sourceObjective)) return false;
                 String sourceHolder = resolveScoreConditionHolder(holders.get(1), entities, source,
-                        entityTypeTagResolver);
+                        entityTypeTagResolver, scoreboard);
                 Integer right = sourceHolder == null ? null
                         : scoreboard.get(sourceHolder, sourceObjective);
                 if (right == null) return false;
@@ -510,7 +511,8 @@ public final class CommandInvocationPredictor {
     private static String resolveScoreConditionHolder(McFunctionParser.ScoreHolderContext holder,
                                                       List<NbtCompound> entities,
                                                       TargetSelector.Source source,
-                                                      Function<String, List<String>> entityTypeTagResolver) {
+                                                      Function<String, List<String>> entityTypeTagResolver,
+                                                      Scoreboard scoreboard) {
         String raw = holder.getText();
         if (holder.STRING() != null) {
             raw = NbtStrings.unquote(raw);
@@ -522,7 +524,7 @@ public final class CommandInvocationPredictor {
             throw new CommandExecutionException("execute score 的目标选择器必须最多选中一个实体：" + raw);
         }
         List<TargetSelector.Target> selected = selectTargets(raw, entities, source,
-                entityTypeTagResolver);
+                entityTypeTagResolver, scoreboard);
         if (selected.isEmpty()) return null;
         if (selected.size() != 1) {
             throw new CommandExecutionException("execute score 的目标选择器必须恰好选中一个实体：" + raw);

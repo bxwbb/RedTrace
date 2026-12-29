@@ -1285,6 +1285,8 @@ final class McFunctionHighlighter {
             Arrays.fill(styles, keyStart, keyEnd, SELECTOR_KEY);
             boolean typeKey = keyEnd - keyStart == 4
                     && line.regionMatches(true, keyStart, "type", 0, 4);
+            boolean scoresKey = keyEnd - keyStart == 6
+                    && line.regionMatches(true, keyStart, "scores", 0, 6);
             int valueStart = skipSpaces(line, equals + 1);
             int valueEnd = scanSelectorValueEnd(line, valueStart, limit);
             int trimmedEnd = valueEnd;
@@ -1293,14 +1295,18 @@ final class McFunctionHighlighter {
                 trimmedEnd--;
             }
             if (trimmedEnd > valueStart) {
-                Arrays.fill(styles, valueStart, trimmedEnd, SELECTOR_VALUE);
-                if (typeKey) {
-                    int tagStart = valueStart;
-                    if (line.charAt(tagStart) == '!') tagStart++;
-                    Matcher tagMatcher = SELECTOR_TYPE_TAG_VALUE.matcher(line);
-                    tagMatcher.region(tagStart, trimmedEnd);
-                    if (tagMatcher.lookingAt() && tagMatcher.end() == trimmedEnd) {
-                        Arrays.fill(styles, tagStart, trimmedEnd, FUNCTION_NAME);
+                if (scoresKey && line.charAt(valueStart) == '{') {
+                    highlightScoresSelectorValue(line, styles, valueStart, trimmedEnd);
+                } else {
+                    Arrays.fill(styles, valueStart, trimmedEnd, SELECTOR_VALUE);
+                    if (typeKey) {
+                        int tagStart = valueStart;
+                        if (line.charAt(tagStart) == '!') tagStart++;
+                        Matcher tagMatcher = SELECTOR_TYPE_TAG_VALUE.matcher(line);
+                        tagMatcher.region(tagStart, trimmedEnd);
+                        if (tagMatcher.lookingAt() && tagMatcher.end() == trimmedEnd) {
+                            Arrays.fill(styles, tagStart, trimmedEnd, FUNCTION_NAME);
+                        }
                     }
                 }
             }
@@ -1346,6 +1352,48 @@ final class McFunctionHighlighter {
             index++;
         }
         return index;
+    }
+
+    /** 选择器 scores={objective=range,...}：记分项亮天蓝，整数范围为桃色。 */
+    private static void highlightScoresSelectorValue(String line, int[] styles, int start, int end) {
+        Arrays.fill(styles, start, end, PLAIN);
+        if (start >= end || line.charAt(start) != '{' || line.charAt(end - 1) != '}') return;
+        int index = start + 1;
+        int limit = end - 1;
+        while (index < limit) {
+            while (index < limit && (Character.isWhitespace(line.charAt(index))
+                    || line.charAt(index) == ',')) {
+                index++;
+            }
+            int objectiveStart = index;
+            while (index < limit && line.charAt(index) != '='
+                    && line.charAt(index) != ',' && !Character.isWhitespace(line.charAt(index))) {
+                index++;
+            }
+            int objectiveEnd = index;
+            index = skipSpaces(line, index);
+            if (objectiveEnd == objectiveStart || index >= limit || line.charAt(index) != '=') {
+                while (index < limit && line.charAt(index) != ',') index++;
+                continue;
+            }
+            Arrays.fill(styles, objectiveStart, objectiveEnd, OBJECTIVE);
+            int rangeStart = skipSpaces(line, index + 1);
+            int rangeEnd = rangeStart;
+            while (rangeEnd < limit && line.charAt(rangeEnd) != ',') rangeEnd++;
+            int trimmedEnd = rangeEnd;
+            while (trimmedEnd > rangeStart
+                    && Character.isWhitespace(line.charAt(trimmedEnd - 1))) {
+                trimmedEnd--;
+            }
+            if (trimmedEnd > rangeStart) {
+                String range = line.substring(rangeStart, trimmedEnd);
+                if (RANGE_PATTERN.matcher(range).matches()
+                        || NUMBER_PATTERN.matcher(range).matches()) {
+                    Arrays.fill(styles, rangeStart, trimmedEnd, NUMBER);
+                }
+            }
+            index = rangeEnd;
+        }
     }
 
     /** 识别 $(key) 宏占位符；格式不合法时返回 start。 */

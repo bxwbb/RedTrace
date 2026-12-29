@@ -22,8 +22,8 @@ import java.util.function.Function;
  * 目标选择器（当前实体数据的纯数据子集）。
  *
  * <p>支持 @e、@a、@p、@r、@s；支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、
- * gamemode、limit、sort。
- * 标签、队伍、分数、名称、谓词、旋转等参数暂不实现并明确拒绝。</p>
+ * gamemode、scores、limit、sort。
+ * 队伍、名称、谓词、旋转等参数暂不实现并明确拒绝。</p>
  */
 public final class TargetSelector {
     public enum Variable {
@@ -147,8 +147,19 @@ public final class TargetSelector {
 
     public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
                                       Function<String, List<String>> entityTypeTagResolver) {
+        return select(raw, entities, source, entityTypeTagResolver, null);
+    }
+
+    public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
+                                      Scoreboard scoreboard) {
+        return select(raw, entities, source, tag -> List.of(), scoreboard);
+    }
+
+    public static List<Target> select(String raw, List<NbtCompound> entities, Source source,
+                                      Function<String, List<String>> entityTypeTagResolver,
+                                      Scoreboard scoreboard) {
         Parsed parsed = parse(raw);
-        return parsed.select(entities, source, entityTypeTagResolver);
+        return parsed.select(entities, source, entityTypeTagResolver, scoreboard);
     }
 
     public static Parsed parse(String raw) {
@@ -232,6 +243,14 @@ public final class TargetSelector {
                     };
                     parsed.gameModeFilters.add(new GameModeFilter(mode, negated));
                 }
+                case "scores" -> {
+                    if (parsed.scoresOptionSeen) {
+                        throw new CommandExecutionException(
+                                "目标选择器的 scores 参数只能出现一次，多个记分项请写在同一个 {…} 中");
+                    }
+                    parsed.scoresOptionSeen = true;
+                    parseScoreFilters(value, parsed.scoreFilters);
+                }
                 case "limit" -> {
                     int limit;
                     try {
@@ -251,7 +270,7 @@ public final class TargetSelector {
                 };
                 default -> throw new CommandExecutionException(
                         "目标选择器参数尚未实现：" + key
-                                + "（当前支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、gamemode、limit、sort）");
+                                + "（当前支持 distance、x/y/z、dx/dy/dz、type、tag、nbt、gamemode、scores、limit、sort）");
             }
         }
         return parsed;
@@ -270,6 +289,8 @@ public final class TargetSelector {
         final List<TagFilter> tagFilters = new ArrayList<>();
         final List<NbtFilter> nbtFilters = new ArrayList<>();
         final List<GameModeFilter> gameModeFilters = new ArrayList<>();
+        final List<ScoreFilter> scoreFilters = new ArrayList<>();
+        boolean scoresOptionSeen;
         Integer limit;
         SortOrder sort;
 
@@ -290,11 +311,17 @@ public final class TargetSelector {
         }
 
         public List<Target> select(List<NbtCompound> entities, Source source) {
-            return select(entities, source, tag -> List.of());
+            return select(entities, source, tag -> List.of(), null);
         }
 
         public List<Target> select(List<NbtCompound> entities, Source source,
                                    Function<String, List<String>> entityTypeTagResolver) {
+            return select(entities, source, entityTypeTagResolver, null);
+        }
+
+        public List<Target> select(List<NbtCompound> entities, Source source,
+                                   Function<String, List<String>> entityTypeTagResolver,
+                                   Scoreboard scoreboard) {
             double originX = source.x();
             double originY = source.y();
             double originZ = source.z();
@@ -376,6 +403,21 @@ public final class TargetSelector {
                     }
                     if (!accepted) continue;
                 }
+                if (!scoreFilters.isEmpty()) {
+                    if (scoreboard == null) {
+                        throw new CommandExecutionException(
+                                "目标选择器的 scores 参数需要计分板上下文");
+                    }
+                    String holder = FunctionSimulator.scoreHolderKey(target);
+                    for (ScoreFilter filter : scoreFilters) {
+                        Integer value = scoreboard.get(holder, filter.objective());
+                        if (value == null || !filter.matches(value)) {
+                            accepted = false;
+                            break;
+                        }
+                    }
+                    if (!accepted) continue;
+                }
                 result.add(target);
             }
             SortOrder order = sort != null ? sort : switch (variable) {
@@ -412,6 +454,12 @@ public final class TargetSelector {
     private record GameModeFilter(int mode, boolean negated) {
     }
 
+    private record ScoreFilter(String objective, int min, int max) {
+        boolean matches(int value) {
+            return value >= min && value <= max;
+        }
+    }
+
     /** 玩家 NBT 的 playerGameType：0 生存、1 创造、2 冒险、3 旁观；缺失按生存处理。 */
     private static int playerGameMode(NbtCompound entity) {
         NbtTag tag = entity.get("playerGameType");
@@ -419,6 +467,68 @@ public final class TargetSelector {
         if (!(tag instanceof NbtScalar scalar) || tag instanceof NbtString) return -1;
         long value = scalar.asLong();
         return value >= 0 && value <= 3 ? (int) value : -1;
+    }
+
+    private static void parseScoreFilters(String raw, List<ScoreFilter> filters) {
+        String value = raw.trim();
+        if (!value.startsWith("{") || !value.endsWith("}")
+                || matchingClose(value, 0, '{', '}') != value.length() - 1) {
+            throw new CommandExecutionException("scores 参数需要 {...} 记分项范围列表：" + value);
+        }
+        String body = value.substring(1, value.length() - 1).trim();
+        if (body.isEmpty()) {
+            return;
+        }
+        for (String piece : splitTopLevel(body)) {
+            String item = piece.trim();
+            if (item.isEmpty()) {
+                throw new CommandExecutionException("scores 的记分项条目不能为空：" + value);
+            }
+            int equals = item.indexOf('=');
+            if (equals <= 0) {
+                throw new CommandExecutionException("scores 的记分项条目必须是 <objective>=<range>：" + item);
+            }
+            String objective = item.substring(0, equals).trim();
+            String range = item.substring(equals + 1).trim();
+            if (!objective.matches("[-+._A-Za-z0-9]+")) {
+                throw new CommandExecutionException(
+                        "scores 的记分项名称只能包含 -、+、.、_、A-Z、a-z、0-9：" + objective);
+            }
+            int[] bounds = parseScoreSelectorRange(range);
+            filters.add(new ScoreFilter(objective, bounds[0], bounds[1]));
+        }
+    }
+
+    private static int[] parseScoreSelectorRange(String raw) {
+        String value = raw.trim();
+        if (value.startsWith("!")) {
+            throw new CommandExecutionException(
+                    "scores 的分数范围不支持取反（! 仅适用于基岩版）：" + raw);
+        }
+        if (value.contains("..")) {
+            int separator = value.indexOf("..");
+            String left = value.substring(0, separator).trim();
+            String right = value.substring(separator + 2).trim();
+            int min = left.isEmpty() ? Integer.MIN_VALUE : parseScoreSelectorBound(left, raw);
+            int max = right.isEmpty() ? Integer.MAX_VALUE : parseScoreSelectorBound(right, raw);
+            if (min > max) {
+                throw new CommandExecutionException("scores 范围最小值不能大于最大值：" + raw);
+            }
+            return new int[]{min, max};
+        }
+        int exact = parseScoreSelectorBound(value, raw);
+        return new int[]{exact, exact};
+    }
+
+    private static int parseScoreSelectorBound(String bound, String fullRange) {
+        if (!bound.matches("[+-]?[0-9]+")) {
+            throw new CommandExecutionException("scores 范围必须是 32 位整数或整数范围：" + fullRange);
+        }
+        try {
+            return Integer.parseInt(bound);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("scores 范围超出 32 位整数范围：" + fullRange);
+        }
     }
 
     private static Range parseRange(String raw) {

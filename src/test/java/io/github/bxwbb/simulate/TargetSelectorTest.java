@@ -139,6 +139,92 @@ class TargetSelectorTest {
     }
 
     @Test
+    void selectorScoresFiltersObjectivesRangesRepeatedConditionsAndMissingScores() throws IOException {
+        List<NbtCompound> entities = entities();
+        TargetSelector.Source origin = TargetSelector.Source.ORIGIN;
+        List<TargetSelector.Target> all = TargetSelector.select("@e", entities, origin);
+        Scoreboard board = new Scoreboard();
+        board.addObjective("foo", "dummy");
+        board.addObjective("bar", "dummy");
+        String pigKey = FunctionSimulator.scoreHolderKey(all.get(0));
+        String cowKey = FunctionSimulator.scoreHolderKey(all.get(1));
+        String aliceKey = FunctionSimulator.scoreHolderKey(all.get(2));
+        String bobKey = FunctionSimulator.scoreHolderKey(all.get(3));
+        board.set(pigKey, "foo", 10);
+        board.set(pigKey, "bar", 3);
+        board.set(cowKey, "foo", 5);
+        board.set(aliceKey, "foo", 10);
+        board.set(aliceKey, "bar", 10);
+        board.set(bobKey, "foo", 15);
+
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select(
+                "@e[scores={foo=10}]", entities, origin, board)));
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select(
+                "@e[scores={foo=10..12}]", entities, origin, board)));
+        assertEquals(List.of(0, 1, 2, 3), indexes(TargetSelector.select(
+                "@e[scores={foo=5..}]", entities, origin, board)));
+        assertEquals(List.of(1), indexes(TargetSelector.select(
+                "@e[scores={foo=..5}]", entities, origin, board)));
+        assertEquals(List.of(0), indexes(TargetSelector.select(
+                "@e[scores={foo=10,bar=1..5}]", entities, origin, board)),
+                "同一个 scores 中的不同记分项必须同时满足");
+        assertEquals(List.of(0, 2), indexes(TargetSelector.select(
+                "@e[scores={bar=..15}]", entities, origin, board)),
+                "没有该记分项分数的实体不应匹配");
+        assertTrue(TargetSelector.select(
+                "@e[scores={bar=0}]", entities, origin, board).isEmpty(),
+                "没有分数不能按 0 分处理");
+        assertTrue(TargetSelector.select(
+                "@e[scores={foo=10,foo=5}]", entities, origin, board).isEmpty(),
+                "同一 scores 内重复的记分项条件必须全部满足");
+        assertEquals(List.of(0, 1, 2, 3), indexes(TargetSelector.select(
+                "@e[scores={}]", entities, origin, board)), "空 scores 不额外过滤");
+        assertTrue(TargetSelector.select(
+                "@e[scores={missing=1}]", entities, origin, board).isEmpty(),
+                "不存在的记分项不会报错，只是没有实体匹配");
+
+        assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@e[scores={foo=10},scores={bar=3}]"));
+        assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@e[scores={foo=8..3}]"));
+        assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@e[scores={foo=!10}]"));
+        assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@e[scores={foo=2147483648}]"));
+        assertThrows(CommandExecutionException.class,
+                () -> TargetSelector.parse("@e[scores={bad:name=1}]"));
+
+        MinecraftContext context = new MinecraftContext();
+        context.entities(entities);
+        Scoreboard contextBoard = context.scoreboard();
+        contextBoard.addObjective("foo", "dummy");
+        contextBoard.addObjective("bar", "dummy");
+        contextBoard.set(pigKey, "foo", 10);
+        contextBoard.set(pigKey, "bar", 3);
+        contextBoard.set(aliceKey, "foo", 10);
+        contextBoard.set(aliceKey, "bar", 10);
+        Run run = run(context, """
+                execute as @e[scores={foo=10,bar=1..5}] run say selected
+                execute if entity @e[scores={foo=10}] run say found
+                execute if score @e[scores={foo=10,bar=1..5},limit=1] foo matches 10 run say score-filtered
+                data get entity @e[scores={foo=10},limit=1] UUID
+                """);
+        assertEquals(List.of("selected", "found", "score-filtered"), run.recorder().says,
+                run.recorder().errors.toString());
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(
+                "execute as @e[scores={foo=10}] run function demo:foo",
+                context.storage(), context.scoreboard(), context.entities(), origin,
+                tag -> List.of(), List.of(), tag -> List.of()),
+                "步进预判也必须使用 scores 过滤");
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(
+                "execute as @e[scores={foo=99}] run function demo:foo",
+                context.storage(), context.scoreboard(), context.entities(), origin,
+                tag -> List.of(), List.of(), tag -> List.of()));
+    }
+
+    @Test
     void gamemodeFiltersPlayersWithRepeatedPositiveAndNegativeConditions() throws IOException {
         List<NbtCompound> entities = List.of(
                 entity("{id:\"minecraft:player\",playerGameType:0,Pos:[0.0d,0.0d,0.0d]}"),

@@ -31,6 +31,31 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsSelectorScoresObjectivesAndRanges() {
+        String line = "execute as @e[type=pig,scores={myscore=10,bar=1..5,"
+                + "negative=-5..-1,baz=..15,qux=5..}] run say ok";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "as", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(styles, line, "scores", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "myscore", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "10", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "bar", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "1..5", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "negative", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "-5..-1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "baz", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "..15", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "qux", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "5..", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+    }
+
+    @Test
     void highlightsBlockTestSubcommandCoordinatesAndPredicate() {
         String line = "execute unless block ~ ~1.5 ~-2 minecraft:oak_log"
                 + "[axis=y,waterlogged=true]{Stage:0b} run say no";

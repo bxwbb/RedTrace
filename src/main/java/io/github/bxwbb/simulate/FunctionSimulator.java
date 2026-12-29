@@ -807,7 +807,8 @@ public final class FunctionSimulator {
 
     /** 解析并求值当前来源下的目标选择器。 */
     private List<TargetSelector.Target> selectTargets(String raw, CommandCall call) {
-        return TargetSelector.select(raw, context.entityData(), source, this::resolveEntityTypeTag);
+        return TargetSelector.select(raw, context.entityData(), source,
+                this::resolveEntityTypeTag, context.scoreboard());
     }
 
     /** 从数据包 tags/entity_type 读取实体类型标签并展开嵌套标签，结果按实体类型 ID 去重。 */
@@ -1994,7 +1995,7 @@ public final class FunctionSimulator {
         String raw = target.getText();
         if (TargetSelector.isSelector(raw)) {
             List<TargetSelector.Target> targets = TargetSelector.select(raw, context.entityData(), source,
-                    this::resolveEntityTypeTag);
+                    this::resolveEntityTypeTag, context.scoreboard());
             if (targets.isEmpty()) {
                 throw new CommandExecutionException("没有找到实体：" + raw);
             }
