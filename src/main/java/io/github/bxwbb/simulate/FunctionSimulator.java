@@ -61,6 +61,7 @@ public final class FunctionSimulator {
     private static final String SERVER_ENTITY_NOT_FOUND = "no entity was found";
     private static final String SERVER_NO_TAGS_ELEMENTS = "found no elements matching tags";
     private static final Pattern OBJECTIVE_NAME_PATTERN = Pattern.compile("[-+._A-Za-z0-9]+");
+    private static final int MACRO_PARSE_CACHE_LIMIT = 512;
     private static final Pattern STATS_CRITERIA_PATTERN = Pattern.compile(
             "[A-Za-z0-9_+-]+(?:\\.[A-Za-z0-9_+-]+)+:[A-Za-z0-9_./-]+");
     private static final Pattern TEAM_CRITERIA_PATTERN = Pattern.compile(
@@ -91,6 +92,18 @@ public final class FunctionSimulator {
     private final Map<String, List<String>> entityTypeTagCache = new HashMap<>();
     private final Map<String, List<String>> blockTagCache = new HashMap<>();
     private final Map<String, List<String>> itemTagCache = new HashMap<>();
+    /** 非宏函数按函数 id + 原文缓存解析结果；同一个模拟器内重复调用不再重新解析。 */
+    private final Map<LoadedFunction, ParsedFunction> parsedFunctions = new HashMap<>();
+    /** 宏函数解析结果取决于展开后的文本，按函数内容 + 宏参数缓存，并限制条目数避免无限增长。 */
+    private final Map<MacroParseKey, ParsedFunction> parsedMacroFunctions =
+            new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<MacroParseKey, ParsedFunction> eldest) {
+                    return size() > MACRO_PARSE_CACHE_LIMIT;
+                }
+            };
+    private record MacroParseKey(LoadedFunction function, String arguments) {
+    }
     private long randomDefaultSeed;
     private boolean randomDefaultIncludeWorldSeed = true;
     private boolean randomDefaultIncludeSequenceId = true;
@@ -216,14 +229,27 @@ public final class FunctionSimulator {
         }
     }
 
-    private ParsedFunction prepare(LoadedFunction function, NbtCompound macroArguments) {
+    /** 包内可见以便测试直接验证解析结果复用；外部调用仍通过 run/runFunctionTag。 */
+    ParsedFunction prepare(LoadedFunction function, NbtCompound macroArguments) {
         String content = function.content();
         if (!hasMacroLines(content)) {
             // 非宏函数即使被传入了参数复合标签也直接忽略参数。
-            return FunctionParser.parse(function.id(), content, options.skipUnparsableLines());
+            ParsedFunction cached = parsedFunctions.get(function);
+            if (cached != null) {
+                return cached;
+            }
+            ParsedFunction parsed = FunctionParser.parse(
+                    function.id(), content, options.skipUnparsableLines());
+            parsedFunctions.put(function, parsed);
+            return parsed;
         }
         if (macroArguments == null) {
             throw new CommandExecutionException("宏函数 " + function.id() + " 必须提供参数复合标签");
+        }
+        MacroParseKey cacheKey = new MacroParseKey(function, macroArguments.toSnbt());
+        ParsedFunction cached = parsedMacroFunctions.get(cacheKey);
+        if (cached != null) {
+            return cached;
         }
         StringBuilder expanded = new StringBuilder(content.length());
         for (String line : content.split("(?<=\\n)", -1)) {
@@ -263,7 +289,10 @@ public final class FunctionSimulator {
             }
             expanded.append(replaced).append(lineEnding);
         }
-        return FunctionParser.parse(function.id(), expanded.toString(), options.skipUnparsableLines());
+        ParsedFunction parsed = FunctionParser.parse(
+                function.id(), expanded.toString(), options.skipUnparsableLines());
+        parsedMacroFunctions.put(cacheKey, parsed);
+        return parsed;
     }
 
     private static boolean hasMacroLines(String content) {

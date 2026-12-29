@@ -300,7 +300,7 @@ System.out.println(output.text());   // The game is frozen
 - 在普通模式下打开一个已保存的 `.mcfunction` 文件，按 `M-x run` 启动当前数据包的持续运行；由该文件所在目录推断数据包根。`run` 是编辑器扩展命令，不是 `.mcfunction` 顶层指令，也不改变 `execute run` 语法。调试模式下会拒绝并提示先用 `C-c C-q` 退出调试。
 - 启动时先读取 `#minecraft:load` 并执行其内容一次；然后读取 `#minecraft:tick`，立即执行第一轮。之后每轮依次执行 `#minecraft:tick`、把内部 `gameTicks` 加 1、向可用服务端发送 `tick step 1`，本轮不足 50ms 时补足到 50ms，因此约 20 tick/秒。同一轮持续运行中的后续 tick 不会重新执行 load，只有停止后重新启动才会再次执行 load。
 - `#minecraft:load` 和 `#minecraft:tick` 使用现有函数标签解析（`data/minecraft/tags/function/load.json` / `tick.json`，兼容旧 `functions` 目录和嵌套标签、`required` 语义）；入口标签文件不存在时视为空列表，不阻止时钟继续推进。
-- 运行期间使用同一个模拟器实例，storage、记分板、团队、随机序列和函数缓存跨 tick 保留；每轮重置本次命令计数并重新从当前上下文的默认执行者开始。
+- 运行期间使用同一个模拟器实例，storage、记分板、团队、随机序列、函数文件缓存和解析结果跨 tick 保留；每轮重置本次命令计数并重新从当前上下文的默认执行者开始。非宏函数的解析结果按函数 ID + 原文复用，宏函数按函数内容 + 宏参数复用（最近 512 个参数组合），因此同一 tick 函数及其被调函数不会每个 tick 都重新执行 ANTLR 解析。
 - `*RedTrace Output*` 右侧只读报告会持续刷新：`Status` 显示 `waiting for Minecraft server` / `running` / `stopped` / `failed: ...`，`Time` 显示 `时:分:秒#刻`，`Ticks`、`Commands`、`Failed` 显示累计值。游戏时钟加 1 后，后续 tick 的输出时间戳和 `Time` 立即使用新值；每秒 20 刻，之后按正常分钟/小时进位（由现有 `SimulationTimestamp` 计算）。为避免长时间运行耗尽内存，报告只保留最近 2000 行输出，标题和统计仍持续更新。
 - 服务端行为沿用普通模式：若已有手动服务端（运行中或启动中）则复用它并确保冻结；否则在已安装服务端时自动启动临时服务端，执行冻结、gamerule 同步和实体快照后开始运行。每轮通过控制台发送 `tick step 1`（发送后不等待回显）。`C-c C-q` 停止后，自动启动的服务端会停止并清理运行文件，手动服务端保持运行和冻结；没有可用服务端或自动启动失败时回退到本地数据包运行，不发送 `tick step`，并在最终状态中附带回退原因。
 - 按 `C-c C-q` 请求停止：后台线程在当前轮结束后退出，报告状态变为 `stopped`，echo area 显示 `Datapack run stopped: ticks=N`；发生解析/执行上限/服务端步进等致命错误时停止并显示 `Datapack run failed: ...`，普通命令错误仍按模拟器语义记录并继续后续 tick。运行期间会拒绝编辑源文件、再次启动普通/调试模拟、进入调试、手动 `mts` 命令以及加载/保存游戏上下文；源文件光标移动和查看输出仍可使用。
@@ -1132,7 +1132,7 @@ NbtTag parsed = SnbtParser.parse("{hello:\"world\",n:3}");
 
 - `CommandResult` 的 `success()`、`result()`、`error()` 分别表示命令是否成功、整数结果和错误文本。`error() == null` 且 `success() == false` 表示 `execute` 条件不成立。
 - `SimulationListener` 的 `beforeCommand` / `afterCommand` 可用来做跟踪、断言或单步暂停；`NOOP` 是不收集任何事件的实现。
-- 同一个 `FunctionSimulator` 实例再次调用 `run()` 会重新从主文件执行并清零本次计数，但不会清空已有 `storage`；需要干净状态时创建新的 `MinecraftContext`。
+- 同一个 `FunctionSimulator` 实例再次调用 `run()` 会重新从主文件执行并清零本次计数，但不会清空已有 `storage`；需要干净状态时创建新的 `MinecraftContext`。函数解析结果在同一实例内缓存：非宏函数按函数 ID + 原文复用；宏函数按函数 ID + 原文 + 宏参数复用（最多保留 512 个参数组合）；函数内容变化时会重新解析。
 - 需要以数据包入口方式执行 load/tick 标签时可调用 `runFunctionTag("minecraft:load")` / `runFunctionTag("minecraft:tick")`：标签内每个目标函数按顶层入口（深度 0）执行，缺失的根标签视为空，每次调用清零本次命令计数但保留同一实例中的 storage、随机序列与函数缓存；`MinecraftContext.advanceGameTicks(n)` 推进 `gameTicks`，动态输出时钟随即反映新的 `时:分:秒#刻`。
 - 默认上限：函数调用深度 64（主文件深度为 0），总命令行数 100000（包括所有被调函数中的行）。可用 `new SimulationOptions(maxFunctionDepth, maxCommands)` 调整。超限抛出 `SimulationLimitException`，中止整次运行。
 - `SimulationOptions.skipUnparsableLines` 默认 `false`；设为 `true`（例如 `SimulationOptions.defaults().withSkipUnparsableLines(true)`）时，主函数、被调函数和宏展开后无法解析的物理行会被跳过，其余行继续执行并保留原始行号。
@@ -1172,6 +1172,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 缓存函数解析结果：`FunctionSimulator` 对非宏函数按函数 ID + 原文缓存 `ParsedFunction`，对宏函数按函数 ID + 原文 + 宏参数缓存展开后的解析结果（LRU 上限 512），函数内容变化时自动重新解析。`M-x run` 持续运行中同一个 tick 函数及其被调函数不再每个 tick 重复执行 ANTLR 解析；新增同函数复用、内容变化重新解析以及宏参数隔离/复用的回归测试。
 - 优化服务端计分板按需同步：新增 `ScoreboardSyncPlan`，由 `FunctionSimulator` 从当前已解析命令提取实际读取的“持有者 + 记分项”组合。显式玩家名/UUID 或顶层 `@s` 只查询对应持有者的相关记分项，不再刷新全部实体；选择器/`*` 或 `execute` 分支内 `@s` 只回退到相关记分项的全部实体持有者；文本组件、外部谓词和数值 provider 等无法拆分的读取继续整表回退。服务端返回分数时只写回请求的记分项，并只清除请求项的旧记录。更新调试/普通服务端按需同步测试及 `M-x run` 定向查询回归测试。
 - 改进客户端下载与真实服务端按需准备流程：`mts -j` 首次准备 Minecraft 客户端时，echo area 实时显示版本元数据解析、文件检查、下载百分比、已下载/总 MB、已完成/总文件数以及启动阶段；下载与启动完成后不再让进度覆盖最终结果。手动 `mts -s/-rs` 或调试启动遇到真实服务端未安装或未同意 EULA 时，不再只提示进入设置页，而是直接询问是否接受 EULA：同意后缺少 `server.jar` 时自动下载并在完成后自动继续原操作；已有服务端只补写 `eula.txt` 后继续；EULA 已同意时直接下载；拒绝 EULA、下载失败或 Java 不可用则取消操作并报告原因。新增进度回调/客户端进度 UI、EULA 确认/拒绝、自动下载续接、已有 EULA 直接下载和调试启动预检的回归测试。
 - 新增普通模式持续数据包运行命令 `M-x run`：从当前已保存 `.mcfunction` 推断数据包根，启动时执行一次 `#minecraft:load`，随后约每 50ms（20 tick/秒）执行 `#minecraft:tick`、内部 `gameTicks` 加一刻并向可用服务端发送 `tick step 1`；`C-c C-q` 停止。`*RedTrace Output*` 报告持续刷新 `Status`、`Time`（`时:分:秒#刻`，20 tick = 1 秒并正常进位）、`Ticks`、`Commands`、`Failed`，输出时间戳同步使用推进后的时钟；保留最近 2000 行输出。沿用普通服务端所有权：自动服务端在停止后停止并清理，手动服务端复用并保持冻结；没有服务端或启动失败时回退本地运行且不发送 `tick step`。缺少 `#minecraft:load` / `#minecraft:tick` 标签时按空列表处理；运行期间拒绝编辑、其他模拟、调试、手动 `mts` 和上下文加载/保存。新增 `FunctionSimulator.runFunctionTag`、`MinecraftContext.advanceGameTicks`、入口标签解析以及本地持续 tick、时钟/时间戳、自动/手动服务端、停止清理和启动失败回退的回归测试。
