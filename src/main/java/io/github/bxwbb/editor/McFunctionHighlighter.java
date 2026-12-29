@@ -280,6 +280,11 @@ final class McFunctionHighlighter {
                         continue;
                     }
                 }
+                if (word.equals("in") && inExecute && !afterRun) {
+                    Arrays.fill(styles, start, index, KEYWORD);
+                    index = highlightDimensionId(line, styles, index);
+                    continue;
+                }
                 if (COMMANDS.contains(word)) {
                     Arrays.fill(styles, start, index, COMMAND);
                     if (word.equals("gamerule")) {
@@ -457,6 +462,18 @@ final class McFunctionHighlighter {
         while (end < line.length() && !Character.isWhitespace(line.charAt(end))) {
             end++;
         }
+        return end;
+    }
+
+    /** `execute ... in <dimension>` 的维度 ID（可带命名空间）或宏参数 token。 */
+    private static int highlightDimensionId(String line, int[] styles, int afterKeyword) {
+        int start = skipSpaces(line, afterKeyword);
+        int end = scanEffectIdentifier(line, start);
+        if (end == start) {
+            return afterKeyword;
+        }
+        boolean macro = scanMacro(line, start) == end;
+        Arrays.fill(styles, start, end, macro ? MACRO : ENTITY_ID);
         return end;
     }
 

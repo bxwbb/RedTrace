@@ -47,6 +47,10 @@ class DimensionDefinitionsTest {
         assertEquals("minecraft:end", string(endGenerator, "settings"));
         assertEquals("minecraft:the_end",
                 string((NbtCompound) endGenerator.get("biome_source"), "type"));
+
+        assertEquals(1.0, dimensions.get(0).coordinateScale());
+        assertEquals(8.0, dimensions.get(1).coordinateScale());
+        assertEquals(1.0, dimensions.get(2).coordinateScale());
     }
 
     @Test
@@ -106,6 +110,41 @@ class DimensionDefinitionsTest {
                 () -> DimensionDefinitions.loadDatapack(pack));
 
         assertTrue(error.getMessage().contains("broken.json"), error.getMessage());
+    }
+
+    @Test
+    void loadsDatapackDimensionTypeCoordinateScalesAndResolvesExistingDimensions() throws IOException {
+        Path pack = tempDir.resolve("scale-pack");
+        Path data = pack.resolve("data");
+        writeDimension(data, "demo", "scaled", """
+                {"type":"demo:scaled_type","generator":{"type":"minecraft:debug"}}
+                """);
+        writeDimension(data, "demo", "nether_like", """
+                {"type":"minecraft:the_nether","generator":{"type":"minecraft:debug"}}
+                """);
+        Path typeDir = data.resolve("demo").resolve("dimension_type");
+        Files.createDirectories(typeDir);
+        Files.writeString(typeDir.resolve("scaled_type.json"),
+                "{\"coordinate_scale\":2.5}", StandardCharsets.UTF_8);
+
+        List<DimensionDefinition> loaded = DimensionDefinitions.loadDatapack(pack);
+        DimensionDefinition scaled = loaded.stream()
+                .filter(dimension -> dimension.id().equals("demo:scaled")).findFirst().orElseThrow();
+        DimensionDefinition netherLike = loaded.stream()
+                .filter(dimension -> dimension.id().equals("demo:nether_like")).findFirst().orElseThrow();
+        assertEquals(2.5, scaled.coordinateScale());
+        assertEquals(8.0, netherLike.coordinateScale());
+
+        DimensionDefinition existing = new DimensionDefinition("demo:existing_scaled",
+                (NbtCompound) SnbtParser.parse(
+                        "{type:\"demo:scaled_type\",generator:{type:\"minecraft:debug\"}}"));
+        assertEquals(1.0, existing.coordinateScale());
+        List<DimensionDefinition> merged = DimensionDefinitions.withDatapack(pack, List.of(existing));
+        assertEquals(2.5, DimensionDefinitions.findDimension(merged, "demo:existing_scaled")
+                .coordinateScale());
+        assertEquals(2.5, DimensionDefinitions.coordinateScaleOf(merged, "demo:scaled"));
+        assertEquals(8.0, DimensionDefinitions.coordinateScaleOf(merged, "the_nether"));
+        assertEquals(1.0, DimensionDefinitions.coordinateScaleOf(merged, "demo:missing"));
     }
 
     @Test

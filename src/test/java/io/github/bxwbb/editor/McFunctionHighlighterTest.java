@@ -206,6 +206,30 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsExecuteInDimensionArgument() {
+        String line = "execute in minecraft:the_nether positioned 8 64 -8"
+                + " run execute in the_end run say hi";
+        int[] styles = McFunctionHighlighter.highlight(line);
+
+        assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "in", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "minecraft:the_nether", 0, McFunctionHighlighter.ENTITY_ID);
+        assertStyle(styles, line, "positioned", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "8", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "64", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(styles, line, "-8", 0, McFunctionHighlighter.NUMBER);
+        int secondIn = line.indexOf("in", line.indexOf("run"));
+        assertStyle(styles, line, "in", secondIn, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "the_end", 0, McFunctionHighlighter.ENTITY_ID);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+
+        String macro = "execute in $(dim) run say hi";
+        int[] macroStyles = McFunctionHighlighter.highlight(macro);
+        assertStyle(macroStyles, macro, "in", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(macroStyles, macro, "$(dim)", 0, McFunctionHighlighter.MACRO);
+    }
+
+    @Test
     void highlightsTagCommandSelectorAndSubcommand() {
         String line = "tag @e[tag=farm,type=pig] add farm";
         int[] styles = McFunctionHighlighter.highlight(line);

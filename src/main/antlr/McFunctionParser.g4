@@ -171,6 +171,7 @@ execPart
     | KW_STORE ID KW_SCORE scoreHolder scoreObjective
     | KW_AS targetSelector
     | KW_AT targetSelector
+    | KW_IN dimensionId
     | KW_POSITIONED (position | KW_AS targetSelector)
     | COM_SUMMON entityType
     ;
@@ -205,6 +206,11 @@ entityTarget
 
 position
     : coordinate coordinate coordinate
+    ;
+
+// 维度 ID：resourceLocation 或省略 minecraft: 命名空间的路径。
+dimensionId
+    : name (COLON name)? ((SLASH | DOT) name)*
     ;
 
 coordinate
@@ -344,7 +350,7 @@ name
     | KW_PREDICATE | KW_FUNCTION | KW_WITH | KW_STORE | KW_TRUE | KW_FALSE
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
-    | KW_AS | KW_AT | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | COM_TEAM | COM_EFFECT | COM_SUMMON | HASH_HOLDER
+    | KW_AS | KW_AT | KW_IN | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | COM_TEAM | COM_EFFECT | COM_SUMMON | HASH_HOLDER
     ;
 
 // ==================== 资源位置 ====================

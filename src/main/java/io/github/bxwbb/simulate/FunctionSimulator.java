@@ -460,9 +460,9 @@ public final class FunctionSimulator {
     }
 
     /**
-     * 为 execute ... run 中的叶子命令补回当前执行上下文：执行者 UUID、at 提供的坐标实体 UUID，
-     * 以及在 at 之后由 positioned 覆盖时的最终绝对坐标。顶层普通命令与不在 execute 上下文中的
-     * 函数命令保持原样发送。
+     * 为 execute ... run 中的叶子命令补回当前执行上下文：执行者 UUID、at 提供的坐标实体 UUID、
+     * 非主世界执行维度，以及在 at 之后由 positioned 覆盖时的最终绝对坐标。顶层普通命令与不在
+     * execute 上下文中的函数命令保持原样发送。
      */
     private String mirroredServerCommand(String command) {
         if (executeContextDepth <= 0) {
@@ -477,6 +477,10 @@ public final class FunctionSimulator {
         String atTarget = entityTarget(executeAtEntityIndex, entities);
         if (atTarget != null) {
             prefix.append(" at ").append(atTarget);
+        }
+        String dimension = ReferencedBlock.normalizeDimension(source.dimension());
+        if (!ReferencedBlock.DEFAULT_DIMENSION.equals(dimension)) {
+            prefix.append(" in ").append(dimension);
         }
         boolean positioned = executePositionOverridden
                 || (executeAtEntityIndex >= 0 && atTarget == null);
@@ -500,7 +504,7 @@ public final class FunctionSimulator {
         return uuid == null ? null : uuid.toString();
     }
 
-    private static String coordinateText(double value) {
+    static String coordinateText(double value) {
         if (!Double.isFinite(value)) {
             return Double.toString(value);
         }
@@ -3508,6 +3512,20 @@ public final class FunctionSimulator {
                     }
                     return;
                 }
+            } else if (part.KW_IN() != null) {
+                String targetId = ReferencedBlock.normalizeDimension(part.dimensionId().getText());
+                DimensionDefinition target = context.dimension(targetId);
+                if (target == null) {
+                    throw new CommandExecutionException("未知维度：" + targetId);
+                }
+                DimensionDefinition current = context.dimension(source.dimension());
+                double currentScale = current == null ? 1.0 : current.coordinateScale();
+                double scale = currentScale / target.coordinateScale();
+                double x = source.x() * scale;
+                double z = source.z() * scale;
+                source = source.withDimension(targetId).withPosition(x, source.y(), z);
+                emitExecuteTrace(ExecuteTrace.leaf("in 子命令：" + targetId
+                        + "，坐标缩放 " + coordinateText(scale)));
             } else if (part.COM_SUMMON() != null) {
                 String entityType = normalizedEntityType(part.entityType().getText());
                 double x = source.x();

@@ -141,6 +141,7 @@ KW_RESET      : 'reset' ;
 KW_FAIL       : 'fail' ;
 KW_AS         : 'as' ;
 KW_AT         : 'at' ;
+KW_IN         : 'in' ;
 KW_POSITIONED : 'positioned' ;
 KW_ENTITY     : 'entity' ;
 KW_BLOCK      : 'block' ;
