@@ -846,6 +846,64 @@ class DebugRunUiTest {
     }
 
     @Test
+    void debugCursorCanBeReleasedForFreeFileMovementAndLockedAgain() throws Exception {
+        StringBuilder source = new StringBuilder();
+        for (int line = 1; line <= 30; line++) {
+            source.append("say line ").append(String.format("%02d", line)).append('\n');
+        }
+        Path file = write("pack/data/demo/function/free-cursor.mcfunction", source.toString());
+        EmacsSession session = session(file);
+        try {
+            press(session, 'c', 'f');
+            assertFalse(session.isDebugCursorReleased());
+            assertEquals("Not paused at a debug source line", session.message());
+
+            press(session, 'c', 'd');
+            ctrlXSpace(session);
+            press(session, 'c', 'r');
+            pumpForPauseAt(session, 0);
+            assertEquals("Debug cursor released; move freely in the source file, press C-c C-f to lock it again",
+                    lockAndCheckMessage(session, true));
+            pressArrow(session, KeyEvent.Kind.DOWN);
+            assertEquals(1, session.lineIndex(), "释放后方向键应移动文件光标");
+            for (int i = 0; i < 19; i++) {
+                press(session, 'n');
+            }
+            assertEquals(20, session.lineIndex());
+            assertTrue(session.topLine() > 0, "自由移动下方行时视口应跟随滚动");
+            Screen moved = EmacsRenderer.render(session, 24, LAYOUT_COLUMNS);
+            assertTrue(moved.plainLine(moved.cursorRow()).contains("say line 21"),
+                    moved.plainLine(moved.cursorRow()));
+
+            assertEquals("Debug cursor locked to the paused line",
+                    lockAndCheckMessage(session, false));
+            assertEquals(0, session.lineIndex(), "再次按 C-c C-f 应回到暂停行");
+            Screen returned = EmacsRenderer.render(session, 24, LAYOUT_COLUMNS);
+            assertTrue(returned.plainLine(returned.cursorRow()).contains("say line 01"),
+                    returned.plainLine(returned.cursorRow()));
+            assertTrue(java.util.stream.IntStream.range(0, returned.lines().size())
+                            .anyMatch(row -> returned.plainLine(row).contains("Game context")),
+                    "返回后应重新显示暂停行的内联游戏上下文树");
+
+            press(session, 'c', 's');
+            pumpForPauseAt(session, 1);
+            assertFalse(session.isDebugCursorReleased(), "新暂停应恢复调试光标锁定");
+            press(session, 'n');
+            assertEquals(1, session.lineIndex(), "锁定状态下上下键仍操作内联树");
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+        }
+    }
+
+    private static String lockAndCheckMessage(EmacsSession session, boolean release) {
+        press(session, 'c', 'f');
+        assertEquals(release, session.isDebugCursorReleased());
+        return session.message();
+    }
+
+    @Test
     void storageTreeSupportsArrowNavigationWhiteSelectionAndEnterExpandCollapse() throws Exception {
         Path file = write("pack/data/demo/function/storage-tree-ui.mcfunction", """
                 data modify storage alpha:data count set value 1

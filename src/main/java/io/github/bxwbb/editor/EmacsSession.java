@@ -270,6 +270,7 @@ public final class EmacsSession {
     private String debugFatalMessage;
     private EditorWindow debugHighlightWindow;
     private int debugHighlightLine = -1;
+    private boolean debugCursorReleased;
     private boolean debugCallStepPromptActive;
     private boolean debugBranchCallPromptActive;
     private EditorWindow debugPreviewPreviousWindow;
@@ -750,7 +751,34 @@ public final class EmacsSession {
 
     /** 只有当前选中窗口正是暂停源窗口时，上下键和 Enter 才操作存储树。 */
     private boolean debugStorageTreeNavigationActive() {
-        return isDebugTracePaused() && debugHighlightWindow != null && selected == debugHighlightWindow;
+        return isDebugTracePaused() && debugHighlightWindow != null && selected == debugHighlightWindow
+                && !debugCursorReleased;
+    }
+
+    /** C-c C-f：在暂停的调试源窗口中释放或重新锁定光标。 */
+    private void toggleDebugCursorReleased() {
+        if (!isDebugTracePaused() || debugHighlightWindow == null
+                || selected != debugHighlightWindow) {
+            message = EditorLocalization.t("Not paused at a debug source line");
+            return;
+        }
+        if (!debugCursorReleased) {
+            debugCursorReleased = true;
+            message = EditorLocalization.t(
+                    "Debug cursor released; move freely in the source file, press C-c C-f to lock it again");
+            return;
+        }
+        debugCursorReleased = false;
+        EditorWindow window = debugHighlightWindow;
+        window.lineIndex = debugHighlightLine;
+        window.charOffset = 0;
+        window.goalColumn = -1;
+        ensureCursorVisible(window);
+        message = EditorLocalization.t("Debug cursor locked to the paused line");
+    }
+
+    boolean isDebugCursorReleased() {
+        return debugCursorReleased;
     }
 
     private void enterPressed() {
@@ -2705,6 +2733,8 @@ public final class EmacsSession {
             debugStepIntoCommand();
         } else if (key.isCtrl('n') || isPlainCharacter(key, 'n')) {
             debugContinueCommand();
+        } else if (key.isCtrl('f') || isPlainCharacter(key, 'f')) {
+            toggleDebugCursorReleased();
         } else if (key.isCtrl('q')) {
             exitDebugMode();
         } else if (key.isCtrl('l') || isPlainCharacter(key, 'l')) {
@@ -3800,6 +3830,7 @@ public final class EmacsSession {
     private void clearDebugHighlight() {
         debugHighlightWindow = null;
         debugHighlightLine = -1;
+        debugCursorReleased = false;
         debugCallStepPromptActive = false;
         debugBranchCallPromptActive = false;
     }
