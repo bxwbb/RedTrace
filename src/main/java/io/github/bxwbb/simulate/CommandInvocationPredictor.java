@@ -79,10 +79,13 @@ public final class CommandInvocationPredictor {
         try {
             var parsed = FunctionParser.parse("predict", line + "\n");
             if (parsed.lines().isEmpty()) return false;
-            Outcome outcome = invocationOutcome(parsed.lines().getFirst().command(),
+            McFunctionParser.CommandContext command = parsed.lines().getFirst().command();
+            Outcome outcome = invocationOutcome(command,
                     storage, scoreboard, entities, source, entityTypeTagResolver,
                     blocks, blockTagResolver, predicateResolver);
-            return outcome == Outcome.INVOKED || outcome == Outcome.UNCERTAIN;
+            return outcome == Outcome.INVOKED
+                    || (outcome == Outcome.UNCERTAIN
+                    && FunctionSimulator.invokesFunction(command));
         } catch (RuntimeException exception) {
             return false;
         }
@@ -134,7 +137,8 @@ public final class CommandInvocationPredictor {
                 Outcome outcome = invocationOutcome(command, storage, scoreboard, entities, source,
                         entityTypeTagResolver, blocks, blockTagResolver, predicateResolver);
                 if (outcome == Outcome.UNCERTAIN) {
-                    return new Preview(true, true, List.of(), 0);
+                    boolean possible = FunctionSimulator.invokesFunction(command);
+                    return new Preview(possible, possible, List.of(), 0);
                 }
                 boolean direct = outcome == Outcome.INVOKED;
                 String label = direct ? "即将执行函数调用" : "命令不调用函数";
@@ -146,7 +150,8 @@ public final class CommandInvocationPredictor {
                     entities, source, entityTypeTagResolver, blocks, blockTagResolver, line, children,
                     functionCallBranches, predicateResolver);
             if (outcome == Outcome.UNCERTAIN) {
-                return new Preview(true, true, List.of(), 0);
+                boolean possible = FunctionSimulator.invokesFunction(command);
+                return new Preview(possible, possible, List.of(), 0);
             }
             String label = switch (outcome) {
                 case CONDITION_FAILED -> "execute 执行结果：条件不通过，执行预演";

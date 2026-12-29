@@ -2021,6 +2021,43 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void invocationPredictorDoesNotTreatUncertainConditionAsFunctionCall() {
+        MinecraftContext context = new MinecraftContext();
+        var storage = context.storage();
+        var scoreboard = context.scoreboard();
+        Function<String, List<String>> noTags = tag -> List.of();
+        Function<String, NbtTag> predicates = id -> {
+            if (!id.equals("luisb1202:random2.5")) {
+                throw new CommandExecutionException("找不到谓词 " + id);
+            }
+            return SnbtParser.parse("{condition:\"minecraft:random_chance\",chance:0.5}");
+        };
+        String dataCommand = "execute if predicate luisb1202:random2.5 run data modify entity "
+                + "@s[tag=afijo_aplastante,tag=!b4_h8_enem,tag=!no_estigia] "
+                + "DeathLootTable set value \"luisb1202:entities/estigia\"";
+
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(dataCommand,
+                storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
+                noTags, List.of(), noTags, predicates));
+        var dataPreview = CommandInvocationPredictor.preview(dataCommand,
+                storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
+                noTags, List.of(), noTags, predicates);
+        assertFalse(dataPreview.invokesFunction());
+        assertFalse(dataPreview.containsFunctionCondition());
+
+        String functionCommand = "execute if predicate luisb1202:random2.5 run function demo:foo";
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(functionCommand,
+                storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
+                noTags, List.of(), noTags, predicates),
+                "真正包含 run function 的随机条件仍需在步进前询问");
+        var functionPreview = CommandInvocationPredictor.preview(functionCommand,
+                storage, scoreboard, List.of(), TargetSelector.Source.ORIGIN,
+                noTags, List.of(), noTags, predicates);
+        assertTrue(functionPreview.invokesFunction());
+        assertTrue(functionPreview.containsFunctionCondition());
+    }
+
+    @Test
     void invocationPredictorEvaluatesAsCallersWithSourceAndTypeTagsInPreview() {
         MinecraftContext context = new MinecraftContext();
         var storage = context.storage();

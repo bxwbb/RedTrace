@@ -540,7 +540,7 @@ public final class FunctionSimulator {
     }
 
     /** 包含 function 命令本身、execute if/unless function，或嵌套在 execute/return run 链里的 function。 */
-    private static boolean invokesFunction(McFunctionParser.CommandContext command) {
+    static boolean invokesFunction(McFunctionParser.CommandContext command) {
         if (command.com_function() != null) {
             return true;
         }
