@@ -27,6 +27,7 @@ import io.github.bxwbb.debug.StopInfo;
 import io.github.bxwbb.simulate.ExecuteBranchCall;
 import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.FormattedText;
+import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.GameContext;
 import io.github.bxwbb.simulate.GameContextFiles;
 import io.github.bxwbb.simulate.GameRuleValue;
@@ -146,6 +147,8 @@ public final class EmacsSession {
     private String hoverPendingKey;
     private long hoverPendingSinceMillis;
     private HoverPreview hoverPreview;
+    private MacroHoverPreview macroHoverPreview;
+    private final Map<Path, NbtCompound> lastMacroArgumentsByFile = new ConcurrentHashMap<>();
     private String diagnosticPendingKey;
     private long diagnosticPendingSinceMillis;
     private String diagnosticDismissedKey;
@@ -266,6 +269,8 @@ public final class EmacsSession {
     }
 
     record HoverPreview(String token, Path target, List<String> lines) {
+    }
+    record MacroHoverPreview(Path file, int lineIndex, String text) {
     }
     private record RuntimeFailure(Path source, String sourceContent, int line, String message) {
     }
@@ -3765,6 +3770,7 @@ public final class EmacsSession {
             return;
         }
         Path mainFile = selected.buffer.path().orElseThrow();
+        lastMacroArgumentsByFile.clear();
 
         if (shouldUseMinecraftServerForSimulation()) {
             if (prepareOutputTarget() == null) {
@@ -3796,6 +3802,7 @@ public final class EmacsSession {
 
     private void presentSimulationResult(OutputTarget outputTarget, SimulationRunner.Result result,
                                          String serverNotice) {
+        mergeMacroArguments(result.macroArguments());
         replaceRuntimeFailures(result.diagnostics());
         EditorBuffer reportBuffer = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
                 result.bufferText(), result.styledLines());
@@ -3951,6 +3958,7 @@ public final class EmacsSession {
     private void startDataPackRunLocally(Path mainFile, String serverNotice) {
         dataPackRunStarting = false;
         dataPackRunGeneration++;
+        lastMacroArgumentsByFile.clear();
         dataPackRunServerNotice = serverNotice == null ? "" : serverNotice;
         DataPackRun run = new DataPackRun(mainFile, gameContext, simulationOptions(),
                 ServerCommandMirror.NOOP, null);
@@ -3989,6 +3997,7 @@ public final class EmacsSession {
         DataPackRun run = new DataPackRun(mainFile, gameContext, simulationOptions(),
                 debugServerCommandMirror(), stepper);
         dataPackRun = run;
+        lastMacroArgumentsByFile.clear();
         dataPackRunPackRoot = run.packRoot();
         dataPackRunFinalized = false;
         dataPackRunStarting = false;
@@ -4021,6 +4030,7 @@ public final class EmacsSession {
         if (run == null || dataPackRunStarting) {
             return;
         }
+        mergeMacroArguments(run.lastMacroArguments());
         boolean changed = false;
         List<FormattedText> lines = run.drainOutput();
         if (!lines.isEmpty()) {
@@ -4232,6 +4242,7 @@ public final class EmacsSession {
         runtimeFailures.clear();
         pendingDebugOutputs.clear();
         debugLineSummaries.clear();
+        lastMacroArgumentsByFile.clear();
         debugLineMutations.clear();
         debugLineExecuteTraces.clear();
         debugTreeMutations.clear();
@@ -4538,6 +4549,9 @@ public final class EmacsSession {
 
     private void handleDebugStopped(StopInfo info) {
         debugPhase = "paused";
+        if (debugSession != null) {
+            mergeMacroArguments(debugSession.lastMacroArguments());
+        }
         debugReportDirty = true;
         clearDebugHighlight();
         retainOnlyDebugSummary(info.location());
@@ -4947,6 +4961,9 @@ public final class EmacsSession {
     }
 
     private void handleDebugTerminated(TerminationInfo info) {
+        if (debugSession != null) {
+            mergeMacroArguments(debugSession.lastMacroArguments());
+        }
         String serverError = releaseMinecraftServerAfterSimulation();
         debugExecutedCommands = info.executedCommands();
         debugFailedCommands = info.failedCommands();
@@ -5559,7 +5576,50 @@ public final class EmacsSession {
             clearHoverPreview();
             return;
         }
-        if (mode != InputMode.NORMAL || debugSessionActive() || !selected.buffer.isMcFunction()) {
+        if (mode != InputMode.NORMAL || !selected.buffer.isMcFunction()) {
+            clearHoverPreview();
+            return;
+        }
+        if (debugSession != null && debugSession.getState() != DebugState.PAUSED) {
+            clearHoverPreview();
+            return;
+        }
+        String line = selected.buffer.line(selected.lineIndex);
+        int marker = leadingMacroMarkerOffset(line);
+        if (marker >= 0 && selected.charOffset == marker) {
+            Path file = selected.buffer.path()
+                    .map(path -> path.toAbsolutePath().normalize()).orElse(null);
+            NbtCompound arguments = file == null ? null : lastMacroArguments(file);
+            if (arguments == null) {
+                clearHoverPreview();
+                return;
+            }
+            String key = "macro|" + file + "|" + selected.lineIndex + "|"
+                    + selected.buffer.contentVersion() + "|" + arguments.toSnbt();
+            if (!key.equals(hoverPendingKey)) {
+                hoverPendingKey = key;
+                hoverPendingSinceMillis = nowMillis;
+                hoverPreview = null;
+                macroHoverPreview = null;
+                return;
+            }
+            if (macroHoverPreview != null) return;
+            if (nowMillis - hoverPendingSinceMillis < HOVER_PREVIEW_DELAY_MILLIS) return;
+            try {
+                String expanded = FunctionSimulator.expandMacroLine(file.toString(), line, arguments);
+                if (expanded.equals(line)) {
+                    clearHoverPreview();
+                    return;
+                }
+                macroHoverPreview = new MacroHoverPreview(file, selected.lineIndex, expanded);
+                hoverPreview = null;
+            } catch (RuntimeException exception) {
+                clearHoverPreview();
+            }
+            return;
+        }
+        macroHoverPreview = null;
+        if (debugSessionActive()) {
             clearHoverPreview();
             return;
         }
@@ -5573,6 +5633,7 @@ public final class EmacsSession {
             hoverPendingKey = key;
             hoverPendingSinceMillis = nowMillis;
             hoverPreview = null;
+            macroHoverPreview = null;
             return;
         }
         if (hoverPreview != null) return;
@@ -5585,6 +5646,28 @@ public final class EmacsSession {
             hoverPreview = new HoverPreview(link.token(), link.target(), List.copyOf(lines));
         } catch (IOException | RuntimeException exception) {
             clearHoverPreview();
+        }
+    }
+
+    private static int leadingMacroMarkerOffset(String line) {
+        int index = 0;
+        while (index < line.length()
+                && (line.charAt(index) == ' ' || line.charAt(index) == '\t')) {
+            index++;
+        }
+        return index < line.length() && line.charAt(index) == '$' ? index : -1;
+    }
+
+    private NbtCompound lastMacroArguments(Path file) {
+        NbtCompound arguments = lastMacroArgumentsByFile.get(file);
+        return arguments == null ? null : arguments.copy();
+    }
+
+    private void mergeMacroArguments(Map<Path, NbtCompound> arguments) {
+        if (arguments == null) return;
+        for (Map.Entry<Path, NbtCompound> entry : arguments.entrySet()) {
+            lastMacroArgumentsByFile.put(entry.getKey().toAbsolutePath().normalize(),
+                    entry.getValue().copy());
         }
     }
 
@@ -5802,10 +5885,27 @@ public final class EmacsSession {
         return hoverPreview;
     }
 
+    MacroHoverPreview macroHoverPreview() {
+        return macroHoverPreview;
+    }
+
+    /** 当前选中窗口中正在反色预览的宏行展开文本；没有预览时返回 null。 */
+    String macroHoverText(EditorWindow window, int bufferLine) {
+        MacroHoverPreview preview = macroHoverPreview;
+        if (preview == null || window != selected || bufferLine != preview.lineIndex()) {
+            return null;
+        }
+        boolean matches = window.buffer.path()
+                .map(path -> path.toAbsolutePath().normalize().equals(preview.file()))
+                .orElse(false);
+        return matches ? preview.text() : null;
+    }
+
     private void clearHoverPreview() {
         hoverPendingKey = null;
         hoverPendingSinceMillis = 0;
         hoverPreview = null;
+        macroHoverPreview = null;
     }
     private void syncBreakpointWithDebugSession(Path file, int lineNumber, boolean added) {
         if (debugSession == null || debugSession.getState() == DebugState.TERMINATED) {

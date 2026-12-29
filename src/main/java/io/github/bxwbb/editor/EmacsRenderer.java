@@ -49,7 +49,7 @@ public final class EmacsRenderer {
     private static final String DEBUG_COMMENT_STYLE =
             "\u001b[48;2;173;216;255m\u001b[38;2;71;85;105m";
     private static final String DEBUG_MACRO_STYLE =
-            "\u001b[48;2;173;216;255m\u001b[38;2;133;77;14m";
+            "\u001b[30;48;2;249;226;175m";
     private static final String DEBUG_SELECTOR_STYLE =
             "\u001b[48;2;173;216;255m\u001b[38;2;15;118;110m";
     private static final String DEBUG_OBJECTIVE_STYLE =
@@ -770,7 +770,9 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         int cursorRowInBody = 0;
         int bufferLine = window.topLine;
         while (rows.size() < contentRows && bufferLine < window.buffer.lineCount()) {
-            String text = window.buffer.line(bufferLine);
+            String originalText = window.buffer.line(bufferLine);
+            String macroText = session.macroHoverText(window, bufferLine);
+            String text = macroText != null ? macroText : originalText;
             int[] styles = window.buffer.isMcFunction() ? McFunctionHighlighter.highlight(text)
                     : window.buffer.isTagJson() ? JsonTagHighlighter.highlight(text) : null;
             List<WrapSegment> segments = segmentsFor(window, text, textColumns);
@@ -783,7 +785,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
                 visibleSegments++;
             }
             if (bufferLine == window.lineIndex) {
-                int cursorSegment = cursorWrapRow(window, textColumns);
+                int cursorSegment = macroText != null ? 0 : cursorWrapRow(window, textColumns);
                 cursorRowInBody = Math.min(contentRows - 1, firstVisualRow + cursorSegment);
             }
             // 摘要与树只在整条逻辑行（包括所有换行后的视觉行）之后显示。

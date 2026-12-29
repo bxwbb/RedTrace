@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -88,6 +89,33 @@ class DebugSessionTest {
     private static void awaitEnd(DebugSession session) throws InterruptedException {
         assertTrue(session.awaitTermination(5, TimeUnit.SECONDS), "调试会话没有在限定时间内结束");
         assertEquals(DebugState.TERMINATED, session.getState());
+    }
+
+    @Test
+    void lastMacroArgumentsExposeTheCallArgumentsWhilePausedInsideAMacroFunction()
+            throws Exception {
+        Path pack = tempDir.resolve("macro-arguments-pack");
+        Path main = writeFunction(pack, "demo:main", """
+                data modify storage t:d args set value {name:"Steve"}
+                function demo:macros/greet with storage t:d args
+                """);
+        Path macro = writeFunction(pack, "demo:macros/greet", "$say hello $(name)\n");
+        try (DebugSession session = DebugSession.builder(main)
+                .stopOnEntry(false)
+                .build()) {
+            session.addBreakpoint(macro.toString(), 1);
+            session.start();
+            StopInfo stop = awaitStop(session);
+
+            assertEquals("say hello Steve", stop.command());
+            Map<Path, NbtCompound> arguments = session.lastMacroArguments();
+            NbtCompound value = arguments.get(macro.toAbsolutePath().normalize());
+            assertNotNull(value, arguments.toString());
+            assertEquals("Steve", ((NbtString) value.get("name")).value());
+
+            session.resume();
+            awaitEnd(session);
+        }
     }
 
     @Test

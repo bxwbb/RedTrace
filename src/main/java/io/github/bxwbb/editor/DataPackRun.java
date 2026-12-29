@@ -12,12 +12,14 @@ import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
 import io.github.bxwbb.simulate.SourceLocation;
+import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtTag;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -118,6 +120,10 @@ final class DataPackRun implements Runnable {
 
     boolean cancelled() {
         return cancelled;
+    }
+
+    Map<Path, NbtCompound> lastMacroArguments() {
+        return simulator.lastMacroArguments();
     }
 
     String fatalMessage() {

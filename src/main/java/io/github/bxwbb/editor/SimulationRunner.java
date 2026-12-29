@@ -13,12 +13,14 @@ import io.github.bxwbb.simulate.SimulationListener;
 import io.github.bxwbb.simulate.SimulationOptions;
 import io.github.bxwbb.simulate.SimulationOutputLevel;
 import io.github.bxwbb.i18n.EditorLocalization;
+import io.github.bxwbb.storage.NbtCompound;
 import io.github.bxwbb.storage.NbtTag;
 
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** 从编辑器的“模拟运行”命令调用同步模拟器，并收集适合放进输出缓冲区的文本。 */
 final class SimulationRunner {
@@ -31,7 +33,7 @@ final class SimulationRunner {
 
     record Result(String bufferText, boolean success, long executedCommands, long failedCommands,
                   String fatalMessage, List<FormattedText> styledLines,
-                  List<SimulationError> diagnostics) {
+                  List<SimulationError> diagnostics, Map<Path, NbtCompound> macroArguments) {
     }
 
     private SimulationRunner() {
@@ -142,7 +144,7 @@ final class SimulationRunner {
         StringBuilder text = new StringBuilder();
         for (FormattedText line : reportLines) text.append(line.plain()).append('\n');
         return new Result(text.toString(), success, executed, failed, fatalMessage,
-                List.copyOf(reportLines), List.copyOf(diagnostics));
+                List.copyOf(reportLines), List.copyOf(diagnostics), simulator.lastMacroArguments());
     }
 
     private static String detailOf(Throwable exception) {

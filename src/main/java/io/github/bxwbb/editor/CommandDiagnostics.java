@@ -66,7 +66,7 @@ final class CommandDiagnostics {
         String sourceName = buffer.path().map(Path::toString).orElse(buffer.displayName());
         ParsedFunction parsed;
         try {
-            parsed = FunctionParser.parse(sourceName, buffer.content(), false);
+            parsed = FunctionParser.parse(sourceName, withoutMacroLines(buffer.content()), false);
         } catch (FunctionParseException exception) {
             List<Diagnostic> parserDiagnostics = exception.getDiagnostics();
             List<EditorDiagnostic> result = new ArrayList<>(parserDiagnostics.size());
@@ -95,6 +95,31 @@ final class CommandDiagnostics {
             }
         }
         return List.copyOf(result);
+    }
+
+    /**
+     * 宏行只有展开参数后才能解析；编辑阶段的目标是检查普通命令行，因此用空行替换宏行，
+     * 保留物理行号，同时避免把合法的 {@code $...} 宏行误报为语法错误。
+     */
+    private static String withoutMacroLines(String content) {
+        StringBuilder sanitized = new StringBuilder(content.length());
+        for (String line : content.split("(?<=\\n)", -1)) {
+            int end = line.length();
+            while (end > 0 && (line.charAt(end - 1) == '\n' || line.charAt(end - 1) == '\r')) {
+                end--;
+            }
+            String body = line.substring(0, end);
+            int prefix = 0;
+            while (prefix < body.length() && (body.charAt(prefix) == ' ' || body.charAt(prefix) == '\t')) {
+                prefix++;
+            }
+            if (prefix < body.length() && body.charAt(prefix) == '$') {
+                sanitized.append(line.substring(end));
+            } else {
+                sanitized.append(line);
+            }
+        }
+        return sanitized.toString();
     }
 
     /** 沿 execute ... run / return run 链找到正在执行的 gamerule 子命令。 */

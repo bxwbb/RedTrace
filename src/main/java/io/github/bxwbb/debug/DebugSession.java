@@ -532,6 +532,13 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         return simulator.getPackRoot();
     }
 
+    /** 本次调试中最近一次调用的宏函数参数快照，按函数文件路径索引。 */
+    public Map<Path, NbtCompound> lastMacroArguments() {
+        synchronized (lock) {
+            return simulator.lastMacroArguments();
+        }
+    }
+
     /** 当前暂停信息；未暂停时返回空。 */
     public Optional<StopInfo> getStopInfo() {
         synchronized (lock) {

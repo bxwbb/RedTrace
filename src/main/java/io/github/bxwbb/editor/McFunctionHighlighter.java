@@ -66,6 +66,7 @@ final class McFunctionHighlighter {
         boolean inExecute = false;
         boolean afterRun = false;
         boolean expectFunctionName = false;
+        boolean expectFunctionArguments = false;
         boolean expectConditionKeyword = false;
         boolean expectGameRuleName = false;
         boolean expectTagTarget = false;
@@ -76,6 +77,12 @@ final class McFunctionHighlighter {
         while (index < length) {
             char c = line.charAt(index);
             if (c == ' ' || c == '\t') {
+                index++;
+                continue;
+            }
+            if (atCommandStart && firstCommand && c == '$') {
+                // 宏行开头的 $ 标记（去掉它后才是实际命令）。
+                Arrays.fill(styles, index, index + 1, MACRO);
                 index++;
                 continue;
             }
@@ -114,8 +121,16 @@ final class McFunctionHighlighter {
                 }
                 Arrays.fill(styles, index, end, FUNCTION_NAME);
                 index = end;
+                boolean highlightArguments = expectFunctionArguments;
                 expectFunctionName = false;
+                expectFunctionArguments = false;
                 atCommandStart = false;
+                if (highlightArguments) {
+                    int argumentsEnd = highlightFunctionArguments(line, styles, index);
+                    if (argumentsEnd > index) {
+                        index = argumentsEnd;
+                    }
+                }
                 continue;
             }
             if (isSelectorStart(line, index)) {
@@ -233,6 +248,7 @@ final class McFunctionHighlighter {
                     Arrays.fill(styles, start, index, COMMAND);
                     if (word.equals("function")) {
                         expectFunctionName = true;
+                        expectFunctionArguments = true;
                     } else if (word.equals("gamerule")) {
                         expectGameRuleName = true;
                     } else if (word.equals("tag")) {
@@ -269,6 +285,7 @@ final class McFunctionHighlighter {
                     if (word.equals("function")) {
                         Arrays.fill(styles, start, index, COMMAND);
                         expectFunctionName = true;
+                        expectFunctionArguments = false;
                         continue;
                     }
                     if (word.equals("block")) {
@@ -316,7 +333,45 @@ final class McFunctionHighlighter {
             index++;
         }
         highlightDataCommands(line, styles);
+        highlightMacroPlaceholders(line, styles);
         return styles;
+    }
+
+    /** `function <id> with storage <id> [<path>]` 或直接 SNBT 宏参数。 */
+    private static int highlightFunctionArguments(String line, int[] styles, int start) {
+        int cursor = skipSpaces(line, start);
+        if (cursor >= line.length()) return start;
+        if (line.charAt(cursor) == '{') {
+            int end = highlightDataSnbt(line, styles, cursor);
+            return end > cursor ? end : start;
+        }
+        int wordEnd = scanDataWord(line, cursor);
+        if (wordEnd == cursor || !line.substring(cursor, wordEnd).equals("with")) {
+            return start;
+        }
+        Arrays.fill(styles, cursor, wordEnd, KEYWORD);
+        int storageStart = skipSpaces(line, wordEnd);
+        int storageEnd = scanDataWord(line, storageStart);
+        if (storageEnd == storageStart
+                || !line.substring(storageStart, storageEnd).equals("storage")) {
+            return wordEnd;
+        }
+        Arrays.fill(styles, storageStart, storageEnd, KEYWORD);
+        int idEnd = highlightDataStorageId(line, styles, storageEnd);
+        int pathEnd = highlightDataPath(line, styles, idEnd);
+        return pathEnd > idEnd ? pathEnd : idEnd;
+    }
+
+    /** 所有有效的 {@code $(key)} 宏占位符统一使用宏样式，包括字符串消息中的占位符。 */
+    private static void highlightMacroPlaceholders(String line, int[] styles) {
+        for (int index = 0; index + 1 < line.length(); index++) {
+            if (line.charAt(index) != '$' || line.charAt(index + 1) != '(') continue;
+            if (styles[index] == COMMENT) continue;
+            int end = scanMacro(line, index);
+            if (end <= index) continue;
+            Arrays.fill(styles, index, end, MACRO);
+            index = end - 1;
+        }
     }
 
     /** `if/unless block <pos> <block_predicate>` 的坐标、方块 ID/标签、方块状态与方块 NBT。 */
@@ -836,6 +891,12 @@ final class McFunctionHighlighter {
         int index = start - 1;
         while (index >= 0 && Character.isWhitespace(line.charAt(index))) index--;
         if (index < 0) return true;
+        if (line.charAt(index) == '$') {
+            // 行首宏标记后的 data 命令。
+            int marker = index - 1;
+            while (marker >= 0 && Character.isWhitespace(line.charAt(marker))) marker--;
+            return marker < 0;
+        }
         int end = index + 1;
         while (index >= 0 && isWordChar(line.charAt(index))) index--;
         String previous = line.substring(index + 1, end);

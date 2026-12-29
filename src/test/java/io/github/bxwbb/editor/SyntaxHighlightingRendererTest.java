@@ -19,7 +19,7 @@ class SyntaxHighlightingRendererTest {
     private static final String STRING = "\u001b[38;2;166;227;161m";
     private static final String NUMBER = "\u001b[38;2;250;179;135m";
     private static final String COMMENT = "\u001b[38;2;127;132;156m";
-    private static final String MACRO = "\u001b[38;2;249;226;175m";
+    private static final String MACRO = "\u001b[30;48;2;249;226;175m";
     private static final String BLOCK_ID = "\u001b[38;2;148;226;213m";
     private static final String BLOCK_STATE = "\u001b[1;38;2;137;220;235m";
     private static final String ENTITY_ID = "\u001b[38;2;245;194;231m";
@@ -127,6 +127,21 @@ class SyntaxHighlightingRendererTest {
         assertTrue(raw.contains(KEYWORD + "compute"), raw);
         assertTrue(raw.contains(KEYWORD + "add"), raw);
         assertTrue(raw.contains(KEYWORD + "value"), raw);
+    }
+
+    @Test
+    void macroPrefixAndPlaceholdersUseInverseMacroColors() throws IOException {
+        String line = "$say hello $(name)";
+        Path file = write("macro-inverse.mcfunction", line + "\n");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(file));
+        Screen screen = EmacsRenderer.render(session, 6, 120);
+        String raw = screen.lines().getFirst();
+
+        assertTrue(raw.contains(MACRO + "$"), raw);
+        assertTrue(raw.contains(MACRO + "$(name)"), raw);
+        assertTrue(MACRO.contains("48;2;249;226;175"), "反色应为淡黄背景、黑色文字");
+        assertTrue(MACRO.startsWith("\u001b[30;"), MACRO);
+        assertEquals(linePrefix(session, 0) + line, screen.plainLine(0).stripTrailing());
     }
 
     @Test

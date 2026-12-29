@@ -29,6 +29,7 @@ final class FunctionRepository {
     private final Path mainFile;
     private final Path packRoot;
     private final Map<String, LoadedFunction> functions = new HashMap<>();
+    private final Map<String, Path> locations = new HashMap<>();
     private final Map<String, List<TagEntry>> tags = new HashMap<>();
     private final Map<String, NbtTag> predicates = new HashMap<>();
     private LoadedFunction main;
@@ -79,11 +80,17 @@ final class FunctionRepository {
             if (Files.isRegularFile(normalized)) {
                 LoadedFunction loaded = new LoadedFunction(id, read(normalized));
                 functions.put(id, loaded);
+                locations.put(id, normalized);
                 return loaded;
             }
         }
         throw new NoSuchFileException(candidates.getFirst().toString(), null,
                 "找不到函数 " + id);
+    }
+
+    /** 已按函数 id 加载的函数文件路径；未加载或未知 id 返回 null。 */
+    Path location(String id) {
+        return locations.get(id);
     }
 
     /** 读取函数标签 JSON 的 values 列表；标签嵌套引用由调用者展开并去重。 */

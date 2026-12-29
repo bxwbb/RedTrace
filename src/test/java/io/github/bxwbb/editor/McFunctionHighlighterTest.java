@@ -530,8 +530,28 @@ class McFunctionHighlighterTest {
 
         String malformed = "say $(unfinished rest";
         int[] malformedStyles = McFunctionHighlighter.highlight(malformed);
-        // say 后整行是消息，没有宏高亮；只要不越界并且没有把 $ 当命令即可。
+        // 格式不合法的占位符保持消息字符串样式。
         assertEquals(McFunctionHighlighter.STRING, malformedStyles[malformed.indexOf('$')]);
+    }
+
+    @Test
+    void highlightsMacroPrefixAndPlaceholdersWithInverseMacroStyle() {
+        String line = "$say hello $(name) and $(other)";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "$", 0, McFunctionHighlighter.MACRO);
+        assertStyle(styles, line, "say", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "hello", 0, McFunctionHighlighter.STRING);
+        assertStyle(styles, line, "$(name)", 0, McFunctionHighlighter.MACRO);
+        assertStyle(styles, line, "$(other)", 0, McFunctionHighlighter.MACRO);
+
+        String data = "$data modify storage t:d n compute add value $(amount)";
+        int[] dataStyles = McFunctionHighlighter.highlight(data);
+        assertStyle(dataStyles, data, "$", 0, McFunctionHighlighter.MACRO);
+        assertStyle(dataStyles, data, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(dataStyles, data, "modify", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(dataStyles, data, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(dataStyles, data, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(dataStyles, data, "$(amount)", 0, McFunctionHighlighter.MACRO);
     }
 
     @Test
@@ -560,6 +580,29 @@ class McFunctionHighlighterTest {
         assertStyle(directStyles, direct, "function", 0, McFunctionHighlighter.COMMAND);
         assertStyle(directStyles, direct, "__redscript_tool__:new_class", 0, McFunctionHighlighter.FUNCTION_NAME);
         assertStyle(directStyles, direct, "with", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(directStyles, direct, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(directStyles, direct, "demo:data", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(directStyles, direct, "args", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String macroCall = "function vm:detection/scan_owned with storage vm:runtime owner";
+        int[] macroCallStyles = McFunctionHighlighter.highlight(macroCall);
+        assertStyle(macroCallStyles, macroCall, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(macroCallStyles, macroCall, "vm:detection/scan_owned", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(macroCallStyles, macroCall, "with", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(macroCallStyles, macroCall, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(macroCallStyles, macroCall, "vm:runtime", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(macroCallStyles, macroCall, "owner", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String macroFunction = "$function demo:lib/scan with storage t:d args";
+        int[] macroFunctionStyles = McFunctionHighlighter.highlight(macroFunction);
+        assertStyle(macroFunctionStyles, macroFunction, "$", 0, McFunctionHighlighter.MACRO);
+        assertStyle(macroFunctionStyles, macroFunction, "function", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(macroFunctionStyles, macroFunction, "demo:lib/scan", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(macroFunctionStyles, macroFunction, "storage", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(macroFunctionStyles, macroFunction, "t:d", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(macroFunctionStyles, macroFunction, "args", 0, McFunctionHighlighter.BLOCK_STATE);
 
         String nested = "execute store result storage minecraft:__memory__ new_tmp int 1 run function "
                 + "__redscript_tool__:new_class";

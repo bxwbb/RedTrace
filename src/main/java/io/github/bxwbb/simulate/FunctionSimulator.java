@@ -46,6 +46,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -104,6 +105,8 @@ public final class FunctionSimulator {
             };
     private record MacroParseKey(LoadedFunction function, String arguments) {
     }
+    /** 最近一次调用的宏函数参数，按函数文件路径索引，供编辑器悬停展开宏行。 */
+    private final Map<Path, NbtCompound> lastMacroArgumentsByFile = new ConcurrentHashMap<>();
     private long randomDefaultSeed;
     private boolean randomDefaultIncludeWorldSeed = true;
     private boolean randomDefaultIncludeSequenceId = true;
@@ -220,6 +223,15 @@ public final class FunctionSimulator {
         return repository.packRoot();
     }
 
+    /** 本次执行中最近一次调用的宏函数参数快照，按函数文件路径索引。 */
+    public Map<Path, NbtCompound> lastMacroArguments() {
+        Map<Path, NbtCompound> snapshot = new LinkedHashMap<>();
+        for (Map.Entry<Path, NbtCompound> entry : lastMacroArgumentsByFile.entrySet()) {
+            snapshot.put(entry.getKey(), entry.getValue().copy());
+        }
+        return Map.copyOf(snapshot);
+    }
+
     /** 读取数据包谓词文件；找不到或文件无效时抛出命令执行错误。 */
     public NbtTag resolvePredicate(String id) {
         try {
@@ -259,40 +271,50 @@ public final class FunctionSimulator {
             }
             String body = line.substring(0, end);
             String lineEnding = line.substring(end);
-            int prefix = 0;
-            while (prefix < body.length() && (body.charAt(prefix) == ' ' || body.charAt(prefix) == '\t')) {
-                prefix++;
-            }
-            if (prefix >= body.length() || body.charAt(prefix) != '$') {
-                expanded.append(line);
-                continue;
-            }
-            // 只有以 $ 开头（允许前导空白）的行是宏命令；只替换这些行里的占位符。
-            String macroLine = body.substring(0, prefix) + body.substring(prefix + 1);
-            Matcher matcher = MACRO_PLACEHOLDER.matcher(macroLine);
-            StringBuilder replaced = new StringBuilder(macroLine.length());
-            boolean hasPlaceholder = false;
-            while (matcher.find()) {
-                hasPlaceholder = true;
-                String key = matcher.group(1);
-                if (!macroArguments.contains(key)) {
-                    throw new CommandExecutionException(
-                            "宏函数 " + function.id() + " 缺少参数 $(" + key + ")");
-                }
-                matcher.appendReplacement(replaced,
-                        Matcher.quoteReplacement(macroArgumentText(macroArguments.require(key))));
-            }
-            matcher.appendTail(replaced);
-            if (!hasPlaceholder) {
-                throw new CommandExecutionException(
-                        "宏函数 " + function.id() + " 的宏行缺少有效的 $(参数) 占位符：" + body.strip());
-            }
-            expanded.append(replaced).append(lineEnding);
+            expanded.append(expandMacroLine(function.id(), body, macroArguments)).append(lineEnding);
         }
         ParsedFunction parsed = FunctionParser.parse(
                 function.id(), expanded.toString(), options.skipUnparsableLines());
         parsedMacroFunctions.put(cacheKey, parsed);
         return parsed;
+    }
+
+    /**
+     * 展开一条不含换行的宏行（允许前导空白）；非宏行原样返回。
+     * 参数缺失或无有效 {@code $(key)} 占位符时抛出命令执行错误，供执行与编辑器悬停预览共用。
+     */
+    public static String expandMacroLine(String functionId, String line, NbtCompound macroArguments) {
+        int prefix = 0;
+        while (prefix < line.length() && (line.charAt(prefix) == ' ' || line.charAt(prefix) == '\t')) {
+            prefix++;
+        }
+        if (prefix >= line.length() || line.charAt(prefix) != '$') {
+            return line;
+        }
+        if (macroArguments == null) {
+            throw new CommandExecutionException("宏函数 " + functionId + " 必须提供参数复合标签");
+        }
+        // 只有以 $ 开头（允许前导空白）的行是宏命令；只替换这些行里的占位符。
+        String macroLine = line.substring(0, prefix) + line.substring(prefix + 1);
+        Matcher matcher = MACRO_PLACEHOLDER.matcher(macroLine);
+        StringBuilder replaced = new StringBuilder(macroLine.length());
+        boolean hasPlaceholder = false;
+        while (matcher.find()) {
+            hasPlaceholder = true;
+            String key = matcher.group(1);
+            if (!macroArguments.contains(key)) {
+                throw new CommandExecutionException(
+                        "宏函数 " + functionId + " 缺少参数 $(" + key + ")");
+            }
+            matcher.appendReplacement(replaced,
+                    Matcher.quoteReplacement(macroArgumentText(macroArguments.require(key))));
+        }
+        matcher.appendTail(replaced);
+        if (!hasPlaceholder) {
+            throw new CommandExecutionException(
+                    "宏函数 " + functionId + " 的宏行缺少有效的 $(参数) 占位符：" + line.strip());
+        }
+        return replaced.toString();
     }
 
     private static boolean hasMacroLines(String content) {
@@ -3678,8 +3700,10 @@ public final class FunctionSimulator {
         }
 
         LoadedFunction definition;
+        Path definitionPath;
         try {
             definition = repository.loadFunction(functionId);
+            definitionPath = repository.location(functionId);
         } catch (IOException exception) {
             throw new CommandExecutionException("无法加载函数 " + functionId + "：" + messageOf(exception));
         }
@@ -3689,6 +3713,13 @@ public final class FunctionSimulator {
             parsed = prepare(definition, macroArguments);
         } catch (FunctionParseException exception) {
             throw new CommandExecutionException("函数 " + functionId + " 无法解析：" + exception.getMessage());
+        }
+        if (definitionPath != null) {
+            if (macroArguments != null && hasMacroLines(definition.content())) {
+                lastMacroArgumentsByFile.put(definitionPath, macroArguments.copy());
+            } else {
+                lastMacroArgumentsByFile.remove(definitionPath);
+            }
         }
         return executeParsed(parsed, nextDepth);
     }

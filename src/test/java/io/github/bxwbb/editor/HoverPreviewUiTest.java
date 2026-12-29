@@ -192,4 +192,55 @@ class HoverPreviewUiTest {
         assertTrue(covered.contains("38;2;166;227;161mAFTER_POPUP"),
                 "被遮挡源行的后缀仍应保留字符串高亮：" + covered);
     }
+
+    @Test
+    void hoveredMacroLineShowsExpandedArgumentsAndRestoresWhenCursorLeaves() throws IOException {
+        Path main = write("pack/data/demo/function/macro-hover.mcfunction", """
+                data modify storage t:d args set value {name:"Steve"}
+                function demo:lib/greet with storage t:d args
+                """);
+        Path macro = write("pack/data/demo/function/lib/greet.mcfunction", "$say hello $(name)\n");
+        EmacsSession session = session(main);
+        session.handleKey(KeyEvent.ctrl('c'));
+        session.handleKey(KeyEvent.ctrl('r'));
+        assertTrue(session.message().startsWith("Simulation finished"), session.message());
+        assertTrue(session.openFile(macro.toAbsolutePath().toString()));
+
+        EditorWindow window = session.selectedWindow();
+        window.charOffset = 0;
+        long start = 60_000L;
+        session.tickHover(start);
+        assertNull(session.macroHoverPreview());
+        session.tickHover(start + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS - 1);
+        assertNull(session.macroHoverPreview(), "未达到停留阈值时不应展开宏行");
+        session.tickHover(start + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+        assertNotNull(session.macroHoverPreview());
+        assertEquals("say hello Steve", session.macroHoverPreview().text());
+
+        Screen shown = EmacsRenderer.render(session, 16, 100);
+        assertTrue(shown.plainLine(0).contains("say hello Steve"),
+                "悬停行首 $ 后应在原位置显示展开后的宏行：" + shown.plainLine(0));
+        assertEquals("$say hello $(name)", session.buffer().line(0), "悬停不得修改缓冲区");
+
+        window.charOffset = 1;
+        session.tickHover(start + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS + 100);
+        assertNull(session.macroHoverPreview());
+        Screen restored = EmacsRenderer.render(session, 16, 100);
+        assertTrue(restored.plainLine(0).contains("$say hello $(name)"),
+                "光标离开后应恢复原始宏行：" + restored.plainLine(0));
+    }
+
+    @Test
+    void macroHoverDoesNotExpandWithoutKnownCallArguments() throws IOException {
+        Path macro = write("pack/data/demo/function/uncalled.mcfunction", "$say hello $(name)\n");
+        EmacsSession session = session(macro);
+        session.selectedWindow().charOffset = 0;
+        long start = 70_000L;
+        session.tickHover(start);
+        session.tickHover(start + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+
+        assertNull(session.macroHoverPreview());
+        Screen screen = EmacsRenderer.render(session, 16, 100);
+        assertTrue(screen.plainLine(0).contains("$say hello $(name)"));
+    }
 }

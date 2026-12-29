@@ -186,4 +186,17 @@ class CommandDiagnosticsTest {
         assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, returnDiagnostic.kind());
         assertEquals(returnLine.indexOf("keepInventory") + 1, returnDiagnostic.column());
     }
+
+    @Test
+    void validMacroLinesAreSkippedWhileOtherLinesKeepTheirDiagnostics() throws IOException {
+        List<EditorDiagnostic> diagnostics = CommandDiagnostics.parse(buffer("""
+                $say hello $(name)
+                gamerule keepInventory true
+                """));
+
+        assertEquals(1, diagnostics.size(), diagnostics.toString());
+        assertEquals(2, diagnostics.getFirst().line(),
+                "跳过宏行时仍应保留后续物理行号");
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, diagnostics.getFirst().kind());
+    }
 }

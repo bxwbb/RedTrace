@@ -2346,4 +2346,51 @@ class DebugRunUiTest {
             }
         }
     }
+
+    @Test
+    void debugPausedMacroLineExpandsHoverArgumentsAndRestoresWhenCursorLeaves() throws Exception {
+        Path main = write("pack/data/demo/function/macro-debug-hover.mcfunction", """
+                data modify storage t:d args set value {name:"Alex"}
+                function demo:macros/greet with storage t:d args
+                """);
+        Path macro = write("pack/data/demo/function/macros/greet.mcfunction",
+                "$say hello $(name)\n");
+        EmacsSession session = session(main);
+        assertTrue(session.openFile(macro.toString()));
+        ctrlXSpace(session);
+        assertTrue(session.hasBreakpointAt(0));
+        assertTrue(session.openFile(main.toString()));
+        press(session, 'c', 'd');
+        try {
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> {
+                DebugSession debug = session.debugSession();
+                return debug != null && debug.getState() == DebugState.PAUSED
+                        && session.buffer().displayName().equals("greet.mcfunction");
+            }, "pause inside macro function");
+
+            EditorWindow window = session.selectedWindow();
+            window.charOffset = 0;
+            long start = 80_000L;
+            session.tickHover(start);
+            session.tickHover(start + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+            assertTrue(session.macroHoverPreview() != null,
+                    "调试暂停在已调用宏函数时应显示参数展开结果");
+            assertEquals("say hello Alex", session.macroHoverPreview().text());
+            Screen shown = EmacsRenderer.render(session, 24, LAYOUT_COLUMNS);
+            assertTrue(shown.plainLine(0).contains("say hello Alex"),
+                    "调试暂停行应显示展开后的宏行：" + shown.plainLine(0));
+
+            window.charOffset = 1;
+            session.tickHover(start + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS + 100);
+            assertTrue(session.macroHoverPreview() == null);
+            Screen restored = EmacsRenderer.render(session, 24, LAYOUT_COLUMNS);
+            assertTrue(restored.plainLine(0).contains("$say hello $(name)"),
+                    "光标离开后应恢复原始宏行：" + restored.plainLine(0));
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+        }
+    }
 }
