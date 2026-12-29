@@ -290,7 +290,7 @@ System.out.println(output.text());   // The game is frozen
   - 直接显示聊天可见文本（无 `[聊天]` 前缀）：`say` 消息以及 `tellraw` 文本组件的可见文本，颜色/粗体/斜体等以 ANSI 样式显示
   - `[数据] <path> = <SNBT>`：`data get` 产生的结果
   - `[错误] <位置> | <原因>`：命令错误；普通命令出错后仍继续执行后续行，与模拟器一致
-  - `[警告] <位置> | <原因>`：非命令错误警告，包括目标选择器没有匹配实体，以及 `data get/merge/modify entity` 找不到目标实体（选择器无匹配、名称或 UUID 不存在）；不计入 `Failed`，普通模拟仍继续执行后续行
+- `[警告] <位置> | <原因>`：非命令错误警告，包括目标选择器没有匹配实体，以及 `data get/merge/modify/remove entity` 找不到目标实体（选择器无匹配、名称或 UUID 不存在）；不计入 `Failed`，普通模拟仍继续执行后续行
   - `[中止] ...` 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
   - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
 - 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令；服务端路径会把实际执行的命令同步到真实服务端（其中 `tellraw` 会先发送给服务端），本地回退路径则完全在内存中模拟。
@@ -632,6 +632,8 @@ data get storage <storage-id> [<path>] [<scale>]
 data merge block <pos> <nbt>
 data merge entity <target> <nbt>
 data merge storage <storage-id> <nbt>
+data remove block <pos> <path>
+data remove entity <target> <path>
 data remove storage <storage-id> <path>
 
 data modify (block <pos>|entity <target>|storage <storage-id>) <path> set     <source>
@@ -649,9 +651,9 @@ data modify (block <pos>|entity <target>|storage <storage-id>) <path> insert <in
 data modify (block <pos>|entity <target>|storage <storage-id>) <path> compute <operator> <source>
 ```
 
-`data get`、`data merge` 和 `data modify` 支持 `block`、`entity` 和 `storage`；`data remove` 仍只支持 `storage`。`<storage-id>` 必须带命名空间，例如 `demo:data`。
+`data get`、`data merge`、`data modify` 和 `data remove` 都支持 `block`、`entity` 和 `storage`。`<storage-id>` 必须带命名空间，例如 `demo:data`。
 
-`data get/merge/modify entity` 找不到目标实体时不会形成命令错误：目标选择器没有匹配任何实体，或按名称/UUID 查找不存在，都会输出 `[警告] 没有找到实体：<target>`，命令返回失败 `0`，不计入失败命令数，也不会触发错误暂停，后续命令继续执行。目标选择器匹配多个实体、目标名称不唯一、目标字符串无效仍然产生命令错误。
+`data get/merge/modify/remove entity` 找不到目标实体时不会形成命令错误：目标选择器没有匹配任何实体，或按名称/UUID 查找不存在，都会输出 `[警告] 没有找到实体：<target>`，命令返回失败 `0`，不计入失败命令数，也不会触发错误暂停，后续命令继续执行。目标选择器匹配多个实体、目标名称不唯一、目标字符串无效仍然产生命令错误。
 
 - **`get`**：
   - 目标：`block <pos>` 按当前执行来源的维度与坐标读取方块实体 NBT；上下文缺少方块实体数据时，调试服务端模式会通过 `/data get block` 回读并缓存到引用方块中。`entity <target>` 支持目标选择器、UUID、离线玩家名（按离线 UUID 匹配）以及实体 `CustomName`/`name`。`storage <storage-id>` 读取命令存储。
@@ -671,7 +673,10 @@ data modify (block <pos>|entity <target>|storage <storage-id>) <path> compute <o
   - `storage` 在不存在时创建；调试摘要会显示 `data modify` 执行前后 storage 的差异（`from`/`string`/`compute` 作为来源写入时同样显示）。
   - 路径不存在、类型不符、下标越界或该操作没有改变任何数据时失败；失败的 `data modify`（包括来源实体未找到的警告）作为 `execute run` 的子命令时，`execute store success`/`store result` 写入 `0`。
 - **输出语义（Java 版 26.3 输出表）**：成功的 `/data` 命令成功次数均为 `1`，`execute store success` 写入 `1`；失败时成功次数与两种 store 的结果均为 `0`。`execute store result` 的值：`data get` 按上面的特殊规则；`data merge` 和 `data remove` 成功时为 `1`；`data modify append/prepend/insert` 为加入新元素的列表或数组数量；`data modify set` 为成功更改的目标标签数量；`data modify merge` 为成功更改的目标复合标签数量。
-- **`remove`**：删除所有选中的标签，成功时命令结果为 `1`（不是删除的标签数量）；找不到目标时失败。`list[0,2,-1]` 这类多选会按下标从大到小删除，避免下标移动造成误删。
+- **`remove`**：`block <pos>`、`entity <target>` 和 `storage <storage-id>` 三种目标均支持，删除路径选中的所有标签；成功时命令结果为 `1`（不是删除的标签数量），路径不存在或没有选中任何标签时失败。`list[0,2,-1]` 这类多选会按下标从大到小删除，避免下标移动造成误删。
+  - `block` 读取并写回引用方块的方块实体 NBT；缺少 NBT 时，调试服务端模式会通过 `/data get block` 回读。删除后清除该方块的谓词缓存，避免 `execute if block` 继续使用旧的匹配结果。方块不是方块实体或 NBT 不可用时失败。
+  - `entity` 支持目标选择器、UUID、离线玩家名和实体 `CustomName`/`name`，必须恰好选中一个实体；删除不会移除实体已有的 `UUID` 和实体类型 `id`。
+  - `storage` 在命令存储不存在时失败；删除后调试摘要会显示该命令执行前后 storage 的差异。
 - **`set`**：覆盖已有目标。若目标完全不存在，且路径只由普通键组成（如 `user.profile.level`），会自动创建缺失的复合标签；带下标或 `[]` 的路径不会凭空创建数组元素。只有值真正发生变化的目标才计入命令结果，给已有目标设置相同值会失败并返回 0（对应 26.3 的 `Nothing changed`）。
 - **`merge`**：把复合标签递归合并到目标复合标签；来源和传入的源标签都会先深拷贝，不会与目标共享引用。缺失的纯键路径同样会自动创建。只有合并后内容发生变化的目标才计数，合并空的或不改变任何键的复合标签会失败并返回 0。
 - **`append` / `prepend`**：目标是列表或类型数组。**无论源标签是什么类型，源标签整体作为一个元素追加/前置**：`append value []` 会把一个空列表作为新元素加入；`append value [3,4]` 加入的是单元素列表 `[3,4]`，不会把它拆成两个整数；`append value {a:1}` 加入一个复合标签。`from` 来源复制当时的整个标签，同样是单个元素；`string` 和 `compute` 来源分别提供一个字符串或数字标签。对缺失的纯键路径执行 `append` / `prepend` 会创建一个列表，例如 `fresh append value []` 得到 `[[]]`。类型数组作为目标时，源必须是匹配类型的标量元素。
@@ -1186,6 +1191,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 实现 `data remove (block <pos>|entity <target>|storage <storage-id>) <path>`：删除对应目标路径选中的所有标签，成功时结果为 `1`，路径不存在或没有选中任何标签时失败。`block` 缺少方块实体 NBT 时沿用调试服务端回读，删除后清除该方块的谓词缓存；`entity` 必须恰好选中一个实体，删除不会移除实体已有的 `UUID` 和实体类型 `id`；`storage` 保持原有行为。语法高亮现在与 `get`/`merge`/`modify` 一致地区分三种目标：`block` 坐标为数字色，`entity` 目标按选择器/实体目标配色，`storage` 资源位置及后续 NBT 路径分别着色。新增三类目标的删除、谓词缓存清理、身份字段保留、错误路径、解析诊断与高亮回归测试。
 - 修复 `tellraw` 语法高亮：目标选择器（如 `@s`）现在使用选择器/实体目标配色，后面的文本组件按 JSON/SNBT 语法分别着色键、字符串值、数字和布尔值，不再把目标和整个组件都当作绿色字符串。新增用户给出的 `tellraw @s {"text":"VeinMiner enabled for you.","color":"green"}` 以及 `execute run tellraw ...` 的高亮回归测试。
 - 支持 `function <name> with entity <target> [<path>]` 宏参数来源：从单个实体（如 `@s`）的 NBT 路径读取复合标签作为宏参数，省略路径时使用整个实体数据；路径必须恰好选中一个复合标签。修复所属函数调用的语法高亮：`with`、`entity`、实体目标和后续 NBT 路径分别着色，`data` 等路径键不再被误识别为 `data` 命令。补充实体 NBT 宏参数执行、非复合标签报错、解析诊断和高亮回归测试。
 - 行号栏错误标识：当前缓冲区的解析错误、参数校验错误和运行期错误所在行，其行号使用红色背景、白色加粗文字，即使不是当前行也直接可见；当前行本身有错误时红色背景覆盖普通橙色当前行样式。新增未移动光标、相对行号红色背景以及当前错误行优先级回归测试。

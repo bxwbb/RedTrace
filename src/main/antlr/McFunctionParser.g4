@@ -61,11 +61,13 @@ command
     ;
 
 // ==================== data ====================
-// data remove storage <rl> <path>
+// data remove (block <pos>|entity <target>|storage <rl>) <path>
 // data get    storage <rl> <path>
 // data modify storage <rl> <path> set|merge|append|prepend|insert|compute ...
 com_data
     : COM_DATA CH_REMOVE CH_STORAGE resourceLocation nbt_expr
+    | COM_DATA CH_REMOVE KW_BLOCK position nbt_expr
+    | COM_DATA CH_REMOVE KW_ENTITY entityTarget nbt_expr
     | COM_DATA CH_GET    CH_STORAGE resourceLocation (nbt_expr NUMBER?)?
     | COM_DATA CH_GET    KW_BLOCK position (nbt_expr NUMBER?)?
     | COM_DATA CH_GET    KW_ENTITY entityTarget (nbt_expr NUMBER?)?

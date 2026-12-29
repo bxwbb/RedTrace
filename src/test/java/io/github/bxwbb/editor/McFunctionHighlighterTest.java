@@ -784,6 +784,28 @@ class McFunctionHighlighterTest {
         assertStyle(removeStyles, remove, "-1", 0, McFunctionHighlighter.NUMBER);
         assertStyle(removeStyles, remove, "value", 0, McFunctionHighlighter.BLOCK_STATE);
 
+        String removeBlock = "data remove block ~1 72 ~-2 Items[0].count";
+        int[] removeBlockStyles = McFunctionHighlighter.highlight(removeBlock);
+        assertStyle(removeBlockStyles, removeBlock, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(removeBlockStyles, removeBlock, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(removeBlockStyles, removeBlock, "~1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(removeBlockStyles, removeBlock, "72", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(removeBlockStyles, removeBlock, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(removeBlockStyles, removeBlock, "Items", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(removeBlockStyles, removeBlock, "0", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(removeBlockStyles, removeBlock, "count", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String removeEntity = "data remove entity @s data.items[1]";
+        int[] removeEntityStyles = McFunctionHighlighter.highlight(removeEntity);
+        assertStyle(removeEntityStyles, removeEntity, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(removeEntityStyles, removeEntity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(removeEntityStyles, removeEntity, "@s", 0, McFunctionHighlighter.SELECTOR);
+        int removeEntityPath = removeEntity.indexOf("data.items");
+        assertStyle(removeEntityStyles, removeEntity, "data", removeEntityPath,
+                McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(removeEntityStyles, removeEntity, "items", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(removeEntityStyles, removeEntity, "1", 0, McFunctionHighlighter.NUMBER);
+
         String merge = "data merge storage t:d {nested:{value:1},flag:true}";
         int[] mergeStyles = McFunctionHighlighter.highlight(merge);
         assertStyle(mergeStyles, merge, "merge", 0, McFunctionHighlighter.KEYWORD);

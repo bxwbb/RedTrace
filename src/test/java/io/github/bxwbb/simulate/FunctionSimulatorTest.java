@@ -590,6 +590,90 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void dataRemoveSupportsBlockEntityAndStorageTargets() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 70, 0, "minecraft:chest",
+                Map.of("facing", "north"), Map.of("minecraft:chest", true),
+                ReferencedBlock.BlockEntityState.PRESENT,
+                entity("{id:\"minecraft:chest\",CustomName:\"Chest\",nested:{remove:1,keep:2},"
+                        + "Items:[{Slot:0b,id:\"minecraft:stone\",count:5b}]}")));
+        context.entities(List.of(entity("""
+                {id:"minecraft:player",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4],
+                 data:{removeMe:1,keep:2},Tags:["a","b"]}
+                """)));
+
+        Run run = runWithContext(context, """
+                execute store result storage t:o blockResult int 1 run data remove block 0 70 0 nested.remove
+                data remove entity @e[type=player,limit=1] data.removeMe
+                data remove entity @e[type=player,limit=1] UUID
+                data remove entity @e[type=player,limit=1] id
+                data remove entity @e[type=player,limit=1] Tags[0]
+                execute store success storage t:o entitySuccess byte 1 run data remove entity @e[type=player,limit=1] data.keep
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        NbtCompound out = root(run, "t:o");
+        assertEquals("1", out.require("blockResult").toSnbt(),
+                "data remove 成功时结果固定为 1");
+        assertEquals("1b", out.require("entitySuccess").toSnbt());
+
+        ReferencedBlock block = context.block("minecraft:overworld", 0, 70, 0);
+        assertNotNull(block);
+        assertEquals(ReferencedBlock.BlockEntityState.PRESENT, block.blockEntityState());
+        assertTrue(block.typeChecks().isEmpty(), "data remove block 应清除方块谓词缓存");
+        assertEquals(Map.of("facing", "north"), block.states());
+        NbtCompound blockNbt = block.nbt();
+        assertNotNull(blockNbt);
+        assertEquals("{keep:2}", blockNbt.require("nested").toSnbt());
+        assertEquals("\"Chest\"", blockNbt.require("CustomName").toSnbt(),
+                "删除嵌套路径不应影响其他方块实体 NBT");
+
+        NbtCompound player = context.entities().getFirst();
+        assertEquals("{}", player.require("data").toSnbt(),
+                "删除 data.removeMe 后应保留的 data.keep 随后被显式删除");
+        assertEquals("[I;1,2,3,4]", player.require("UUID").toSnbt(),
+                "data remove entity 不应删除实体已有的 UUID");
+        assertEquals("\"minecraft:player\"", player.require("id").toSnbt(),
+                "data remove entity 不应删除实体类型 id");
+        assertEquals("[\"b\"]", player.require("Tags").toSnbt());
+    }
+
+    @Test
+    void dataRemoveMissingPathsAndInvalidBlockTargetsFailButLaterLinesRun() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 70, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.PRESENT,
+                entity("{id:\"minecraft:chest\",n:1}")));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 1, 70, 0, "minecraft:stone",
+                null, Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null));
+        context.entities(List.of(entity("""
+                {id:"minecraft:player",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4],data:{keep:2}}
+                """)));
+
+        Run run = runWithContext(context, """
+                data modify storage t:d present set value 1
+                data remove block 0 70 0 missing
+                data remove block 1 70 0 n
+                data remove entity @e[type=player,limit=1] missing
+                data remove storage t:d missing
+                execute store result storage t:o result int 1 run data remove storage t:d present
+                say still-runs
+                """);
+
+        assertEquals(4, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(0).contains("无法删除方块"),
+                run.recorder().errors.get(0));
+        assertTrue(run.recorder().errors.get(1).contains("不是方块实体"),
+                run.recorder().errors.get(1));
+        assertTrue(run.recorder().errors.get(2).contains("无法删除 entity"),
+                run.recorder().errors.get(2));
+        assertTrue(run.recorder().errors.get(3).contains("无法删除 storage"),
+                run.recorder().errors.get(3));
+        assertEquals("1", root(run, "t:o").require("result").toSnbt());
+        assertEquals(List.of("still-runs"), run.recorder().says);
+    }
+
+    @Test
     void dataMergeSupportsBlockEntityAndStorageTargets() throws IOException {
         Path pack = tempDir.resolve("data-merge-targets");
         Path main = writeFunction(pack, "demo:main", """

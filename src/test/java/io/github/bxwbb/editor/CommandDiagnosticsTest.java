@@ -205,4 +205,14 @@ class CommandDiagnosticsTest {
         assertTrue(CommandDiagnostics.parse(buffer(
                 "function vm:detection/check_present with entity @s data\n")).isEmpty());
     }
+
+    @Test
+    void dataRemoveBlockAndEntityTargetsProduceNoParseDiagnostic() throws IOException {
+        List<EditorDiagnostic> diagnostics = CommandDiagnostics.parse(buffer("""
+                data remove block ~ 70 ~-2 Items[0].count
+                data remove entity @s data.items[1]
+                data remove storage demo:data root.list[0]
+                """));
+        assertTrue(diagnostics.isEmpty(), diagnostics.toString());
+    }
 }

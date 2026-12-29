@@ -982,9 +982,24 @@ final class McFunctionHighlighter {
                 }
             }
             case "remove" -> {
-                cursor = highlightDataKeyword(line, styles, cursor, "storage");
-                if (cursor < 0) return;
-                cursor = highlightDataStorageId(line, styles, cursor);
+                int targetStart = cursor;
+                int targetEnd = scanDataWord(line, targetStart);
+                if (targetEnd == targetStart) return;
+                String target = line.substring(targetStart, targetEnd);
+                if (!target.equals("block") && !target.equals("entity")
+                        && !target.equals("storage")) {
+                    return;
+                }
+                Arrays.fill(styles, targetStart, targetEnd, KEYWORD);
+                cursor = targetEnd;
+                if (target.equals("block")) {
+                    int coordinatesEnd = highlightCoordinates(line, styles, cursor);
+                    if (coordinatesEnd > cursor) cursor = coordinatesEnd;
+                } else if (target.equals("entity")) {
+                    cursor = highlightDataEntityTarget(line, styles, cursor);
+                } else {
+                    cursor = highlightDataStorageId(line, styles, cursor);
+                }
                 highlightDataPath(line, styles, cursor);
             }
             case "merge" -> {

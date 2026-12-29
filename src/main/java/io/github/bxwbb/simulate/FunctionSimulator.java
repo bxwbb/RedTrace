@@ -2746,8 +2746,44 @@ public final class FunctionSimulator {
         }
 
         if (data.CH_REMOVE() != null) {
-            String storageId = data.resourceLocation().getText();
             NbtPath path = NbtPath.parse(data.nbt_expr().getText());
+            if (data.KW_BLOCK() != null) {
+                DataBlockTarget target = resolveDataBlock(data.position());
+                int[] position = target.coordinates();
+                String coordinates = position[0] + " " + position[1] + " " + position[2];
+                ReferencedBlock block = target.block();
+                if (block.blockEntityState() == ReferencedBlock.BlockEntityState.ABSENT) {
+                    throw new CommandExecutionException("方块 " + coordinates + " 不是方块实体");
+                }
+                if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT
+                        || block.nbt() == null) {
+                    throw new CommandExecutionException("无法读取方块 " + coordinates + " 的方块实体 NBT");
+                }
+                NbtCompound root = block.nbt();
+                if (path.remove(root) == 0) {
+                    throw new CommandExecutionException(
+                            "无法删除方块 " + coordinates + " 的路径 " + path.describe() + "：目标不存在");
+                }
+                context.putBlock(new ReferencedBlock(block.dimension(), block.x(), block.y(), block.z(),
+                        block.type(), block.states(), Map.of(),
+                        ReferencedBlock.BlockEntityState.PRESENT, root));
+                return CommandResult.success(1);
+            }
+            if (data.KW_ENTITY() != null) {
+                NbtCompound entity = resolveSingleEntityTarget(
+                        data.entityTarget(), "data remove entity", call);
+                UUID uuid = entityUuid(entity);
+                NbtTag id = entity.get("id");
+                int removed = path.remove(entity);
+                restoreEntityIdentity(entity, uuid, id);
+                if (removed == 0) {
+                    throw new CommandExecutionException(
+                            "无法删除 entity " + data.entityTarget().getText() + " 的路径 "
+                                    + path.describe() + "：目标不存在");
+                }
+                return CommandResult.success(1);
+            }
+            String storageId = data.resourceLocation().getText();
             NbtCompound root = context.storage().findRoot(storageId);
             if (root == null) {
                 throw new CommandExecutionException("storage " + storageId + " 不存在");
