@@ -456,13 +456,21 @@ class MinecraftServerDebugLifecycleUiTest {
             assertTrue(jumped.lines().stream().anyMatch(line ->
                             line.contains(EmacsRenderer.DEBUG_TREE_SELECTED_STYLE) && line.contains(pigUuid)),
                     "跳转后实体树中的对应条目应可见并处于选中状态");
+            assertTrue(server.sentCommands.stream()
+                            .noneMatch(command -> command.startsWith("tellraw @a")),
+                    "从调用者链接跳转只选中实体节点，不应自动发送传送消息：" + server.sentCommands);
+            session.handleKey(KeyEvent.ctrl('c'));
+            session.handleKey(KeyEvent.character('g'));
+            assertTrue(server.sentCommands.stream()
+                            .anyMatch(command -> command.startsWith("tellraw @a")),
+                    "选中实体节点后按 C-c g 应发送传送消息：" + server.sentCommands);
         } finally {
             EditorLocalization.restore(snapshot);
         }
     }
 
     @Test
-    void selectingEntityTreeNodeSendsTeleportTellrawToServer() throws Exception {
+    void pressingCtrlCGOnSelectedEntityTreeNodeSendsTeleportTellrawToServer() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {
             EditorLocalization.initialize(tempDir, Locale.US);
@@ -504,12 +512,21 @@ class MinecraftServerDebugLifecycleUiTest {
                 press(session, 'n');
                 assertEquals(DebugStorageTree.ENTITIES_PATH + "/0",
                         session.debugSelectedStorageTreePath());
+                assertFalse(server.sentCommands.stream()
+                                .anyMatch(command -> command.startsWith("tellraw @a")),
+                        "仅选中节点不应发送传送消息：" + server.sentCommands);
+                session.handleKey(KeyEvent.ctrl('c'));
+                session.handleKey(KeyEvent.character('g'));
                 assertEquals(1, server.sentCommands.stream().filter(pigCommand::equals).count(),
                         server.sentCommands.toString());
 
                 press(session, 'n');
                 assertEquals(DebugStorageTree.ENTITIES_PATH + "/1",
                         session.debugSelectedStorageTreePath());
+                assertFalse(server.sentCommands.stream().anyMatch(playerCommand::equals),
+                        "移动到另一个实体节点时不应自动发送：" + server.sentCommands);
+                session.handleKey(KeyEvent.ctrl('c'));
+                session.handleKey(KeyEvent.character('g'));
                 assertEquals(1, server.sentCommands.stream().filter(playerCommand::equals).count(),
                         server.sentCommands.toString());
                 assertTrue(server.executedCommands.stream()

@@ -3725,7 +3725,6 @@ public final class EmacsSession {
         debugTreeSelectedPath = rows.get(next).path();
         ensureDebugTreeSelectionVisible();
         message = "";
-        executeSelectedDebugEntityTellraw();
     }
 
     private void toggleSelectedDebugStorageTreeNode() {
@@ -3759,7 +3758,6 @@ public final class EmacsSession {
                 debugTreeSelectedPath = row.path();
                 ensureDebugTreeSelectionVisible();
                 message = "";
-                executeSelectedDebugEntityTellraw();
                 return;
             }
         }
@@ -4378,6 +4376,10 @@ public final class EmacsSession {
                 jumpToDebugEntity(entityUuid);
                 return;
             }
+            if (debugStorageTree.entityTellrawCommandByPath(debugTreeSelectedPath) != null) {
+                sendSelectedDebugEntityTellraw();
+                return;
+            }
         }
         if (debugSessionActive()) {
             message = EditorLocalization.t("Cannot follow function links while debugging; finish or press C-c C-q");
@@ -4429,11 +4431,10 @@ public final class EmacsSession {
             ensureCursorVisible(debugHighlightWindow);
         }
         message = EditorLocalization.t("Jumped to entity: %s", uuid);
-        executeSelectedDebugEntityTellraw();
     }
 
-    /** 选中游戏上下文树中显示 UUID 的顶层实体节点时，通过调试服务端发送可点击传送的 tellraw。 */
-    private void executeSelectedDebugEntityTellraw() {
+    /** 已选中游戏上下文树中显示 UUID 的顶层实体节点时按 C-c g，通过调试服务端发送可点击传送的 tellraw。 */
+    private void sendSelectedDebugEntityTellraw() {
         if (!debugStorageTreeNavigationActive()) {
             return;
         }
@@ -4443,6 +4444,7 @@ public final class EmacsSession {
         }
         MinecraftServerLifecycle lifecycle = serverLifecycle;
         if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            message = EditorLocalization.t("Minecraft server is not running");
             return;
         }
         try {
