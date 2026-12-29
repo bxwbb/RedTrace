@@ -70,6 +70,8 @@ com_data
     | COM_DATA CH_MERGE  KW_BLOCK position snbt
     | COM_DATA CH_MERGE  KW_ENTITY entityTarget snbt
     | COM_DATA CH_MODIFY CH_STORAGE resourceLocation nbt_expr dataAction
+    | COM_DATA CH_MODIFY KW_BLOCK position nbt_expr dataAction
+    | COM_DATA CH_MODIFY KW_ENTITY entityTarget nbt_expr dataAction
     ;
 
 dataAction

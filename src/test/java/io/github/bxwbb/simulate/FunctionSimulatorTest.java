@@ -478,6 +478,67 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void dataModifySupportsBlockEntityAndStorageTargets() throws IOException {
+        Path pack = tempDir.resolve("data-modify-targets");
+        Path main = writeFunction(pack, "demo:main", """
+                execute if predicate luisb1202:random2.5 run data modify entity @s[tag=afijo_infernal,tag=!b4_h8_enem,tag=!no_estigia] DeathLootTable set value "luisb1202:entities/estigia"
+                data modify block 0 70 0 nested set value {a:1}
+                data modify block 0 70 0 Items[0].count compute add value 2
+                data modify entity @e[type=pig,limit=1] Stats.Kills compute add value 1
+                data modify entity @e[type=pig,limit=1] Tags append value "new"
+                data modify entity @e[type=pig,limit=1] UUID set value [I;9,9,9,9]
+                data modify entity @e[type=pig,limit=1] id set value "minecraft:cow"
+                execute store result storage t:o changed int 1 run data modify storage t:d list append value 3
+                """);
+        writePredicate(pack, "luisb1202:random2.5",
+                "{\"condition\":\"minecraft:random_chance\",\"chance\":1.0}");
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4],"
+                        + "Tags:[\"afijo_infernal\"]}"),
+                entity("{id:\"minecraft:pig\",Pos:[1.0d,0.0d,0.0d],UUID:[I;2,3,4,5],"
+                        + "Stats:{Kills:1}}")));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 70, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.PRESENT,
+                entity("{id:\"minecraft:chest\",Items:[{Slot:0b,id:\"minecraft:stone\",count:5b}]}")));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, main, pack, recorder, SimulationOptions.defaults());
+
+        simulator.run();
+
+        assertEquals(0, simulator.getFailedCommandCount(), recorder.errors.toString());
+
+        NbtCompound player = context.entities().getFirst();
+        assertEquals("\"luisb1202:entities/estigia\"",
+                player.require("DeathLootTable").toSnbt());
+
+        ReferencedBlock block = context.block("minecraft:overworld", 0, 70, 0);
+        assertNotNull(block);
+        NbtCompound blockNbt = block.nbt();
+        assertNotNull(blockNbt);
+        assertEquals("{a:1}", blockNbt.require("nested").toSnbt());
+        assertEquals("7b", io.github.bxwbb.storage.NbtPath.parse("Items[0].count")
+                .getOne(blockNbt).toSnbt());
+
+        NbtCompound pig = context.entities().get(1);
+        assertEquals("{Kills:2}", pig.require("Stats").toSnbt());
+        assertEquals("[\"new\"]", pig.require("Tags").toSnbt());
+        assertEquals("[I;2,3,4,5]", pig.require("UUID").toSnbt(),
+                "data modify entity 不应改写实体已有的 UUID");
+        assertEquals("minecraft:pig", ((NbtString) pig.require("id")).value(),
+                "data modify entity 不应改写实体类型 id");
+
+        NbtCompound out = assertInstanceOf(NbtCompound.class,
+                context.storage().findRoot("t:o"));
+        assertEquals("1", out.require("changed").toSnbt());
+        NbtCompound storage = assertInstanceOf(NbtCompound.class,
+                context.storage().findRoot("t:d"));
+        assertEquals("[3]", storage.require("list").toSnbt());
+        assertEquals(0, simulator.getFailedCommandCount(), recorder.errors.toString());
+    }
+
+    @Test
     void dataMergeSupportsBlockEntityAndStorageTargets() throws IOException {
         Path pack = tempDir.resolve("data-merge-targets");
         Path main = writeFunction(pack, "demo:main", """

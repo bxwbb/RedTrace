@@ -1697,9 +1697,8 @@ public final class FunctionSimulator {
             return executeDataMerge(data, call);
         }
 
-        String storageId = data.resourceLocation().getText();
-
         if (data.CH_REMOVE() != null) {
+            String storageId = data.resourceLocation().getText();
             NbtPath path = NbtPath.parse(data.nbt_expr().getText());
             NbtCompound root = context.storage().findRoot(storageId);
             if (root == null) {
@@ -1714,50 +1713,103 @@ public final class FunctionSimulator {
         }
 
         if (data.CH_MODIFY() != null) {
-            NbtPath path = NbtPath.parse(data.nbt_expr().getText());
-            McFunctionParser.DataActionContext action = data.dataAction();
-            NbtTag value = resolveDataSource(action.dataSource());
-            NbtCompound root = context.storage().root(storageId);
-            int changed;
-            if (action.CH_SET() != null) {
-                changed = path.set(root, value);
-            } else if (action.CH_MERGE() != null) {
-                if (!(value instanceof NbtCompound compound)) {
-                    throw new CommandExecutionException(
-                            "merge 的数据源必须是复合标签，实际为 " + value.toSnbt());
-                }
-                changed = path.merge(root, compound);
-            } else if (action.CH_APPEND() != null) {
-                changed = path.append(root, value);
-            } else if (action.CH_PREPEND() != null) {
-                changed = path.prepend(root, value);
-            } else if (action.CH_INSERT() != null) {
-                int index;
-                try {
-                    index = Integer.parseInt(action.NUMBER().getText());
-                } catch (NumberFormatException exception) {
-                    throw new CommandExecutionException("insert 的下标无效：" + action.NUMBER().getText());
-                }
-                changed = path.insert(root, index, value);
-            } else if (action.CH_COMPUTE() != null) {
-                if (!(value instanceof NbtScalar scalar)) {
-                    throw new CommandExecutionException(
-                            "compute 的数据源必须是数字，实际为 " + value.toSnbt());
-                }
-                changed = path.compute(root, action.ID().getText(), scalar);
-            } else {
-                throw new CommandExecutionException("不支持的 data modify 操作");
-            }
+            return executeDataModify(data);
+        }
 
+        throw new CommandExecutionException("不支持的 data 子命令");
+    }
+
+    /** data modify (block|entity|storage) <target> <path> <action> <source>。 */
+    private CommandResult executeDataModify(McFunctionParser.Com_dataContext data) {
+        NbtPath path = NbtPath.parse(data.nbt_expr().getText());
+        McFunctionParser.DataActionContext action = data.dataAction();
+        NbtTag value = resolveDataSource(action.dataSource());
+
+        if (data.KW_BLOCK() != null) {
+            DataBlockTarget target = resolveDataBlock(data.position());
+            int[] position = target.coordinates();
+            String coordinates = position[0] + " " + position[1] + " " + position[2];
+            ReferencedBlock block = target.block();
+            if (block.blockEntityState() == ReferencedBlock.BlockEntityState.ABSENT) {
+                throw new CommandExecutionException("方块 " + coordinates + " 不是方块实体");
+            }
+            if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT
+                    || block.nbt() == null) {
+                throw new CommandExecutionException("无法读取方块 " + coordinates + " 的方块实体 NBT");
+            }
+            NbtCompound root = block.nbt();
+            int changed = applyDataAction(path, root, action, value);
             if (changed == 0) {
-                throw new CommandExecutionException(
-                        "无法修改 storage " + storageId + " 的路径 " + path.describe()
-                                + "：目标不存在、类型不符或下标越界");
+                throw dataModifyPathError("方块 " + coordinates, path);
+            }
+            context.putBlock(new ReferencedBlock(block.dimension(), block.x(), block.y(), block.z(),
+                    block.type(), block.states(), Map.of(),
+                    ReferencedBlock.BlockEntityState.PRESENT, root));
+            return CommandResult.success(changed);
+        }
+
+        if (data.KW_ENTITY() != null) {
+            NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data modify entity");
+            UUID uuid = entityUuid(entity);
+            NbtTag id = entity.get("id");
+            int changed = applyDataAction(path, entity, action, value);
+            restoreEntityIdentity(entity, uuid, id);
+            if (changed == 0) {
+                throw dataModifyPathError("entity " + data.entityTarget().getText(), path);
             }
             return CommandResult.success(changed);
         }
 
-        throw new CommandExecutionException("不支持的 data 子命令");
+        String storageId = data.resourceLocation().getText();
+        NbtCompound root = context.storage().root(storageId);
+        int changed = applyDataAction(path, root, action, value);
+        if (changed == 0) {
+            throw dataModifyPathError("storage " + storageId, path);
+        }
+        return CommandResult.success(changed);
+    }
+
+    private static int applyDataAction(NbtPath path, NbtCompound root,
+                                       McFunctionParser.DataActionContext action, NbtTag value) {
+        if (action.CH_SET() != null) {
+            return path.set(root, value);
+        }
+        if (action.CH_MERGE() != null) {
+            if (!(value instanceof NbtCompound compound)) {
+                throw new CommandExecutionException(
+                        "merge 的数据源必须是复合标签，实际为 " + value.toSnbt());
+            }
+            return path.merge(root, compound);
+        }
+        if (action.CH_APPEND() != null) {
+            return path.append(root, value);
+        }
+        if (action.CH_PREPEND() != null) {
+            return path.prepend(root, value);
+        }
+        if (action.CH_INSERT() != null) {
+            int index;
+            try {
+                index = Integer.parseInt(action.NUMBER().getText());
+            } catch (NumberFormatException exception) {
+                throw new CommandExecutionException("insert 的下标无效：" + action.NUMBER().getText());
+            }
+            return path.insert(root, index, value);
+        }
+        if (action.CH_COMPUTE() != null) {
+            if (!(value instanceof NbtScalar scalar)) {
+                throw new CommandExecutionException(
+                        "compute 的数据源必须是数字，实际为 " + value.toSnbt());
+            }
+            return path.compute(root, action.ID().getText(), scalar);
+        }
+        throw new CommandExecutionException("不支持的 data modify 操作");
+    }
+
+    private static CommandExecutionException dataModifyPathError(String target, NbtPath path) {
+        return new CommandExecutionException(
+                "无法修改 " + target + " 的路径 " + path.describe()
+                        + "：目标不存在、类型不符或下标越界");
     }
 
     /** data merge (block|entity|storage) <target> <nbt>。 */
@@ -1804,10 +1856,14 @@ public final class FunctionSimulator {
         UUID uuid = entityUuid(entity);
         NbtTag id = entity.get("id");
         entity.merge(compound);
-        // 与 /data merge entity 的实体身份语义一致：合并数据不能改写已有的 UUID 和实体类型 id。
+        restoreEntityIdentity(entity, uuid, id);
+        return CommandResult.success(1);
+    }
+
+    /** data merge/modify entity 不能改写实体已有的 UUID 和实体类型 id。 */
+    private static void restoreEntityIdentity(NbtCompound entity, UUID uuid, NbtTag id) {
         if (uuid != null) entity.put("UUID", uuidIntArray(uuid));
         if (id != null) entity.put("id", id.copy());
-        return CommandResult.success(1);
     }
 
     /** data get 的公共入口：支持 block、entity 和 storage 三种目标。 */

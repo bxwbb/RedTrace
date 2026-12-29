@@ -537,6 +537,43 @@ class McFunctionHighlighterTest {
         assertStyle(mergeEntityStyles, mergeEntity, "nested", 0, McFunctionHighlighter.BLOCK_STATE);
         assertStyle(mergeEntityStyles, mergeEntity, "value", 0, McFunctionHighlighter.BLOCK_STATE);
 
+        String modifyEntity = "execute if predicate luisb1202:random2.5 run data modify entity "
+                + "@s[tag=afijo_infernal,tag=!b4_h8_enem,tag=!no_estigia] "
+                + "DeathLootTable set value \"luisb1202:entities/estigia\"";
+        int[] modifyEntityStyles = McFunctionHighlighter.highlight(modifyEntity);
+        assertStyle(modifyEntityStyles, modifyEntity, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(modifyEntityStyles, modifyEntity, "modify", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(modifyEntityStyles, modifyEntity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(modifyEntityStyles, modifyEntity, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(modifyEntityStyles, modifyEntity, "tag", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(modifyEntityStyles, modifyEntity, "afijo_infernal", 0,
+                McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(modifyEntityStyles, modifyEntity, "!b4_h8_enem", 0,
+                McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(modifyEntityStyles, modifyEntity, "!no_estigia", 0,
+                McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(modifyEntityStyles, modifyEntity, "DeathLootTable", 0,
+                McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(modifyEntityStyles, modifyEntity, "set", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(modifyEntityStyles, modifyEntity, "value", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(modifyEntityStyles, modifyEntity, "\"luisb1202:entities/estigia\"", 0,
+                McFunctionHighlighter.STRING);
+        assertStyle(modifyEntityStyles, modifyEntity, "luisb1202:random2.5", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+
+        String modifyBlock = "data modify block ~ 70 ~-2 nested.value set value {a:1}";
+        int[] modifyBlockStyles = McFunctionHighlighter.highlight(modifyBlock);
+        assertStyle(modifyBlockStyles, modifyBlock, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(modifyBlockStyles, modifyBlock, "~", modifyBlock.indexOf("block ~") + "block ".length(),
+                McFunctionHighlighter.NUMBER);
+        assertStyle(modifyBlockStyles, modifyBlock, "70", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(modifyBlockStyles, modifyBlock, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(modifyBlockStyles, modifyBlock, "nested", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(modifyBlockStyles, modifyBlock, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(modifyBlockStyles, modifyBlock, "set", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(modifyBlockStyles, modifyBlock, "a", modifyBlock.indexOf("{a:") + 1,
+                McFunctionHighlighter.BLOCK_STATE);
+
         String snbt = "data modify storage t:d data.value.set set value "
                 + "{data:{get:1},value:2,list:[1,2],flag:true}";
         int[] snbtStyles = McFunctionHighlighter.highlight(snbt);
