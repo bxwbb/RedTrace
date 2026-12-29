@@ -536,6 +536,33 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void dataRemoveEntityPathKeysUsePathColorsNotCommandColors() {
+        String line = "data remove entity @s data.cursor";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "data", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@s", 0, McFunctionHighlighter.SELECTOR);
+        int pathStart = line.indexOf("data.cursor");
+        assertStyle(styles, line, "data", pathStart, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(styles, line, "cursor", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String execute = "execute as @s run data remove entity @s data.cursor";
+        int[] executeStyles = McFunctionHighlighter.highlight(execute);
+        int executePathStart = execute.indexOf("data.cursor");
+        assertStyle(executeStyles, execute, "data", executePathStart,
+                McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(executeStyles, execute, "cursor", 0, McFunctionHighlighter.BLOCK_STATE);
+
+        String macro = "$data remove entity @s data.cursor";
+        int[] macroStyles = McFunctionHighlighter.highlight(macro);
+        int macroPathStart = macro.indexOf("data.cursor");
+        assertStyle(macroStyles, macro, "data", macroPathStart,
+                McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(macroStyles, macro, "cursor", 0, McFunctionHighlighter.BLOCK_STATE);
+    }
+
+    @Test
     void highlightsMacroPlaceholdersAndNumbersWithSuffixes() {
         String line = "data modify storage t:d n compute add value $(amount) 1b -2.5f .5d 1e3";
         int[] styles = McFunctionHighlighter.highlight(line);
