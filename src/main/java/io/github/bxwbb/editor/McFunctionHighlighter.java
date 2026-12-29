@@ -59,6 +59,7 @@ final class McFunctionHighlighter {
         if (highlightScoreboardObjectiveAdd(line, styles)) return styles;
         if (highlightScoreboardObjectiveRemove(line, styles)) return styles;
         if (highlightScoreboardPlayersModify(line, styles)) return styles;
+        if (highlightScoreboardPlayersOperation(line, styles)) return styles;
         int length = line.length();
         int index = 0;
         boolean atCommandStart = true;
@@ -218,7 +219,8 @@ final class McFunctionHighlighter {
                 if (atCommandStart && word.equals("scoreboard")
                         && (highlightScoreboardObjectiveAdd(line, styles, start)
                         || highlightScoreboardObjectiveRemove(line, styles, start)
-                        || highlightScoreboardPlayersModify(line, styles, start))) {
+                        || highlightScoreboardPlayersModify(line, styles, start)
+                        || highlightScoreboardPlayersOperation(line, styles, start))) {
                     index = length;
                     atCommandStart = false;
                     firstCommand = false;
@@ -1512,6 +1514,68 @@ final class McFunctionHighlighter {
         while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
         if (index > scoreStart) Arrays.fill(styles, scoreStart, index, NUMBER);
         return true;
+    }
+
+    /** `scoreboard players operation <targets> <targetObjective> <operation> <source> <sourceObjective>`。 */
+    private static boolean highlightScoreboardPlayersOperation(String line, int[] styles) {
+        return highlightScoreboardPlayersOperation(line, styles, skipSpaces(line, 0));
+    }
+
+    private static boolean highlightScoreboardPlayersOperation(String line, int[] styles,
+                                                               int startIndex) {
+        int index = startIndex;
+        int start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("scoreboard")) return false;
+        int commandEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("players")) return false;
+        int playersEnd = index;
+        index = skipSpaces(line, index);
+        start = index;
+        while (index < line.length() && isWordChar(line.charAt(index))) index++;
+        if (!line.substring(start, index).equals("operation")) return false;
+        int actionEnd = index;
+
+        Arrays.fill(styles, startIndex, commandEnd, COMMAND);
+        Arrays.fill(styles, skipSpaces(line, commandEnd), playersEnd, KEYWORD);
+        Arrays.fill(styles, skipSpaces(line, playersEnd), actionEnd, KEYWORD);
+
+        index = skipSpaces(line, actionEnd);
+        index = highlightScoreboardOperationHolder(line, styles, index);
+        index = skipSpaces(line, index);
+        index = highlightScoreboardOperationToken(line, styles, index, OBJECTIVE);
+        index = skipSpaces(line, index);
+        index = highlightScoreboardOperationToken(line, styles, index, KEYWORD);
+        index = skipSpaces(line, index);
+        index = highlightScoreboardOperationHolder(line, styles, index);
+        index = skipSpaces(line, index);
+        highlightScoreboardOperationToken(line, styles, index, OBJECTIVE);
+        return true;
+    }
+
+    private static int highlightScoreboardOperationHolder(String line, int[] styles, int index) {
+        if (index >= line.length()) return index;
+        if (isSelectorStart(line, index)) {
+            int end = scanSelector(line, index);
+            highlightSelector(line, styles, index, end);
+            return end;
+        }
+        int start = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index > start) Arrays.fill(styles, start, index, OBJECTIVE);
+        return index;
+    }
+
+    private static int highlightScoreboardOperationToken(String line, int[] styles,
+                                                         int index, int style) {
+        if (index >= line.length()) return index;
+        int start = index;
+        while (index < line.length() && !Character.isWhitespace(line.charAt(index))) index++;
+        if (index > start) Arrays.fill(styles, start, index, style);
+        return index;
     }
 
     private static int scanString(String line, int start, char quote) {

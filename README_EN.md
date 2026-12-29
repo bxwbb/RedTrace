@@ -751,12 +751,12 @@ RedTrace provides an in-memory scoreboard subset:
 
 - `<targets>` may be a selector matching multiple entities (`@a`, `@e[type=pig]`, ...), and every selected entity gets the score; a literal fake-player/entity name such as `Alex` or `#test` is also accepted
 - Hidden fake-player names beginning with `#` (such as `#leafdecay_hook` or `#installed`) are valid score holders in `scoreboard players set/add/remove/get/reset`, `execute if/unless score`, and `execute store result/success score`; a `#` at the start of a line still comments out the whole line
-- For plural targets, `*` expands to every score holder currently tracked by the scoreboard; `set`, `add`, `remove` and `reset` support multiple targets and `*`. Plural operations return 1 on success (`reset` returns the number handled)
+- For plural targets, `*` expands to every score holder currently tracked by the scoreboard; `set`, `add`, `remove` and `reset` support multiple targets and `*`. `set`/`add`/`remove` return 1 on success, `reset` returns the number handled, and `operation` supports multiple targets/sources and returns the sum of final target scores (see below)
 - `<objective>` is an existing objective name and supports dotted names such as `vmr.run`
 - `<score>` is a 32-bit integer (`-2147483648..2147483647`); out-of-range/non-integer values or a missing objective produce command errors
 - success returns 1 even when multiple entities are selected
 - highlighting: command blue, `players`/`set`/`add`/`remove` keyword purple, selector targets with teal variables, purple parameter keys and soft green parameter values, literal targets sky blue, `<objective>` sky blue and `<score>` peach; the same colors also apply after `execute ... run` (and `return run`), not only to a `scoreboard` command at the start of a line
-- Singular `<target>` commands (currently the holder parameters of `get` and `operation`) accept exactly one score holder; `*` is invalid there and multiple selector matches are rejected
+- Singular `<target>` commands (currently the holder parameter of `get`) accept exactly one score holder; `*` is invalid there and multiple selector matches are rejected
 
 ### `scoreboard players add`
 
@@ -770,6 +770,18 @@ scoreboard players add <targets> <objective> <score>
 - The sum is clamped to the 32-bit signed range (values above `2147483647` are stored as the maximum); success returns `1`
 - `remove` uses the same syntax and non-negative restriction, subtracting from the current score (treated as `0` when missing); negative values also error
 - Highlighting matches `set`: `players`/`add`/`remove` are purple keywords, selector targets use selector colors, literal targets and `<objective>` are sky blue, and `<score>` is peach
+
+### `scoreboard players operation`
+
+```text
+scoreboard players operation <targets> <targetObjective> <operation> <source> <sourceObjective>
+```
+
+- `<operation>` supports `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `<`, `>`, `><`: assignment, addition, subtraction, multiplication, floor division, remainder, minimum, maximum and swapping the target/source scores.
+- For each target, a missing target score is first created as 0, then the source list is processed in order; a missing source score is also created as 0 before the operation. `+=`, `-=` and `*=` use 32-bit wrapping integer arithmetic; `/=` uses `Math.floorDiv` and `%=` uses `Math.floorMod` (the remainder takes the divisor's sign). Division by zero fails the command. Except for `><`, source scores are not changed.
+- Targets and sources accept target selectors, player names/UUIDs, `#` fake-player names and `*` (all holders currently tracked by the scoreboard). With several targets/sources, targets are the outer loop and sources the inner loop: each target completes all source operations before the next target is processed. Ordering follows the target selector's returned order. In real 26.3, `@e` does not default to distance order; `@p` or `@e[sort=nearest]` provides near-to-far order, and RedTrace does not sort again.
+- On success, success=1 and result is the sum of every target's final score after all source operations (32-bit addition), so `execute store result` can capture it. Failures such as division by zero abort the command while retaining changes already completed.
+- Highlighting: `scoreboard` command blue, `players`/`operation` purple keywords, target/source holders colored as selectors or literal names, both objectives sky blue, and the operation symbol a purple keyword.
 
 ### `scoreboard objectives remove`
 
@@ -955,7 +967,7 @@ docs/DEBUG_API.md               Debugger API and NeoForge integration
 .\gradlew.bat ciTest
 ```
 
-`test` and `ciTest` both run the complete suite: all 68 test classes and 541 tests. The 12 formerly excluded historical UI test classes (45 cases) have been updated to current editor and debugger behavior and are back in the full gate.
+`test` and `ciTest` both run the complete suite: all 68 test classes and 544 tests. The 12 formerly excluded historical UI test classes (45 cases) have been updated to current editor and debugger behavior and are back in the full gate.
 
 Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard operations, command/function/macro/tag/return/random semantics, predicates and numeric providers, CLI behavior, debugger API events/breakpoints/stepping, editor key decoding and rendering, Dired, editing/saving, window management, syntax highlighting, breakpoint persistence and debug traces.
 
@@ -963,6 +975,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Completed `scoreboard players operation <targets> <targetObjective> <operation> <source> <sourceObjective>`: all nine operations (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `<`, `>`, `><`), multiple targets and sources (targets outer, sources inner), missing target/source scores created as 0, Java `Math.floorDiv`/`Math.floorMod`, 32-bit overflow wraparound, and failure on division by zero. A successful command returns the sum of every target's final score. Added dedicated highlighting, arithmetic/edge-case, missing-holder, multi-target/multi-source and result tests, verified against a real 26.3 server.
 - Fixed RedTrace-launched Minecraft clients being closed by debug or ordinary simulations: clients are no longer unconditionally closed when a simulation starts or ends, and are closed only when the server process actually stops, their player leaves, or RedTrace exits. Clients stay open while debug and ordinary simulations reuse a manual server. Added regression tests for keeping manual-server clients across debug/ordinary simulations and closing them when the server stops.
 - Implemented Java Edition 26.3 `execute (if|unless) items block|entity <source> <slots> <item-predicate>`, covering entity equipment (`weapon.*`, `armor.*`, `saddle`, etc.), player hotbar/inventory/ender chest and block containers (`container.*`, `contents`); item predicates support `*`, item IDs, data-pack `#item-tags`, bundled vanilla 26.3 item tags, `count`, `custom_data~{...}`, NBT equality/subset matching for other components, and the vanilla enchantment-predicate list format for `enchantments~[...]` / `stored_enchantments~[...]`. A successful `if` returns the sum of matching item counts; successful `unless` returns 1. Wired into execute previews and syntax highlighting, with regression tests for the user's example-equivalent command, multiple entities/slots, player inventories, block containers, tags and component predicates. Arbitrary SNBT slot sources and custom registered slot sources remain unimplemented.
 - Refactored Minecraft server startup and lifecycle: added manual `mts -s`/`mts -rs` startup with Java-native `-Xms`/`-Xmx` memory arguments; `-s` keeps generated runtime data, while `-rs` clears it before startup and keeps the required installation files. The server now distinguishes automatic and manual ownership: debug and normal simulations still start a temporary server automatically when no manual server exists and stop and clean it afterward; an existing manual server (running or starting) is reused without launching a second process, and ending the simulation restores the pre-use tick state without stopping or cleaning it. `mts -c`/`-u`/`-ue`/`-us`/`-j` are also available outside debug mode while a manual server is running; exiting RedTrace stops a manual server but keeps its world and other data. Added regression tests for startup options, memory arguments, `-rs` cleanup, the single-instance rule, reuse, cancellation and exit, and verified startup arguments plus real tick query/freeze/restore feedback against a 26.3 server.

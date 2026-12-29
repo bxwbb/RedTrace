@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -160,15 +161,96 @@ class ScoreboardObjectiveAddTest {
                 scoreboard players add * points 3
                 scoreboard players remove * points 2
                 scoreboard players get * points
-                scoreboard players operation * points += Alex points
+        scoreboard players operation * points += Alex points
                 """);
         Scoreboard board = run.context().scoreboard();
-        assertEquals(6, board.get("Alex", "points"));
-        assertEquals(6, board.get("Bob", "points"));
-        assertEquals(1, board.get("Carol", "points"));
-        assertEquals(2, run.recorder().errors.size(), run.recorder().errors.toString());
+        assertEquals(12, board.get("Alex", "points"));
+        assertEquals(18, board.get("Bob", "points"));
+        assertEquals(13, board.get("Carol", "points"));
+        assertEquals(43, run.recorder().results.getLast().result(),
+                "operation 的 result 是各目标运算后分数之和");
+        assertEquals(1, run.recorder().errors.size(), run.recorder().errors.toString());
         assertTrue(run.recorder().errors.get(0).contains("* 无效"), run.recorder().errors.get(0));
-        assertTrue(run.recorder().errors.get(1).contains("* 无效"), run.recorder().errors.get(1));
+    }
+
+    @Test
+    void operationSupportsAllOperatorsJavaRoundingOverflowAndMissingScores()
+            throws IOException {
+        Run run = run("""
+                scoreboard objectives add a dummy
+                scoreboard objectives add b dummy
+                scoreboard players set B b 3
+                scoreboard players set Eq a 10
+                scoreboard players operation Eq a = B b
+                scoreboard players set Add a 10
+                scoreboard players operation Add a += B b
+                scoreboard players set Sub a 10
+                scoreboard players operation Sub a -= B b
+                scoreboard players set Mul a 10
+                scoreboard players operation Mul a *= B b
+                scoreboard players set Div a 10
+                scoreboard players operation Div a /= B b
+                scoreboard players set Mod a 10
+                scoreboard players operation Mod a %= B b
+                scoreboard players set Min a 10
+                scoreboard players operation Min a < B b
+                scoreboard players set Max a 2
+                scoreboard players operation Max a > B b
+                scoreboard players set Swap a 10
+                scoreboard players set SwapOther b 4
+                scoreboard players operation Swap a >< SwapOther b
+                scoreboard players set NegB b 3
+                scoreboard players set NegDiv a -7
+                scoreboard players operation NegDiv a /= NegB b
+                scoreboard players set NegMod a -7
+                scoreboard players operation NegMod a %= NegB b
+                scoreboard players set NegB2 b -3
+                scoreboard players set NegDiv2 a 7
+                scoreboard players operation NegDiv2 a /= NegB2 b
+                scoreboard players set NegMod2 a 7
+                scoreboard players operation NegMod2 a %= NegB2 b
+                scoreboard players set MaxInt a 2147483647
+                scoreboard players set One b 1
+                scoreboard players operation MaxInt a += One b
+                scoreboard players set MulMax a 2147483647
+                scoreboard players set Two b 2
+                scoreboard players operation MulMax a *= Two b
+                scoreboard players operation MissingTarget a = MissingSource b
+                scoreboard players set Have a 5
+                scoreboard players operation Have a += Ghost b
+                scoreboard players set DivZero a 5
+                scoreboard players operation DivZero a /= MissingZero b
+                """);
+        Scoreboard board = run.context().scoreboard();
+        assertEquals(3, board.get("Eq", "a"));
+        assertEquals(13, board.get("Add", "a"));
+        assertEquals(7, board.get("Sub", "a"));
+        assertEquals(30, board.get("Mul", "a"));
+        assertEquals(3, board.get("Div", "a"));
+        assertEquals(1, board.get("Mod", "a"));
+        assertEquals(3, board.get("Min", "a"));
+        assertEquals(3, board.get("Max", "a"));
+        assertEquals(4, board.get("Swap", "a"));
+        assertEquals(10, board.get("SwapOther", "b"));
+        assertEquals(-3, board.get("NegDiv", "a"), "Java 版 /= 向下取整");
+        assertEquals(2, board.get("NegMod", "a"), "Java 版 %= 余数取除数符号");
+        assertEquals(-3, board.get("NegDiv2", "a"));
+        assertEquals(-2, board.get("NegMod2", "a"));
+        assertEquals(Integer.MIN_VALUE, board.get("MaxInt", "a"), "加法按 32 位整数回绕");
+        assertEquals(-2, board.get("MulMax", "a"), "乘法按 32 位整数回绕");
+        assertNotNull(board.get("MissingTarget", "a"));
+        assertEquals(0, board.get("MissingTarget", "a"));
+        assertNotNull(board.get("MissingSource", "b"));
+        assertEquals(0, board.get("MissingSource", "b"));
+        assertEquals(5, board.get("Have", "a"));
+        assertNotNull(board.get("Ghost", "b"), "缺失来源分数应在操作前建立为 0");
+        assertEquals(0, board.get("Ghost", "b"));
+        assertEquals(5, board.get("DivZero", "a"), "除数为 0 失败且不修改目标");
+        assertNotNull(board.get("MissingZero", "b"));
+        assertEquals(0, board.get("MissingZero", "b"));
+        assertEquals(1, run.recorder().errors.size(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.getFirst().contains("除数为 0"),
+                run.recorder().errors.toString());
     }
 
     @Test

@@ -3026,40 +3026,57 @@ public final class FunctionSimulator {
             if (args.size() != 6) {
                 throw new CommandExecutionException("scoreboard players operation 需要 target objective op source objective");
             }
-            String target = resolveSingleScoreHolder(args.get(1), call);
             String targetObjective = args.get(2);
             String operation = args.get(3);
-            String source = resolveSingleScoreHolder(args.get(4), call);
             String sourceObjective = args.get(5);
             if (!board.hasObjective(targetObjective) || !board.hasObjective(sourceObjective)) {
                 throw new CommandExecutionException("scoreboard operation 的记分项不存在");
             }
-            int left = board.get(target, targetObjective) == null ? 0 : board.get(target, targetObjective);
-            int right = board.get(source, sourceObjective) == null ? 0 : board.get(source, sourceObjective);
-            int value = switch (operation) {
-                case "=" -> right;
-                case "+=" -> clampScore((long) left + right);
-                case "-=" -> clampScore((long) left - right);
-                case "*=" -> clampScore((long) left * right);
-                case "/=" -> {
-                    if (right == 0) throw new CommandExecutionException("scoreboard operation 除数为 0");
-                    yield left / right;
+            requireScoreboardOperation(operation);
+            List<String> targets = resolveScoreHolders(args.get(1), call);
+            List<String> sources = resolveScoreHolders(args.get(4), call);
+            int total = 0;
+            for (String target : targets) {
+                ensureScore(board, target, targetObjective);
+                for (String source : sources) {
+                    ensureScore(board, source, sourceObjective);
+                    int left = board.get(target, targetObjective);
+                    int right = board.get(source, sourceObjective);
+                    int value;
+                    switch (operation) {
+                        case "=" -> value = right;
+                        case "+=" -> value = left + right;
+                        case "-=" -> value = left - right;
+                        case "*=" -> value = left * right;
+                        case "/=" -> {
+                            if (right == 0) {
+                                throw new CommandExecutionException("scoreboard operation 除数为 0");
+                            }
+                            value = Math.floorDiv(left, right);
+                        }
+                        case "%=" -> {
+                            if (right == 0) {
+                                throw new CommandExecutionException("scoreboard operation 除数为 0");
+                            }
+                            value = Math.floorMod(left, right);
+                        }
+                        case "<" -> value = Math.min(left, right);
+                        case ">" -> value = Math.max(left, right);
+                        case "><" -> {
+                            board.set(target, targetObjective, right);
+                            board.set(source, sourceObjective, left);
+                            value = board.get(target, targetObjective);
+                        }
+                        default -> throw new CommandExecutionException(
+                                "不支持的 scoreboard operation：" + operation);
+                    }
+                    if (!operation.equals("><")) {
+                        board.set(target, targetObjective, value);
+                    }
                 }
-                case "%=" -> {
-                    if (right == 0) throw new CommandExecutionException("scoreboard operation 除数为 0");
-                    yield left % right;
-                }
-                case "><" -> {
-                    board.set(target, targetObjective, right);
-                    board.set(source, sourceObjective, left);
-                    yield right;
-                }
-                case "<" -> Math.min(left, right);
-                case ">" -> Math.max(left, right);
-                default -> throw new CommandExecutionException("不支持的 scoreboard operation：" + operation);
-            };
-            board.set(target, targetObjective, value);
-            return CommandResult.success(1);
+                total += board.get(target, targetObjective);
+            }
+            return CommandResult.success(total);
         }
         if (args.size() < 3) {
             throw new CommandExecutionException("scoreboard players " + action + " 需要目标与记分项");
@@ -3169,6 +3186,21 @@ public final class FunctionSimulator {
 
     private static int clampScore(long value) {
         return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, value));
+    }
+
+    private static void requireScoreboardOperation(String operation) {
+        switch (operation) {
+            case "=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><" -> {
+            }
+            default -> throw new CommandExecutionException(
+                    "不支持的 scoreboard operation：" + operation);
+        }
+    }
+
+    private static void ensureScore(Scoreboard board, String holder, String objective) {
+        if (board.get(holder, objective) == null) {
+            board.set(holder, objective, 0);
+        }
     }
 
     private CommandResult executeFunction(McFunctionParser.Com_functionContext function, CommandCall call) {

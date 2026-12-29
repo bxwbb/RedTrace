@@ -1905,6 +1905,37 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void scoreboardOperationUsesTargetOuterSourceInnerOrderAndSumsFinalScores()
+            throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                compound("""
+                        {id:"minecraft:player",UUID:[I;1,2,3,4],Pos:[0.0d,0.0d,0.0d]}
+                        """),
+                compound("""
+                        {id:"minecraft:player",UUID:[I;5,6,7,8],Pos:[1.0d,0.0d,0.0d]}
+                        """)));
+        String alice = "00000001-0000-0002-0000-000300000004";
+        String bob = "00000005-0000-0006-0000-000700000008";
+        Run run = runWithContext(context, """
+                scoreboard objectives add a dummy
+                scoreboard objectives add b dummy
+                scoreboard objectives add result dummy
+                scoreboard players set %s a 1
+                scoreboard players set %s a 2
+                scoreboard players set %s b 3
+                scoreboard players set %s b 10
+                execute store result score #res result run scoreboard players operation @a a += @a b
+                """.formatted(alice, bob, alice, bob));
+
+        assertTrue(run.recorder().errors.isEmpty(), run.recorder().errors.toString());
+        assertEquals(14, context.scoreboard().get(alice, "a"));
+        assertEquals(15, context.scoreboard().get(bob, "a"));
+        assertEquals(29, context.scoreboard().get("#res", "result"),
+                "operation result 应累加所有目标运算后的最终分数");
+    }
+
+    @Test
     void executeScoreConditionsSupportComparisonsRangesSelectorsUuidAndWildcard() throws IOException {
         Run run = run("""
                 scoreboard objectives add a dummy

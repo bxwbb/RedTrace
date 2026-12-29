@@ -420,6 +420,32 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsScoreboardPlayersOperationTargetsObjectivesAndOperators() {
+        String line = "scoreboard players operation @a[type=player] vmr.run += Alex points";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "players", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "operation", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "@a", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "+=", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, line, "Alex", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, line, "points", 0, McFunctionHighlighter.OBJECTIVE);
+        assertEquals(McFunctionHighlighter.OBJECTIVE, styles[line.indexOf("run")],
+                "vmr.run 中的 run 属于记分项名称");
+
+        String swap = "execute run scoreboard players operation * points >< Alex points";
+        int[] swapStyles = McFunctionHighlighter.highlight(swap);
+        assertStyle(swapStyles, swap, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(swapStyles, swap, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(swapStyles, swap, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(swapStyles, swap, "operation", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(swapStyles, swap, "><", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(swapStyles, swap, "Alex", 0, McFunctionHighlighter.OBJECTIVE);
+    }
+
+    @Test
     void highlightsCommandsKeywordsStringsNumbersAndComments() {
         String line = "execute if data storage demo:data list[1] run say \"hello\"";
         int[] styles = McFunctionHighlighter.highlight(line);
