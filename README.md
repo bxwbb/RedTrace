@@ -215,7 +215,7 @@ System.out.println(output.text());   // The game is frozen
 - `execute(String)` 默认等待 5 秒；`execute(String, long timeoutMillis)` 可自定义超时。
 - 命令可以带或不带开头的 `/`；命令串行发送，一次只执行一条。
 - `send(String)` 只发送命令并等待写入完成，不等待或返回文本反馈；如果服务器仍在启动，会等待其进入 `RUNNING` 后再写入。它和 `execute` 共用串行队列，保证发送顺序。
-- `MinecraftServerLifecycle.setReadyCommands(List<String>)` 可在 `start` 前设置服务器就绪后依次执行的命令；这些命令全部发送并收集完反馈后才进入 `RUNNING`。调试启动用它发送 `tick freeze`、当前上下文的全部 gamerule、`execute as @a run data get entity @s UUID` 和 `execute as @e run data get entity @s`。
+- `MinecraftServerLifecycle.setReadyCommands(List<String>)` 可在 `start` 前设置服务器就绪后依次执行的命令；这些命令全部发送并收集完反馈后才进入 `RUNNING`。手动启动用它发送 `tick freeze`；调试启动用它发送 `tick freeze`、当前上下文的全部 gamerule、`execute as @a run data get entity @s UUID` 和 `execute as @e run data get entity @s`。
 - `MinecraftServerLifecycle.setReadyOutputListener(Consumer<MinecraftServerCommandOutput>)` 可在 `start` 前接收整批就绪命令的文本输出；调试启动用它解析实体 NBT 并填充游戏上下文。
 - `execute` 开始前会等待此前 `send` 命令的文本反馈排空，避免把镜像命令的反馈误收为自身输出。
 - `MinecraftServerCommandOutput` 包含规范化后的 `command`、不可变的 `lines`、`timedOut`，以及 `text()`（按行拼接）和 `hasOutput()`。
@@ -386,7 +386,7 @@ System.out.println(output.text());   // The game is frozen
 - `-c` 后必须跟双引号括起的命令（带或不带开头 `/` 均可）；命令中的双引号写成 `\"`，反斜杠写成 `\\`，其他反斜杠序列原样保留。例如 `mts -c "say \"hello\""` 会发送 `say "hello"`。缺少引号、引号未闭合、空命令或闭合引号后还有多余参数时只显示用法，不发送请求。`-j` 的玩家名也必须用双引号括起，只接受 3–16 个字母、数字或下划线，不合法时同样只显示用法。
 - `-c`、`-u`、`-ue`、`-us`、`-j` 在活动调试会话（无论是自动启动还是复用手动服务端）且 Minecraft 服务端处于 `RUNNING` 时可用；非调试模式下，只要手动服务端正在运行也可用。未启动服务端、服务端正在启动或尚未就绪时会在 echo area 说明原因；`-s`/`-rs` 自身不需要调试模式。
 - 手动服务端生命周期：`mts -s` 不删除运行生成的数据，世界、日志等保留；`mts -rs` 在启动前执行与调试自动启动相同的数据清理，只保留 `server.jar`、`eula.txt`、`server.properties` 和 `server.jar.sha1`。`-Xms`/`-Xmx` 可按任意顺序写在 `-s`/`-rs` 后，值使用 Java 写法（例如 `512M`、`2G`），省略时沿用 JVM 默认值。同一时间只允许一个 Minecraft 服务端：已有手动服务端（运行中或启动中）时再次执行 `-s`/`-rs` 会提示，调试或普通模拟活动期间也不能另起手动服务端。
-- 调试或普通 `C-c C-r` 启动时，如果已有手动服务端（运行中或启动中），会直接复用它，不会再启动第二个服务端；调试结束时不会关闭它。没有手动服务端时仍按原逻辑自动启动临时服务端，并在模拟结束、失败、取消或退出调试时停止并清理。复用期间会先冻结 tick、同步游戏规则和实体，模拟结束后恢复到复用前的 tick 状态（原先已冻结则仍冻结），手动服务端进程和运行生成数据保留。退出 RedTrace 时会停止仍有进程的手动服务端，但不会清理其世界等运行生成文件。
+- 调试或普通 `C-c C-r` 启动时，如果已有手动服务端（运行中或启动中），会直接复用它，不会再启动第二个服务端；调试结束时不会关闭它。没有手动服务端时仍按原逻辑自动启动临时服务端，并在模拟结束、失败、取消或退出调试时停止并清理。手动服务端在启动就绪时已执行 `/tick freeze`；复用期间继续确保冻结并同步游戏规则和实体，模拟结束或取消后不会解冻，也没有 `tick unfreeze` 恢复步骤，手动服务端进程和运行生成数据保留。退出 RedTrace 时会停止仍有进程的手动服务端，但不会清理其世界等运行生成文件。
 - `-c` 由后台串行线程交给服务端控制台；返回的文本消息追加到 `*RedTrace Output*`，echo area 显示单行响应或 `Line one | Line two` 形式的短摘要，较长/多行响应显示“返回了 N 行”的摘要。
 - `-ue` 重新执行 `execute as @e run data get entity @s`，用返回的全部实体替换游戏上下文的实体列表；`@e` 不按类型过滤，玩家也会保留。如果返回的实体缺少 `id`，还会执行 `execute as @a run data get entity @s UUID`，仅按 UUID 给对应玩家补上 `id:"minecraft:player"`，让 `@a`、`@p`、`@r` 能识别这些玩家；对其他缺少 `id` 且无 `CustomName` 的实体，会把反馈前缀的显示名映射为候选类型，再由服务端类型谓词验证后补上 `id`，因此玩家和其他实体都不会仅凭显示名被误判。同一服务端会话内验证过的类型按 UUID 缓存，后续刷新不再重复发送验证消息。成功时 echo area 显示刷新数量，调试暂停时会立即重建“实体”树节点；查询失败时保留原实体列表并报告错误。没有实体时该查询不会产生文本反馈，刷新结果为空列表。
 - `-us` 在后台刷新实体并补回玩家和可验证实体的类型，再对上下文中每个带 UUID 的实体各执行一次 `scoreboard players list <UUID>`（合并为一批命令一次发送），解析该实体所有计分项（包括 dummy 和非 dummy 准则）的分数，全部查询成功后才在 UI 线程一次写入实体和分数。在线玩家的服务端分数头是玩家名，会按批量查询顺序映射回实体 UUID；实体分数列表中缺少的已请求计分项会清除旧记录。成功后 echo area 显示实体数、计分项数和分数条数，调试暂停时重建调试树；失败时保留原数据并报错。虚拟/离线持有者（如 `Virtual` 或 `#fakeplayer`）的本地分数保持不变；本地没有任何计分项时不发送请求，只提示“没有可更新的计分项”。按需自动同步仍保持原策略：只在命令读取计分板前刷新非 dummy 计分项。
@@ -1143,7 +1143,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
-- （暂无新改动）
+- 手动启动的 Minecraft 服务端现在在就绪时立即执行 `/tick freeze`；调试或普通模拟复用它后会保持冻结，调试结束、取消或普通模拟结束都不再解冻（移除 `tick query`/`tick unfreeze` 恢复步骤）。自动启动的临时服务端仍在调试/模拟结束时停止并清理。
 
 ### v1.3.0
 

@@ -693,6 +693,8 @@ class MinecraftServerCommandUiTest {
         session = session(write("reuse-debug.mcfunction", "say debug on manual server\n"), server);
 
         invokeExtendedCommand("mts -s");
+        assertEquals(List.of("/tick freeze"), server.readyCommands,
+                "手动启动完成后应在就绪时冻结");
         press(session, 'c', 'd');
         press(session, 'c', 'r');
         pumpUntil(() -> session.message().startsWith("Debug simulation finished"));
@@ -703,31 +705,27 @@ class MinecraftServerCommandUiTest {
         assertEquals(MinecraftServerStatus.RUNNING, server.status());
         assertTrue(server.chatExecutedCommands.contains("/tick freeze"),
                 server.chatExecutedCommands.toString());
-        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+        assertFalse(server.sentCommands.contains("tick unfreeze"),
+                "调试结束不应解冻手动服务端：" + server.sentCommands);
         assertNull(session.debugSession());
     }
 
     @Test
-    void reusedManualServerRestoresPreviousFrozenTickState() throws Exception {
+    void manualServerStartsFrozenAndStaysFrozenAfterDebug() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
-        server.executeOutputLinesByCommand.put("tick query",
-                List.of("The game is frozen"));
         server.executeOutputLinesByCommand.put(ENTITY_QUERY,
                 List.of(entityLine("Pig", PIG_ENTITY)));
         session = session(write("reuse-debug-frozen.mcfunction", "say debug\n"), server);
 
         invokeExtendedCommand("mts -s");
+        assertEquals(List.of("/tick freeze"), server.readyCommands);
         press(session, 'c', 'd');
         press(session, 'c', 'r');
         pumpUntil(() -> session.message().startsWith("Debug simulation finished"));
 
-        assertTrue(server.executedCommands.contains("tick query"),
-                server.executedCommands.toString());
-        assertTrue(server.sentCommands.contains("tick freeze"),
-                server.sentCommands.toString());
         assertFalse(server.sentCommands.contains("tick unfreeze"),
-                "模拟前已冻结的手动服务端应在结束后保持冻结：" + server.sentCommands);
+                "手动服务端在调试结束后应保持冻结：" + server.sentCommands);
         assertEquals(MinecraftServerStatus.RUNNING, server.status());
         assertEquals(0, server.stopCalls);
     }
@@ -750,7 +748,8 @@ class MinecraftServerCommandUiTest {
         assertEquals(MinecraftServerStatus.RUNNING, server.status());
         assertTrue(server.chatExecutedCommands.contains("/tick freeze"),
                 server.chatExecutedCommands.toString());
-        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+        assertFalse(server.sentCommands.contains("tick unfreeze"),
+                "普通模拟结束不应解冻手动服务端：" + server.sentCommands);
         assertFalse(session.isDebugMode());
     }
 
@@ -770,7 +769,8 @@ class MinecraftServerCommandUiTest {
         assertEquals(0, server.stopCalls);
         assertEquals(0, server.cleanupCalls);
         assertEquals(MinecraftServerStatus.RUNNING, server.status());
-        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+        assertFalse(server.sentCommands.contains("tick unfreeze"),
+                "取消调试不应解冻手动服务端：" + server.sentCommands);
         assertFalse(session.isDebugMode());
         assertNull(session.debugSession());
     }
@@ -796,7 +796,8 @@ class MinecraftServerCommandUiTest {
         assertEquals(MinecraftServerStatus.RUNNING, server.status());
         assertTrue(server.chatExecutedCommands.contains("/tick freeze"),
                 server.chatExecutedCommands.toString());
-        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+        assertFalse(server.sentCommands.contains("tick unfreeze"),
+                "等待启动中的手动服务端完成后，调试结束仍不应解冻：" + server.sentCommands);
     }
 
     @Test
@@ -955,6 +956,7 @@ class MinecraftServerCommandUiTest {
         assertEquals("512M", server.startedOptions.initialMemory());
         assertEquals("2G", server.startedOptions.maximumMemory());
         assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertEquals(List.of("/tick freeze"), server.readyCommands);
         assertEquals("Manual Minecraft server started", session.message());
         assertFalse(session.isDebugMode());
         assertNull(session.debugSession());
@@ -1021,6 +1023,7 @@ class MinecraftServerCommandUiTest {
         assertEquals("256M", server.startedOptions.initialMemory());
         assertEquals("1G", server.startedOptions.maximumMemory());
         assertEquals(1, server.startCalls);
+        assertEquals(List.of("/tick freeze"), server.readyCommands);
 
         invokeExtendedCommand("mts -s");
         assertEquals("Minecraft server is already running", session.message());

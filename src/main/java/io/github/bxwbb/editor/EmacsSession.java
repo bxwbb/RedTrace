@@ -95,9 +95,6 @@ public final class EmacsSession {
     private static final String READ_ONLY_MESSAGE =
             "Buffer is read-only";
     private static final String DEBUG_SERVER_READY_COMMAND = "/tick freeze";
-    private static final String MINECRAFT_SERVER_TICK_QUERY_COMMAND = "tick query";
-    private static final String MINECRAFT_SERVER_TICK_FREEZE_COMMAND = "tick freeze";
-    private static final String MINECRAFT_SERVER_TICK_UNFREEZE_COMMAND = "tick unfreeze";
     private static final long MINECRAFT_SERVER_USE_COMMANDS_TIMEOUT_MILLIS = 15_000;
     private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
     private static final String MINECRAFT_ENTITY_QUERY_COMMAND = "execute as @e run data get entity @s";
@@ -158,8 +155,6 @@ public final class EmacsSession {
     private final Object minecraftServerStateLock = new Object();
     private MinecraftServerOwner minecraftServerOwner = MinecraftServerOwner.NONE;
     private long minecraftServerUseGeneration;
-    private boolean manualServerFrozenForUse;
-    private boolean manualServerFrozenBeforeUse;
     private MinecraftClientLauncher minecraftClientLauncher;
     private ExecutorService minecraftClientExecutor;
     private final List<MinecraftClientLaunch> minecraftClientLaunches = new CopyOnWriteArrayList<>();
@@ -1270,15 +1265,14 @@ public final class EmacsSession {
         try {
             clearMinecraftPlayerEvents();
             inferredServerEntityTypes.clear();
-            lifecycle.setReadyCommands(List.of());
+            // 手动服务端同样在首次就绪时冻结；之后即使复用它的模拟结束也保持冻结。
+            lifecycle.setReadyCommands(List.of(DEBUG_SERVER_READY_COMMAND));
             lifecycle.setReadyOutputListener(ignored -> { });
             lifecycle.setOutputListener(this::onMinecraftServerOutputLine);
             MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
             activeMinecraftServerSettings = settings;
             synchronized (minecraftServerStateLock) {
                 minecraftServerOwner = MinecraftServerOwner.MANUAL;
-                manualServerFrozenForUse = false;
-                manualServerFrozenBeforeUse = false;
                 minecraftServerUseGeneration++;
             }
             message = EditorLocalization.t("Starting manual Minecraft server...");
@@ -1290,8 +1284,6 @@ public final class EmacsSession {
             synchronized (minecraftServerStateLock) {
                 if (lifecycle.status() == MinecraftServerStatus.STOPPED) {
                     minecraftServerOwner = MinecraftServerOwner.NONE;
-                    manualServerFrozenForUse = false;
-                    manualServerFrozenBeforeUse = false;
                     minecraftServerUseGeneration++;
                 }
             }
@@ -1317,8 +1309,6 @@ public final class EmacsSession {
             }
             synchronized (minecraftServerStateLock) {
                 minecraftServerOwner = MinecraftServerOwner.AUTOMATIC;
-                manualServerFrozenForUse = false;
-                manualServerFrozenBeforeUse = false;
                 minecraftServerUseGeneration++;
             }
             lifecycle.setReadyCommands(debugServerReadyCommands());
@@ -1363,17 +1353,6 @@ public final class EmacsSession {
                             || lifecycle.status() != MinecraftServerStatus.RUNNING) {
                         return;
                     }
-                    boolean wasFrozen = false;
-                    try {
-                        MinecraftServerCommandOutput query = lifecycle.execute(
-                                MINECRAFT_SERVER_TICK_QUERY_COMMAND, 5_000);
-                        wasFrozen = serverTickQuerySaysFrozen(query.lines());
-                    } catch (IOException | RuntimeException exception) {
-                        if (!manualServerUseIsCurrent(lifecycle, generation)
-                                || lifecycle.status() != MinecraftServerStatus.RUNNING) {
-                            return;
-                        }
-                    }
                     MinecraftServerCommandOutput output;
                     try {
                         output = lifecycle.executeWithChat(commands,
@@ -1382,10 +1361,6 @@ public final class EmacsSession {
                         boolean current;
                         synchronized (minecraftServerStateLock) {
                             current = manualServerUseIsCurrentLocked(lifecycle, generation);
-                            if (current && lifecycle.status() == MinecraftServerStatus.RUNNING) {
-                                manualServerFrozenForUse = true;
-                                manualServerFrozenBeforeUse = wasFrozen;
-                            }
                         }
                         if (!current || lifecycle.status() != MinecraftServerStatus.RUNNING) {
                             return;
@@ -1401,13 +1376,8 @@ public final class EmacsSession {
                     boolean current;
                     synchronized (minecraftServerStateLock) {
                         current = manualServerUseIsCurrentLocked(lifecycle, generation);
-                        if (current) {
-                            manualServerFrozenForUse = true;
-                            manualServerFrozenBeforeUse = wasFrozen;
-                        }
                     }
                     if (!current) {
-                        restoreManualMinecraftServerTickState(lifecycle, wasFrozen);
                         return;
                     }
                     try {
@@ -1433,29 +1403,6 @@ public final class EmacsSession {
         return minecraftServerOwner == MinecraftServerOwner.MANUAL
                 && serverLifecycle == lifecycle
                 && minecraftServerUseGeneration == generation;
-    }
-
-    private static boolean serverTickQuerySaysFrozen(List<String> lines) {
-        for (String line : lines) {
-            if (line != null && line.contains("The game is frozen")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void restoreManualMinecraftServerTickState(
-            MinecraftServerLifecycle lifecycle, boolean wasFrozen) {
-        if (lifecycle.status() != MinecraftServerStatus.RUNNING) {
-            return;
-        }
-        try {
-            lifecycle.send(wasFrozen
-                    ? MINECRAFT_SERVER_TICK_FREEZE_COMMAND
-                    : MINECRAFT_SERVER_TICK_UNFREEZE_COMMAND);
-        } catch (IOException | RuntimeException ignored) {
-            // 取消复用时只需尽力恢复 tick；后续命令会报告服务端连接问题。
-        }
     }
 
     /** 服务器就绪后先冻结、同步当前规则，再查询服务端全部实体的 NBT。 */
@@ -2623,22 +2570,16 @@ public final class EmacsSession {
 
     /**
      * 结束一次调试/普通模拟的服务器使用：自动启动的服务端仍按原行为停止并清理；
-     * 手动服务端只恢复 tick 并保留进程和运行生成的数据。
+     * 手动服务端保持进程、冻结状态和运行生成的数据。
      *
      * @return 需要追加到 echo area 的错误；成功时返回空串
      */
     private String releaseMinecraftServerAfterSimulation() {
         MinecraftServerLifecycle lifecycle = serverLifecycle;
         MinecraftServerOwner owner;
-        boolean restoreManualTick;
-        boolean manualFrozenBeforeUse;
         synchronized (minecraftServerStateLock) {
             minecraftServerUseGeneration++;
             owner = minecraftServerOwner;
-            restoreManualTick = owner == MinecraftServerOwner.MANUAL && manualServerFrozenForUse;
-            manualFrozenBeforeUse = manualServerFrozenBeforeUse;
-            manualServerFrozenForUse = false;
-            manualServerFrozenBeforeUse = false;
         }
         if (lifecycle == null) {
             return "";
@@ -2666,19 +2607,6 @@ public final class EmacsSession {
             if (lifecycle.status() == MinecraftServerStatus.STOPPED) {
                 closeAllMinecraftClients();
                 clearMinecraftPlayerEvents();
-            }
-            if (restoreManualTick && lifecycle.status() == MinecraftServerStatus.RUNNING) {
-                try {
-                    lifecycle.send(manualFrozenBeforeUse
-                            ? MINECRAFT_SERVER_TICK_FREEZE_COMMAND
-                            : MINECRAFT_SERVER_TICK_UNFREEZE_COMMAND);
-                } catch (IOException | RuntimeException exception) {
-                    if (lifecycle.status() != MinecraftServerStatus.STOPPED) {
-                        return EditorLocalization.t(
-                                "Minecraft server failed to restore tick state after simulation: %s",
-                                localizedServerDetail(exception));
-                    }
-                }
             }
             synchronized (minecraftServerStateLock) {
                 if (lifecycle.status() == MinecraftServerStatus.STOPPED
@@ -2716,8 +2644,6 @@ public final class EmacsSession {
         synchronized (minecraftServerStateLock) {
             minecraftServerUseGeneration++;
             owner = minecraftServerOwner;
-            manualServerFrozenForUse = false;
-            manualServerFrozenBeforeUse = false;
         }
         if (lifecycle.status() != MinecraftServerStatus.STOPPED
                 && stopMinecraftServerProcess(lifecycle).isEmpty()
@@ -2809,8 +2735,6 @@ public final class EmacsSession {
                 if (minecraftServerOwner == MinecraftServerOwner.MANUAL
                         && serverLifecycle == lifecycle) {
                     minecraftServerOwner = MinecraftServerOwner.NONE;
-                    manualServerFrozenForUse = false;
-                    manualServerFrozenBeforeUse = false;
                 }
             }
         }
