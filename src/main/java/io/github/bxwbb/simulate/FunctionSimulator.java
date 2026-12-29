@@ -74,6 +74,10 @@ public final class FunctionSimulator {
     private record TypeTagEntry(String id, boolean required) {
     }
 
+    /** effect 命令的本地结果，以及需要在服务端执行后回读 NBT 的目标 UUID。 */
+    private record EffectOutcome(CommandResult result, List<UUID> refreshTargets) {
+    }
+
     private record TypeTagDefinition(List<TypeTagEntry> entries, boolean replace) {
     }
 
@@ -429,7 +433,15 @@ public final class FunctionSimulator {
             }
             return executeTellraw(command.com_tellraw(), call);
         }
-        CommandResult result = dispatchCommand(command, call);
+        EffectOutcome effectOutcome;
+        CommandResult result;
+        if (command.com_effect() != null) {
+            effectOutcome = executeEffect(command.com_effect(), call);
+            result = effectOutcome.result();
+        } else {
+            effectOutcome = null;
+            result = dispatchCommand(command, call);
+        }
         if (result.success() && result.error() == null
                 && !isCommandContainer(command) && command.com_summon() == null) {
             // summon 在本地已经通过 execute summon + data 命令在服务端生成并回读实体，不能再次发送原始命令。
@@ -439,6 +451,9 @@ public final class FunctionSimulator {
             } catch (IOException exception) {
                 return CommandResult.failure(EditorLocalization.t(
                         "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+            }
+            if (effectOutcome != null) {
+                refreshEffectEntitiesFromServer(effectOutcome.refreshTargets());
             }
         }
         return result;
@@ -518,6 +533,9 @@ public final class FunctionSimulator {
         }
         if (command.com_team() != null) {
             return executeTeam(command.com_team(), call);
+        }
+        if (command.com_effect() != null) {
+            return executeEffect(command.com_effect(), call).result();
         }
         if (command.com_data() != null) {
             return executeData(command.com_data(), call);
@@ -1421,6 +1439,333 @@ public final class FunctionSimulator {
             while (index < text.length() && Character.isWhitespace(text.charAt(index))) {
                 index++;
             }
+        }
+    }
+
+    private EffectOutcome executeEffect(McFunctionParser.Com_effectContext effect, CommandCall call) {
+        String raw = effect.MESSAGE() == null ? "" : effect.MESSAGE().getText().stripLeading();
+        EffectArgs args = new EffectArgs(raw);
+        String action = args.nextToken();
+        if (action.isEmpty()) {
+            throw new CommandExecutionException("effect 需要 give 或 clear 子命令");
+        }
+        return switch (action) {
+            case "give" -> executeEffectGive(args, call);
+            case "clear" -> executeEffectClear(args, call);
+            default -> throw new CommandExecutionException("不支持的 effect 子命令：" + action);
+        };
+    }
+
+    private EffectOutcome executeEffectGive(EffectArgs args, CommandCall call) {
+        List<String> tokens = args.remainingTokens();
+        if (tokens.size() < 2) {
+            throw new CommandExecutionException(
+                    "effect give 需要 <targets> <effect> [<seconds>] [<amplifier>] [<hideParticles>]");
+        }
+        if (tokens.size() > 5) {
+            throw new CommandExecutionException("effect give 的参数过多");
+        }
+        String effectId = MobEffectNbt.normalizeEffectId(tokens.get(1));
+        int duration = effectDuration(effectId, tokens.size() >= 3 ? tokens.get(2) : null);
+        int amplifier = tokens.size() >= 4
+                ? parseEffectInt(tokens.get(3), 0, 255, "effect 的 amplifier") : 0;
+        boolean hideParticles = false;
+        if (tokens.size() >= 5) {
+            String hide = tokens.get(4);
+            if (!hide.equals("true") && !hide.equals("false")) {
+                throw new CommandExecutionException(
+                        "effect 的 hideParticles 必须是 true 或 false：" + hide);
+            }
+            hideParticles = hide.equals("true");
+        }
+        List<TargetSelector.Target> targets = resolveEffectTargets(tokens.get(0), call);
+        int changed = 0;
+        for (TargetSelector.Target target : targets) {
+            NbtCompound entity = target.entity();
+            if (!MobEffectNbt.isLivingEntity(entity) || effectImmune(entity, effectId)) {
+                continue;
+            }
+            if (MobEffectNbt.give(entity, effectId, duration, amplifier, hideParticles)) {
+                changed++;
+            }
+        }
+        if (changed == 0) {
+            throw new CommandExecutionException(
+                    "无法施加状态效果：目标不是生物、对该效果免疫，或已有相同或更强的效果");
+        }
+        return new EffectOutcome(CommandResult.success(changed), effectRefreshTargets(targets));
+    }
+
+    private EffectOutcome executeEffectClear(EffectArgs args, CommandCall call) {
+        List<String> tokens = args.remainingTokens();
+        if (tokens.size() > 2) {
+            throw new CommandExecutionException("effect clear 最多接受 <targets> 和 <effect> 两个参数");
+        }
+        List<TargetSelector.Target> targets;
+        String effectId = null;
+        if (tokens.isEmpty()) {
+            targets = List.of(currentExecutorEffectTarget());
+        } else {
+            targets = resolveEffectTargets(tokens.get(0), call);
+            if (tokens.size() == 2) {
+                effectId = MobEffectNbt.normalizeEffectId(tokens.get(1));
+            }
+        }
+        int changed = 0;
+        for (TargetSelector.Target target : targets) {
+            NbtCompound entity = target.entity();
+            if (!MobEffectNbt.isLivingEntity(entity)) {
+                continue;
+            }
+            boolean removed = effectId == null
+                    ? MobEffectNbt.clearAll(entity) : MobEffectNbt.clear(entity, effectId);
+            if (removed) {
+                changed++;
+            }
+        }
+        if (changed == 0) {
+            throw new CommandExecutionException("目标没有可移除的状态效果");
+        }
+        return new EffectOutcome(CommandResult.success(changed), effectRefreshTargets(targets));
+    }
+
+    private TargetSelector.Target currentExecutorEffectTarget() {
+        List<NbtCompound> entities = context.entityData();
+        int index = source.executorIndex();
+        if (index < 0 || index >= entities.size()) {
+            throw new CommandExecutionException("effect clear 需要目标，或命令来源必须有执行实体");
+        }
+        return new TargetSelector.Target(index, entities.get(index), 0);
+    }
+
+    private static int effectDuration(String effectId, String secondsToken) {
+        boolean instantaneous = MobEffectNbt.isInstantaneous(effectId);
+        if (secondsToken == null) {
+            return instantaneous ? 1 : 600;
+        }
+        if (secondsToken.equals("infinite")) {
+            return MobEffectNbt.INFINITE_DURATION;
+        }
+        int seconds = parseEffectInt(secondsToken, 1, 1_000_000, "effect 的 seconds");
+        return instantaneous ? seconds : seconds * 20;
+    }
+
+    private static int parseEffectInt(String token, int min, int max, String label) {
+        int value;
+        try {
+            value = Integer.parseInt(token);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException(label + " 必须是整数：" + token);
+        }
+        if (value < min || value > max) {
+            throw new CommandExecutionException(
+                    label + " 必须在 " + min + " 到 " + max + " 之间：" + token);
+        }
+        return value;
+    }
+
+    private List<TargetSelector.Target> resolveEffectTargets(String raw, CommandCall call) {
+        if (TargetSelector.isSelector(raw)) {
+            List<TargetSelector.Target> selected = selectTargets(raw, call);
+            if (selected.isEmpty()) {
+                listener.onWarning("没有找到匹配目标选择器的实体：" + raw, call.location());
+                throw new TargetSelectionWarning();
+            }
+            return selected;
+        }
+        String name = raw;
+        if (raw.length() >= 2
+                && (raw.charAt(0) == '"' || raw.charAt(0) == '\'')
+                && raw.charAt(raw.length() - 1) == raw.charAt(0)) {
+            try {
+                name = NbtStrings.unquote(raw);
+            } catch (RuntimeException exception) {
+                throw new CommandExecutionException("effect 的目标字符串无效：" + raw);
+            }
+        }
+        List<NbtCompound> entities = context.entityData();
+        int found = -1;
+        UUID uuid = parseUuid(name);
+        if (uuid != null) {
+            found = findEntityIndexByUuid(entities, uuid);
+        }
+        if (found < 0) {
+            UUID offline = offlinePlayerUuid(name);
+            if (offline != null) {
+                found = findEntityIndexByUuid(entities, offline);
+            }
+        }
+        if (found < 0) {
+            List<Integer> named = new ArrayList<>();
+            for (int i = 0; i < entities.size(); i++) {
+                if (entityMatchesName(entities.get(i), name)) {
+                    named.add(i);
+                }
+            }
+            if (named.size() > 1) {
+                throw new CommandExecutionException("effect 目标名称不唯一：" + raw);
+            }
+            if (named.size() == 1) {
+                found = named.getFirst();
+            }
+        }
+        if (found < 0) {
+            throw reportEntityNotFound(raw, call);
+        }
+        return List.of(new TargetSelector.Target(found, entities.get(found), 0));
+    }
+
+    private static int findEntityIndexByUuid(List<NbtCompound> entities, UUID uuid) {
+        for (int i = 0; i < entities.size(); i++) {
+            if (uuid.equals(entityUuid(entities.get(i)))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private boolean effectImmune(NbtCompound entity, String effectId) {
+        String tag = MobEffectNbt.immunityTag(effectId);
+        String type = MobEffectNbt.normalizedEntityType(entity);
+        if (tag == null || type == null) {
+            return false;
+        }
+        return resolveEntityTypeTag(tag).contains(type);
+    }
+
+    private static List<UUID> effectRefreshTargets(List<TargetSelector.Target> targets) {
+        LinkedHashSet<UUID> uuids = new LinkedHashSet<>();
+        for (TargetSelector.Target target : targets) {
+            NbtCompound entity = target.entity();
+            if (!MobEffectNbt.isLivingEntity(entity)) {
+                continue;
+            }
+            UUID uuid = entityUuid(entity);
+            if (uuid != null) {
+                uuids.add(uuid);
+            }
+        }
+        return List.copyOf(uuids);
+    }
+
+    /** 在调试服务端成功执行 effect 后按 UUID 回读受影响的生物实体 NBT。 */
+    private void refreshEffectEntitiesFromServer(List<UUID> uuids) {
+        if (uuids.isEmpty()) {
+            return;
+        }
+        List<UUID> missing = new ArrayList<>();
+        for (UUID uuid : uuids) {
+            Optional<List<String>> feedback;
+            try {
+                feedback = serverCommandMirror.execute("data get entity " + uuid);
+            } catch (IOException exception) {
+                throw new CommandExecutionException(EditorLocalization.t(
+                        "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+            }
+            if (feedback.isEmpty()) {
+                continue;
+            }
+            List<String> lines = feedback.get();
+            if (lines.isEmpty()) {
+                continue;
+            }
+            if (entityNotFound(lines)) {
+                missing.add(uuid);
+                continue;
+            }
+            NbtCompound serverEntity = parseEntityNbtFeedback(lines);
+            if (serverEntity != null) {
+                replaceEntityNbt(uuid, serverEntity);
+            }
+        }
+        if (!missing.isEmpty()) {
+            removeEntitiesByUuid(missing);
+        }
+    }
+
+    private static NbtCompound parseEntityNbtFeedback(List<String> feedback) {
+        for (String line : feedback) {
+            int marker = line.indexOf(ENTITY_DATA_MARKER);
+            if (marker < 0) {
+                continue;
+            }
+            String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
+            NbtTag parsed;
+            try {
+                parsed = SnbtParser.parse(snbt);
+            } catch (RuntimeException exception) {
+                throw new CommandExecutionException(
+                        "无法解析服务端返回的实体 NBT：" + messageOf(exception));
+            }
+            if (!(parsed instanceof NbtCompound entity)) {
+                throw new CommandExecutionException("服务端返回的实体 NBT 不是复合标签：" + snbt);
+            }
+            return entity;
+        }
+        return null;
+    }
+
+    private void replaceEntityNbt(UUID uuid, NbtCompound replacement) {
+        List<NbtCompound> entities = context.entityData();
+        for (int i = 0; i < entities.size(); i++) {
+            NbtCompound entity = entities.get(i);
+            if (!uuid.equals(entityUuid(entity))) {
+                continue;
+            }
+            if (replacement.get("id") == null && entity.get("id") != null) {
+                replacement.put("id", entity.get("id").copy());
+            }
+            if (replacement.get("UUID") == null && entity.get("UUID") != null) {
+                replacement.put("UUID", entity.get("UUID").copy());
+            }
+            List<NbtCompound> updated = new ArrayList<>(entities);
+            updated.set(i, replacement);
+            context.entities(updated);
+            return;
+        }
+    }
+
+    private void removeEntitiesByUuid(List<UUID> uuids) {
+        List<NbtCompound> remaining = new ArrayList<>();
+        for (NbtCompound entity : context.entityData()) {
+            UUID uuid = entityUuid(entity);
+            if (uuid == null || !uuids.contains(uuid)) {
+                remaining.add(entity);
+            }
+        }
+        if (remaining.size() != context.entityData().size()) {
+            context.entities(remaining);
+        }
+    }
+
+    /** effect 的原始参数分词；选择器方括号/花括号与带引号名称中的空白不会拆分 token。 */
+    private static final class EffectArgs {
+        private final String text;
+        private int index;
+
+        EffectArgs(String text) {
+            this.text = text;
+        }
+
+        String nextToken() {
+            while (index < text.length() && Character.isWhitespace(text.charAt(index))) {
+                index++;
+            }
+            if (index >= text.length()) {
+                return "";
+            }
+            int end = index + targetTokenEnd(text.substring(index));
+            String token = text.substring(index, end);
+            index = end;
+            return token;
+        }
+
+        List<String> remainingTokens() {
+            List<String> tokens = new ArrayList<>();
+            for (String token = nextToken(); !token.isEmpty(); token = nextToken()) {
+                tokens.add(token);
+            }
+            return tokens;
         }
     }
 

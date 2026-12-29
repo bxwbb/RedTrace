@@ -140,6 +140,51 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsEffectCommandTargetsIdsDurationsAndInfinite() {
+        String give = "effect give @e[type=pig,limit=1] speed 60 1 true";
+        int[] giveStyles = McFunctionHighlighter.highlight(give);
+        assertStyle(giveStyles, give, "effect", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(giveStyles, give, "give", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(giveStyles, give, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(giveStyles, give, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(giveStyles, give, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(giveStyles, give, "limit", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(giveStyles, give, "speed", 0, McFunctionHighlighter.ENTITY_ID);
+        assertStyle(giveStyles, give, "60", 0, McFunctionHighlighter.NUMBER);
+        int amplifierStart = give.indexOf("speed 60 1") + "speed 60 ".length();
+        assertStyle(giveStyles, give, "1", amplifierStart, McFunctionHighlighter.NUMBER);
+        assertStyle(giveStyles, give, "true", 0, McFunctionHighlighter.KEYWORD);
+
+        String infinite = "effect give @a minecraft:night_vision infinite 0 false";
+        int[] infiniteStyles = McFunctionHighlighter.highlight(infinite);
+        assertStyle(infiniteStyles, infinite, "effect", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(infiniteStyles, infinite, "give", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(infiniteStyles, infinite, "@a", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(infiniteStyles, infinite, "minecraft:night_vision", 0,
+                McFunctionHighlighter.ENTITY_ID);
+        assertStyle(infiniteStyles, infinite, "infinite", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(infiniteStyles, infinite, "0",
+                infinite.indexOf("infinite ") + "infinite ".length(), McFunctionHighlighter.NUMBER);
+        assertStyle(infiniteStyles, infinite, "false", 0, McFunctionHighlighter.KEYWORD);
+
+        String clear = "effect clear @e[type=zombie] poison";
+        int[] clearStyles = McFunctionHighlighter.highlight(clear);
+        assertStyle(clearStyles, clear, "effect", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(clearStyles, clear, "clear", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(clearStyles, clear, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(clearStyles, clear, "zombie", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(clearStyles, clear, "poison", 0, McFunctionHighlighter.ENTITY_ID);
+
+        String nested = "execute as @s run effect give @s speed 5";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "effect", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "give", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "speed", 0, McFunctionHighlighter.ENTITY_ID);
+        assertStyle(nestedStyles, nested, "5", 0, McFunctionHighlighter.NUMBER);
+    }
+
+    @Test
     void highlightsPositionedCoordinatesAndPositionedAsTargets() {
         String line = "execute positioned ~1.5 ~-2 ~ positioned as @e[type=pig] run say hi";
         int[] styles = McFunctionHighlighter.highlight(line);

@@ -28,7 +28,7 @@ final class McFunctionHighlighter {
     static final int SELECTOR_VALUE = 17;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
-            "scoreboard", "gamerule", "tag", "team", "summon");
+            "scoreboard", "gamerule", "tag", "team", "effect", "summon");
     private static final Set<String> KEYWORDS = Set.of(
             "modify", "remove", "get", "storage", "append", "prepend", "insert", "set", "merge",
             "from", "value", "compute", "run", "if", "unless", "predicate", "with", "store",
@@ -208,6 +208,13 @@ final class McFunctionHighlighter {
                     index = highlightSummonArguments(line, styles, index);
                     continue;
                 }
+                if (word.equals("effect") && (atCommandStart || (inExecute && !afterRun))) {
+                    Arrays.fill(styles, start, index, COMMAND);
+                    atCommandStart = false;
+                    firstCommand = false;
+                    index = highlightEffectArguments(line, styles, index);
+                    continue;
+                }
                 if (atCommandStart && word.equals("scoreboard")
                         && (highlightScoreboardObjectiveAdd(line, styles, start)
                         || highlightScoreboardObjectiveRemove(line, styles, start)
@@ -279,6 +286,8 @@ final class McFunctionHighlighter {
                         expectGameRuleName = true;
                     } else if (word.equals("tag")) {
                         expectTagTarget = true;
+                    } else if (word.equals("effect")) {
+                        index = highlightEffectArguments(line, styles, index);
                     }
                 } else if (KEYWORDS.contains(word)) {
                     Arrays.fill(styles, start, index, KEYWORD);
@@ -364,6 +373,91 @@ final class McFunctionHighlighter {
             }
         }
         return cursor;
+    }
+
+    /** `effect give|clear <targets> ...` 的子命令、目标、效果 ID、持续时间和放大器。 */
+    private static int highlightEffectArguments(String line, int[] styles, int afterCommand) {
+        int cursor = skipSpaces(line, afterCommand);
+        int actionStart = cursor;
+        int actionEnd = scanDataWord(line, actionStart);
+        if (actionEnd == actionStart) {
+            return afterCommand;
+        }
+        String action = line.substring(actionStart, actionEnd);
+        if (!action.equals("give") && !action.equals("clear")) {
+            return afterCommand;
+        }
+        Arrays.fill(styles, actionStart, actionEnd, KEYWORD);
+        cursor = highlightEffectTarget(line, styles, actionEnd);
+        if (action.equals("clear")) {
+            int effectStart = skipSpaces(line, cursor);
+            int effectEnd = scanEffectIdentifier(line, effectStart);
+            if (effectEnd > effectStart) {
+                Arrays.fill(styles, effectStart, effectEnd, ENTITY_ID);
+                return effectEnd;
+            }
+            return cursor;
+        }
+        int effectStart = skipSpaces(line, cursor);
+        int effectEnd = scanEffectIdentifier(line, effectStart);
+        if (effectEnd == effectStart) {
+            return cursor;
+        }
+        Arrays.fill(styles, effectStart, effectEnd, ENTITY_ID);
+        cursor = effectEnd;
+
+        int secondsStart = skipSpaces(line, cursor);
+        int secondsEnd = scanDataWord(line, secondsStart);
+        if (secondsEnd > secondsStart
+                && line.substring(secondsStart, secondsEnd).equals("infinite")) {
+            Arrays.fill(styles, secondsStart, secondsEnd, KEYWORD);
+            cursor = secondsEnd;
+        } else {
+            int numberEnd = highlightDataNumber(line, styles, cursor);
+            if (numberEnd > cursor) {
+                cursor = numberEnd;
+            }
+        }
+        int amplifierEnd = highlightDataNumber(line, styles, cursor);
+        if (amplifierEnd > cursor) {
+            cursor = amplifierEnd;
+        }
+        int hideStart = skipSpaces(line, cursor);
+        int hideEnd = scanDataWord(line, hideStart);
+        if (hideEnd > hideStart) {
+            String hide = line.substring(hideStart, hideEnd);
+            if (hide.equals("true") || hide.equals("false")) {
+                Arrays.fill(styles, hideStart, hideEnd, KEYWORD);
+                cursor = hideEnd;
+            }
+        }
+        return cursor;
+    }
+
+    private static int highlightEffectTarget(String line, int[] styles, int start) {
+        int targetStart = skipSpaces(line, start);
+        if (targetStart < line.length() && isSelectorStart(line, targetStart)) {
+            int targetEnd = scanSelector(line, targetStart);
+            highlightSelector(line, styles, targetStart, targetEnd);
+            return targetEnd;
+        }
+        return highlightDataEntityTarget(line, styles, start);
+    }
+
+    /** 状态效果 ID（可带 minecraft: 命名空间）或宏参数 token。 */
+    private static int scanEffectIdentifier(String line, int start) {
+        if (start >= line.length()) {
+            return start;
+        }
+        if (line.charAt(start) == '$' && start + 1 < line.length()
+                && line.charAt(start + 1) == '(') {
+            return scanMacro(line, start);
+        }
+        int end = start;
+        while (end < line.length() && !Character.isWhitespace(line.charAt(end))) {
+            end++;
+        }
+        return end;
     }
 
     /** 扫描连续的三个坐标 token；不足三个时不修改样式并返回 start。 */

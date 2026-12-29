@@ -33,6 +33,8 @@ class ScoreboardReadDetectorTest {
         assertFalse(reads("compute default integer {\"type\":\"constant\",\"value\":1}"));
         assertFalse(reads("data modify storage demo:test value set value 1"));
         assertFalse(reads("return 5"));
+        assertFalse(reads("effect give @e[type=pig] speed 5"));
+        assertFalse(reads("effect clear"));
     }
 
     @Test
@@ -84,6 +86,8 @@ class ScoreboardReadDetectorTest {
                 + "\"condition\":{\"type\":\"entity_scores\",\"entity\":\"Alice\","
                 + "\"scores\":{\"pts\":1}},\"on_true\":{\"type\":\"constant\",\"value\":1}}"));
         assertTrue(reads("tag @e[scores={pts=1}] add selected"));
+        assertTrue(reads("effect give @e[scores={pts=1..}] speed 5"));
+        assertTrue(reads("effect clear @e[scores={pts=1}] speed"));
         assertFalse(reads("execute if predicate {\"type\":\"storage\","
                 + "\"storage\":\"demo:test\",\"path\":\"value\",\"match\":{\"type\":\"score\"}}"));
     }

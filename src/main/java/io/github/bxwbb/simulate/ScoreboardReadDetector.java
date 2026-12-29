@@ -39,6 +39,7 @@ public final class ScoreboardReadDetector {
         register(ScoreboardReadDetector::readsReturnRun);
         register(ScoreboardReadDetector::readsProviderCommand);
         register(ScoreboardReadDetector::readsTextOrSelectorCommand);
+        register(ScoreboardReadDetector::readsEffect);
     }
 
     private ScoreboardReadDetector() {
@@ -372,6 +373,22 @@ public final class ScoreboardReadDetector {
             return titleReads(rawArgument(command.com_title().MESSAGE()));
         }
         return false;
+    }
+
+    /** effect 的目标选择器可能使用 scores 等计分板过滤条件。 */
+    private static boolean readsEffect(McFunctionParser.CommandContext command) {
+        McFunctionParser.Com_effectContext effect = command.com_effect();
+        if (effect == null) {
+            return false;
+        }
+        String raw = rawArgument(effect.MESSAGE()).stripLeading();
+        int actionEnd = FunctionSimulator.targetTokenEnd(raw);
+        if (actionEnd <= 0 || actionEnd >= raw.length()) {
+            return false;
+        }
+        String rest = raw.substring(actionEnd).stripLeading();
+        int targetEnd = FunctionSimulator.targetTokenEnd(rest);
+        return targetEnd > 0 && selectorReads(rest.substring(0, targetEnd));
     }
 
     private static String rawArgument(TerminalNode message) {
