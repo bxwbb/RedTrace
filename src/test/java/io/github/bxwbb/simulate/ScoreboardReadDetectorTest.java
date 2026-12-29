@@ -35,6 +35,8 @@ class ScoreboardReadDetectorTest {
         assertFalse(reads("return 5"));
         assertFalse(reads("effect give @e[type=pig] speed 5"));
         assertFalse(reads("effect clear"));
+        assertFalse(reads("kill @e[type=pig]"));
+        assertFalse(reads("kill"));
     }
 
     @Test
@@ -88,6 +90,8 @@ class ScoreboardReadDetectorTest {
         assertTrue(reads("tag @e[scores={pts=1}] add selected"));
         assertTrue(reads("effect give @e[scores={pts=1..}] speed 5"));
         assertTrue(reads("effect clear @e[scores={pts=1}] speed"));
+        assertTrue(reads("kill @e[scores={pts=1..}]"));
+        assertTrue(reads("execute as @s run kill @e[scores={pts=1}]"));
         assertFalse(reads("execute if predicate {\"type\":\"storage\","
                 + "\"storage\":\"demo:test\",\"path\":\"value\",\"match\":{\"type\":\"score\"}}"));
     }

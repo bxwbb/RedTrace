@@ -433,6 +433,20 @@ public final class FunctionSimulator {
             }
             return executeTellraw(command.com_tellraw(), call);
         }
+        if (command.com_kill() != null) {
+            // 镜像命令要在移除本地实体之前生成，否则 kill @s 会丢失 as <执行者UUID> 上下文。
+            String serverCommand = mirroredKillServerCommand(command.com_kill(), command, call);
+            CommandResult result = executeKill(command.com_kill(), call);
+            if (result.success() && result.error() == null) {
+                try {
+                    serverCommandMirror.mirror(serverCommand);
+                } catch (IOException exception) {
+                    return CommandResult.failure(EditorLocalization.t(
+                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
+                }
+            }
+            return result;
+        }
         EffectOutcome effectOutcome;
         CommandResult result;
         if (command.com_effect() != null) {
@@ -504,6 +518,39 @@ public final class FunctionSimulator {
         return uuid == null ? null : uuid.toString();
     }
 
+    /** 当前上下文中指定下标的实体 UUID 文本；越界或缺少 UUID 时返回 null。 */
+    private String entityUuidTextAt(int index) {
+        List<NbtCompound> entities = context.entityData();
+        if (index < 0 || index >= entities.size()) {
+            return null;
+        }
+        UUID uuid = entityUuid(entities.get(index));
+        return uuid == null ? null : uuid.toString();
+    }
+
+    /** 用 UUID 重新定位已计划分支的执行者；实体已被 kill 等移除时变为无执行者。 */
+    private TargetSelector.Source rebindSource(TargetSelector.Source planned, String executorUuid) {
+        if (planned.executorIndex() < 0 || executorUuid == null) {
+            return planned;
+        }
+        UUID uuid = parseUuid(executorUuid);
+        int index = uuid == null ? -1 : findEntityIndexByUuid(context.entityData(), uuid);
+        return planned.withExecutor(index);
+    }
+
+    /** 用 UUID 重新定位已计划分支的 at 坐标实体；实体已被移除时返回 -1。 */
+    private int rebindEntityIndex(String uuidText, int fallback) {
+        if (uuidText == null) {
+            return fallback;
+        }
+        UUID uuid = parseUuid(uuidText);
+        if (uuid == null) {
+            return fallback;
+        }
+        int index = findEntityIndexByUuid(context.entityData(), uuid);
+        return index < 0 ? -1 : index;
+    }
+
     static String coordinateText(double value) {
         if (!Double.isFinite(value)) {
             return Double.toString(value);
@@ -540,6 +587,9 @@ public final class FunctionSimulator {
         }
         if (command.com_effect() != null) {
             return executeEffect(command.com_effect(), call).result();
+        }
+        if (command.com_kill() != null) {
+            return executeKill(command.com_kill(), call);
         }
         if (command.com_data() != null) {
             return executeData(command.com_data(), call);
@@ -1569,6 +1619,12 @@ public final class FunctionSimulator {
     }
 
     private List<TargetSelector.Target> resolveEffectTargets(String raw, CommandCall call) {
+        return resolveNamedTargets(raw, "effect", call);
+    }
+
+    /** 解析目标选择器、玩家名、实体名、UUID 或离线玩家名；command 仅用于错误消息。 */
+    private List<TargetSelector.Target> resolveNamedTargets(String raw, String command,
+                                                            CommandCall call) {
         if (TargetSelector.isSelector(raw)) {
             List<TargetSelector.Target> selected = selectTargets(raw, call);
             if (selected.isEmpty()) {
@@ -1584,7 +1640,7 @@ public final class FunctionSimulator {
             try {
                 name = NbtStrings.unquote(raw);
             } catch (RuntimeException exception) {
-                throw new CommandExecutionException("effect 的目标字符串无效：" + raw);
+                throw new CommandExecutionException(command + " 的目标字符串无效：" + raw);
             }
         }
         List<NbtCompound> entities = context.entityData();
@@ -1607,7 +1663,7 @@ public final class FunctionSimulator {
                 }
             }
             if (named.size() > 1) {
-                throw new CommandExecutionException("effect 目标名称不唯一：" + raw);
+                throw new CommandExecutionException(command + " 目标名称不唯一：" + raw);
             }
             if (named.size() == 1) {
                 found = named.getFirst();
@@ -1617,6 +1673,86 @@ public final class FunctionSimulator {
             throw reportEntityNotFound(raw, call);
         }
         return List.of(new TargetSelector.Target(found, entities.get(found), 0));
+    }
+
+    /** kill [<targets>]：移除目标实体并返回实际移除数量；无执行者或无匹配返回失败 0。 */
+    private CommandResult executeKill(McFunctionParser.Com_killContext kill, CommandCall call) {
+        String raw = kill.MESSAGE() == null ? "" : kill.MESSAGE().getText().stripLeading();
+        List<String> tokens = new EffectArgs(raw).remainingTokens();
+        if (tokens.size() > 1) {
+            throw new CommandExecutionException("kill 只需要一个目标参数");
+        }
+        List<TargetSelector.Target> targets;
+        if (tokens.isEmpty()) {
+            List<NbtCompound> entities = context.entityData();
+            int index = source.executorIndex();
+            if (index < 0 || index >= entities.size()) {
+                return CommandResult.failed();
+            }
+            targets = List.of(new TargetSelector.Target(index, entities.get(index), 0));
+        } else {
+            targets = resolveNamedTargets(tokens.getFirst(), "kill", call);
+        }
+        Set<Integer> indices = new LinkedHashSet<>();
+        for (TargetSelector.Target target : targets) {
+            indices.add(target.index());
+        }
+        if (indices.isEmpty()) {
+            return CommandResult.failed();
+        }
+        removeEntitiesAtIndices(indices);
+        return CommandResult.success(indices.size());
+    }
+
+    /** kill 的服务端镜像：顶层无目标或 @s 目标时补回默认执行者，其他情况沿用 execute 上下文前缀。 */
+    private String mirroredKillServerCommand(McFunctionParser.Com_killContext kill,
+                                             McFunctionParser.CommandContext command,
+                                             CommandCall call) {
+        String original = originalCommandText(call.command(), command);
+        if (executeContextDepth > 0) {
+            return mirroredServerCommand(original);
+        }
+        String raw = kill.MESSAGE() == null ? "" : kill.MESSAGE().getText().stripLeading();
+        String target = new EffectArgs(raw).nextToken();
+        if (!target.isEmpty() && !target.startsWith("@s")) {
+            return original;
+        }
+        String executor = entityTarget(source.executorIndex(), context.entityData());
+        return executor == null ? original : "execute as " + executor + " run " + original;
+    }
+
+    /** 删除给定下标对应的实体，并同步修正当前执行者与 at 坐标实体的下标。 */
+    private void removeEntitiesAtIndices(Set<Integer> indices) {
+        if (indices.isEmpty()) {
+            return;
+        }
+        List<NbtCompound> current = context.entityData();
+        int oldExecutor = source.executorIndex();
+        int oldAt = executeAtEntityIndex;
+        boolean executorRemoved = indices.contains(oldExecutor);
+        boolean atRemoved = indices.contains(oldAt);
+        List<NbtCompound> remaining = new ArrayList<>(current.size());
+        int newExecutor = oldExecutor;
+        int newAt = oldAt;
+        for (int i = 0; i < current.size(); i++) {
+            if (indices.contains(i)) {
+                continue;
+            }
+            int newIndex = remaining.size();
+            remaining.add(current.get(i));
+            if (i == oldExecutor) {
+                newExecutor = newIndex;
+            }
+            if (i == oldAt) {
+                newAt = newIndex;
+            }
+        }
+        context.entities(remaining);
+        source = source.withExecutor(executorRemoved || oldExecutor < 0 ? -1 : newExecutor);
+        executeAtEntityIndex = atRemoved || oldAt < 0 ? -1 : newAt;
+        if (atRemoved) {
+            executePositionOverridden = true;
+        }
     }
 
     private static int findEntityIndexByUuid(List<NbtCompound> entities, UUID uuid) {
@@ -3190,14 +3326,17 @@ public final class FunctionSimulator {
         TargetSelector.Source initialSource = source;
         int initialAtEntityIndex = executeAtEntityIndex;
         boolean initialPositionOverridden = executePositionOverridden;
+        String initialExecutorUuid = entityUuidTextAt(initialSource.executorIndex());
+        String initialAtUuid = entityUuidTextAt(initialAtEntityIndex);
         int previousExecuteContextDepth = executeContextDepth;
         executeContextDepth++;
         try {
             return executeExecuteInContext(execute, call, initialSource);
         } finally {
-            source = initialSource;
-            executeAtEntityIndex = initialAtEntityIndex;
-            executePositionOverridden = initialPositionOverridden;
+            source = rebindSource(initialSource, initialExecutorUuid);
+            executeAtEntityIndex = rebindEntityIndex(initialAtUuid, initialAtEntityIndex);
+            executePositionOverridden = initialPositionOverridden
+                    || (initialAtEntityIndex >= 0 && executeAtEntityIndex < 0);
             executeContextDepth = previousExecuteContextDepth;
         }
     }
@@ -3205,6 +3344,7 @@ public final class FunctionSimulator {
     private CommandResult executeExecuteInContext(McFunctionParser.Com_executeContext execute,
                                                    CommandCall call,
                                                    TargetSelector.Source initialSource) {
+        String initialExecutorUuid = entityUuidTextAt(initialSource.executorIndex());
         List<ExecutePlan> plans = new ArrayList<>();
         List<DeferredAsTrace> deferredAs = new ArrayList<>();
         try {
@@ -3224,9 +3364,7 @@ public final class FunctionSimulator {
                         results.add(plan.immediateResult());
                         continue;
                     }
-                    source = plan.source();
-                    executeAtEntityIndex = plan.atEntityIndex();
-                    executePositionOverridden = plan.positionOverridden();
+                    applyExecutePlan(plan);
                     activeTraceNodes = plan.traceNodes();
                     McFunctionParser.FinalConditionContext finalCondition = execute.finalCondition();
                     ConditionResult outcome = evaluateTerminalConditionForTrace(finalCondition.terminalCondition(), call,
@@ -3242,7 +3380,7 @@ public final class FunctionSimulator {
                     results.add(result);
                 }
             } finally {
-                source = initialSource;
+                source = rebindSource(initialSource, initialExecutorUuid);
                 activeTraceNodes = previousTraceNodes;
                 resolveDeferredAsTraces(deferredAs);
             }
@@ -3274,9 +3412,7 @@ public final class FunctionSimulator {
                     results.add(plan.immediateResult());
                     continue;
                 }
-                source = plan.source();
-                executeAtEntityIndex = plan.atEntityIndex();
-                executePositionOverridden = plan.positionOverridden();
+                applyExecutePlan(plan);
                 CommandResult inner;
                 ReturnSignal returnSignal = null;
                 List<ExecuteTrace> previousTraceNodes = activeTraceNodes;
@@ -3321,7 +3457,7 @@ public final class FunctionSimulator {
                 results.add(inner);
             }
         } finally {
-            source = initialSource;
+            source = rebindSource(initialSource, initialExecutorUuid);
             resolveDeferredAsTraces(deferredAs);
         }
         if (returned != null) throw returned;
@@ -3375,7 +3511,24 @@ public final class FunctionSimulator {
 
     private record ExecutePlan(TargetSelector.Source source, List<StoreOperation> stores,
                                CommandResult immediateResult, List<ExecuteTrace> traceNodes,
-                               int atEntityIndex, boolean positionOverridden) {
+                               int atEntityIndex, boolean positionOverridden,
+                               String executorUuid, String atEntityUuid) {
+    }
+
+    /** 重新应用计划：按 UUID 重新定位执行者与 at 实体，避免其他分支 kill 后下标错位。 */
+    private void applyExecutePlan(ExecutePlan plan) {
+        source = rebindSource(plan.source(), plan.executorUuid());
+        executeAtEntityIndex = rebindEntityIndex(plan.atEntityUuid(), plan.atEntityIndex());
+        executePositionOverridden = plan.positionOverridden()
+                || (plan.atEntityIndex() >= 0 && executeAtEntityIndex < 0);
+    }
+
+    private ExecutePlan executePlanSnapshot(TargetSelector.Source planSource, List<StoreOperation> stores,
+                                            CommandResult immediateResult, List<ExecuteTrace> traceNodes) {
+        return new ExecutePlan(planSource, stores, immediateResult, traceNodes,
+                executeAtEntityIndex, executePositionOverridden,
+                entityUuidTextAt(planSource.executorIndex()),
+                entityUuidTextAt(executeAtEntityIndex));
     }
 
     /**
@@ -3394,8 +3547,8 @@ public final class FunctionSimulator {
                 if (outcome.unavailable()) holds = false;
                 if (!holds) {
                     emitExecuteTrace(ExecuteTrace.leaf("分支执行中断：后续子命令不执行"));
-                    plans.add(new ExecutePlan(source, List.of(), CommandResult.conditionFalse(),
-                            activeTraceNodes, executeAtEntityIndex, executePositionOverridden));
+                    plans.add(executePlanSnapshot(source, List.of(),
+                            CommandResult.conditionFalse(), activeTraceNodes));
                     return;
                 }
             } else if (part.KW_STORE() != null) {
@@ -3541,8 +3694,7 @@ public final class FunctionSimulator {
                 throw new CommandExecutionException("不支持的 execute 子命令：" + part.getText());
             }
         }
-        plans.add(new ExecutePlan(source, List.copyOf(stores), null, activeTraceNodes,
-                executeAtEntityIndex, executePositionOverridden));
+        plans.add(executePlanSnapshot(source, List.copyOf(stores), null, activeTraceNodes));
     }
 
     private record AsTraceBranch(TargetSelector.Target target, List<ExecuteTrace> traceNodes) {

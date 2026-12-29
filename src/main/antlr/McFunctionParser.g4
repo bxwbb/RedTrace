@@ -49,6 +49,7 @@ command
     | com_tag
     | com_team
     | com_effect
+    | com_kill
     | com_summon
     | com_gamerule
     | com_function
@@ -335,6 +336,10 @@ com_effect
     : COM_EFFECT MESSAGE?
     ;
 
+com_kill
+    : COM_KILL MESSAGE?
+    ;
+
 com_gamerule
     : COM_GAMERULE ID (ID | KW_TRUE | KW_FALSE | NUMBER)?
     ;
@@ -350,7 +355,7 @@ name
     | KW_PREDICATE | KW_FUNCTION | KW_WITH | KW_STORE | KW_TRUE | KW_FALSE
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
-    | KW_AS | KW_AT | KW_IN | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | COM_TEAM | COM_EFFECT | COM_SUMMON | HASH_HOLDER
+    | KW_AS | KW_AT | KW_IN | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | COM_TEAM | COM_EFFECT | COM_KILL | COM_SUMMON | HASH_HOLDER
     ;
 
 // ==================== 资源位置 ====================

@@ -366,6 +366,9 @@ public final class ScoreboardReadDetector {
         if (command.com_tag() != null) {
             return rawTargetReads(rawArgument(command.com_tag().MESSAGE()));
         }
+        if (command.com_kill() != null) {
+            return rawTargetReads(rawArgument(command.com_kill().MESSAGE()));
+        }
         if (command.com_tellraw() != null) {
             return tellrawReads(rawArgument(command.com_tellraw().MESSAGE()));
         }

@@ -185,6 +185,24 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsKillCommandAndTargetSelector() {
+        String line = "kill @e[type=pig,scores={pts=1..}]";
+        int[] styles = McFunctionHighlighter.highlight(line);
+        assertStyle(styles, line, "kill", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, line, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(styles, line, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(styles, line, "scores", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(styles, line, "pts", 0, McFunctionHighlighter.OBJECTIVE);
+
+        String nested = "execute as @s run kill @s";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "kill", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "@s", nested.indexOf("kill") + "kill ".length(),
+                McFunctionHighlighter.SELECTOR);
+    }
+
+    @Test
     void highlightsPositionedCoordinatesAndPositionedAsTargets() {
         String line = "execute positioned ~1.5 ~-2 ~ positioned as @e[type=pig] run say hi";
         int[] styles = McFunctionHighlighter.highlight(line);

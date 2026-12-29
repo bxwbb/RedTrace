@@ -109,6 +109,7 @@ COM_GAMERULE  : 'gamerule' ;
 COM_TAG       : 'tag' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_TEAM      : 'team' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_EFFECT    : 'effect' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
+COM_KILL      : 'kill' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_SUMMON    : 'summon' ;
 CH_MODIFY     : 'modify' ;
 CH_REMOVE     : 'remove' ;
