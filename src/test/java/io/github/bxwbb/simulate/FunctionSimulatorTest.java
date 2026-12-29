@@ -3,6 +3,7 @@ package io.github.bxwbb.simulate;
 import io.github.bxwbb.parser.FunctionParseException;
 import io.github.bxwbb.parser.SnbtParser;
 import io.github.bxwbb.storage.NbtCompound;
+import io.github.bxwbb.storage.NbtPath;
 import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 import org.junit.jupiter.api.Test;
@@ -851,6 +852,32 @@ class FunctionSimulatorTest {
                         " positioned 0 64 0 rotated 10 20 run teleport ~ ~1 ~"),
                 mirrored.getFirst());
         assertEntityTransform(context.entities().getFirst(), 0, 65, 0, 10, 20);
+    }
+
+    @Test
+    void executeStoreEntityWritesScaledResultAndPreservesIdentity() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(entity("""
+                {id:"minecraft:player",Pos:[0.0d,64.0d,0.0d],Rotation:[10.0f,20.0f],
+                 UUID:[I;1,2,3,4],data:{frontier:[{x:0,y:0,z:0}],keep:7}}
+                """)));
+
+        Run run = runWithContext(context, """
+                execute store result entity @s data.frontier[-1].x int 1 run data get entity @s Pos[0]
+                execute store result entity @s data.frontier[-1].y int 1 run data get entity @s Pos[1]
+                execute store result entity @s data.frontier[-1].z int 1 run data get entity @s Pos[2]
+                execute store result entity @s data.frontier[-1].x int 2 run data get entity @s Pos[1]
+                execute store success entity @s data.frontier[-1].y int 1 run data get entity @s Pos[2]
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        NbtCompound player = context.entities().getFirst();
+        assertEquals("128", NbtPath.parse("data.frontier[-1].x").getOne(player).toSnbt());
+        assertEquals("1", NbtPath.parse("data.frontier[-1].y").getOne(player).toSnbt());
+        assertEquals("0", NbtPath.parse("data.frontier[-1].z").getOne(player).toSnbt());
+        assertEquals("7", NbtPath.parse("data.keep").getOne(player).toSnbt());
+        assertEquals("\"minecraft:player\"", player.require("id").toSnbt());
+        assertEquals("[I;1,2,3,4]", player.require("UUID").toSnbt());
     }
 
     @Test

@@ -206,6 +206,7 @@ randomResetOptions
 execPart
     : (KW_IF | KW_UNLESS) condition
     | KW_STORE ID CH_STORAGE resourceLocation nbt_expr ID NUMBER   // store result storage <rl> <path> int 1
+    | KW_STORE ID KW_ENTITY entityTarget nbt_expr ID NUMBER         // store result entity <target> <path> int 1
     | KW_STORE ID KW_SCORE scoreHolder scoreObjective
     | KW_AS targetSelector
     | KW_AT targetSelector

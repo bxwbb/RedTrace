@@ -1015,6 +1015,8 @@ execute <子命令>... (if|unless) <condition>
            | unless <condition>
             | store result  storage <id> <path> <type> <scale>
             | store success storage <id> <path> <type> <scale>
+            | store result  entity <target> <path> <type> <scale>
+            | store success entity <target> <path> <type> <scale>
             | store result  score <targets> <objective>
             | store success score <targets> <objective>
            | as <targets>
@@ -1067,10 +1069,11 @@ execute <子命令>... (if|unless) <condition>
   - 结尾条件测试失败、或 `run` 的内部命令执行失败时，分支已经完整执行完：按 success=0/result=0 写入 `0`，并保留内部命令的错误。中途条件中断时则不写入（见上）。
   - `execute store ... run return ...` 会先按 `return` 自身的 success/result 写入，再让所在函数立即结束。
   - `store storage` 的目标使用与 `data modify ... set` 相同的规则：纯键路径不存在会创建，带下标的路径必须已存在。
-- 语法高亮：`store` 的 `result`/`success`、`storage`/`score`、NBT 类型与 `scale` 分色；`store ... storage <id> <path>` 的资源位置和 NBT 路径按键名着色（例如 `owner.value` 的 `value` 是普通路径键，不再被误染成 `data ... value` 关键字），`run` 后的命令继续按自身规则着色。
+  - `store result/success entity <target> <path> <type> <scale>` 的 `<target>` 是单个实体参数（与 `data get entity` 相同的目标语法，选择器必须恰好选中一个实体），在 `store` 子命令所在的执行上下文解析；`<path>` 使用与 `data modify entity` 相同的 NBT 路径规则，写入时保留实体已有的 `UUID` 和 `id`。目标实体在写入时必须仍存在，路径不可写时命令失败。
+- 语法高亮：`store` 的 `result`/`success`、`storage`/`score`/`entity`、NBT 类型与 `scale` 分色；`store ... storage <id> <path>` 的资源位置和 NBT 路径按键名着色，`store ... entity <target> <path>` 的实体目标与后续 NBT 路径分别着色（例如 `data.frontier[-1].x` 的 `data`、`frontier`、`x` 都是路径键，不再把 `data` 误染成 `data` 命令），`run` 后的命令继续按自身规则着色。
 - `execute` 自身的状态和结果来自结尾条件或内部命令；中途中断返回失败 0，结尾条件按上述匹配数量/1/0 输出。
 - `execute` 按 Java 版广度优先语义处理：先为所有命令上下文处理完 `if/unless`、`as/at/in/positioned`（含 `positioned as`）和 `store` 记录，再执行 `run`，最后应用 `store`；因此某个分支 `run` 的内部副作用不会影响同一条 `execute` 其他分支的前置条件或选择器求值。
-- **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（数据包谓词 ID 或内联 SNBT，见下）、`if/unless function`、`if/unless block`、`if/unless score`、`if/unless items`、`store result/success storage`、`store result/success score` 和 `run`，以及这些子命令的任意顺序/重复组合。已支持 `as/at/in/positioned`（含 `positioned as`）/`summon` 上下文修饰与 `if/unless entity`；`align`、`anchored`、`facing`、`on`、`rotated` 等其他上下文修饰，`store block/bossbar/entity`，以及 `biome`、`blocks`、`data block/entity`、`dimension`、`loaded`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。`if block` 的局部坐标 `^` 也暂未实现。
+- **RedTrace 的范围**：目前只模拟不需要真实世界状态的 `execute` 子集：`if/unless data storage`、`if/unless predicate`（数据包谓词 ID 或内联 SNBT，见下）、`if/unless function`、`if/unless block`、`if/unless score`、`if/unless items`、`store result/success storage`、`store result/success entity`、`store result/success score` 和 `run`，以及这些子命令的任意顺序/重复组合。已支持 `as/at/in/positioned`（含 `positioned as`）/`summon` 上下文修饰与 `if/unless entity`；`align`、`anchored`、`facing`、`on`、`rotated` 等其他上下文修饰，`store block/bossbar`，以及 `biome`、`blocks`、`data block/entity`、`dimension`、`loaded`、`slots`、`stopwatch` 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。`if block` 的局部坐标 `^` 也暂未实现。
 
 #### 谓词（数据包文件与内联 SNBT）
 
@@ -1220,6 +1223,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复 `execute store result|success entity <target> <path> <type> <scale>` 未实现导致的高亮错误：补齐该形式的解析与本地执行，按 scale 和目标类型写入实体 NBT，写入时保留实体已有的 `UUID` 和 `id`，目标实体在写入时必须仍存在；实体目标、路径 `data.frontier[-1].x` 中的 `data`/`frontier`/`x`、`int` 类型和 `scale` 现在分别正确着色，`run` 后的 `data get entity @s Pos[0]` 继续按自身规则着色。新增用户给出的 x/y/z 三条命令以及 `store success entity` 的解析、执行和高亮回归测试。`execute store ... block` 仍未支持。
 - 实现 `tp`/`teleport` 命令的七种 Java 版语法：传送到实体、传送到坐标（不指定目标时使用执行者）、显式目标+坐标（保留目标旋转）、显式 rotation、facing 坐标和 facing entity（默认 `feet`，支持 `eyes`）。传送更新实体 NBT 的 `Pos`/`Rotation`（保留其余 NBT），成功 result 为实际传送实体数量。执行来源新增 yaw/pitch 追踪，`execute at` 会同步目标实体的旋转，供 `teleport <location>` 使用。`facing` 使用原版 atan2 公式与角度归一；内置常用实体眼部高度，未知实体按脚部处理。调试服务端镜像会为 `tp`/`teleport` 显式补回 `as`、`positioned`、`rotated` 与维度，保持本地/服务端上下文一致。新增词法/语法、解析诊断、命令执行、结果计数、错误、服务端镜像和高亮回归测试；`tp`/`teleport` 不再被诊断为未支持命令。
 - 修复 `execute if/unless block` 中方块标签未识别为自定义标签链接的问题：静态 `#namespace:path` 方块标签现在使用亮青下划线链接样式，`C-c g` 打开 `data/<namespace>/tags/block/<path>.json`（兼容旧 `blocks` 目录），并支持悬停预览、Find file 历史和每文件光标恢复；普通方块 ID 仍保持青绿配色。含宏占位符的 `#$(name)`（如宏行中的 `#$(match)`）在展开前无法静态解析，保持宏配色且不生成链接。新增用户给出的 `$execute unless block ~ ~ ~ #vm:excluded_blocks if block ~ ~ ~ #$(match) ...` 高亮测试，以及方块标签跳转和悬停预览回归测试。
 - 实现 `data remove (block <pos>|entity <target>|storage <storage-id>) <path>`：删除对应目标路径选中的所有标签，成功时结果为 `1`，路径不存在或没有选中任何标签时失败。`block` 缺少方块实体 NBT 时沿用调试服务端回读，删除后清除该方块的谓词缓存；`entity` 必须恰好选中一个实体，删除不会移除实体已有的 `UUID` 和实体类型 `id`；`storage` 保持原有行为。语法高亮现在与 `get`/`merge`/`modify` 一致地区分三种目标：`block` 坐标为数字色，`entity` 目标按选择器/实体目标配色，`storage` 资源位置及后续 NBT 路径分别着色。新增三类目标的删除、谓词缓存清理、身份字段保留、错误路径、解析诊断与高亮回归测试。

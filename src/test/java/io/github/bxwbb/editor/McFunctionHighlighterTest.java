@@ -1102,6 +1102,52 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsExecuteStoreEntityPathAndIdentityTarget() {
+        String[] axes = {"x", "y", "z"};
+        for (int coordinate = 0; coordinate < axes.length; coordinate++) {
+            String line = "execute store result entity @s data.frontier[-1]." + axes[coordinate]
+                    + " int 1 run data get entity @s Pos[" + coordinate + "]";
+            int[] styles = McFunctionHighlighter.highlight(line);
+            assertStyle(styles, line, "execute", 0, McFunctionHighlighter.COMMAND);
+            assertStyle(styles, line, "store", 0, McFunctionHighlighter.KEYWORD);
+            assertStyle(styles, line, "result", 0, McFunctionHighlighter.KEYWORD);
+            assertStyle(styles, line, "entity", 0, McFunctionHighlighter.KEYWORD);
+            assertStyle(styles, line, "@s", 0, McFunctionHighlighter.SELECTOR);
+            int pathStart = line.indexOf("data.frontier");
+            assertStyle(styles, line, "data", pathStart, McFunctionHighlighter.BLOCK_STATE);
+            assertStyle(styles, line, "frontier", 0, McFunctionHighlighter.BLOCK_STATE);
+            assertStyle(styles, line, "-1", 0, McFunctionHighlighter.NUMBER);
+            assertStyle(styles, line, axes[coordinate],
+                    line.indexOf("." + axes[coordinate]) + 1, McFunctionHighlighter.BLOCK_STATE);
+            assertStyle(styles, line, "int", 0, McFunctionHighlighter.KEYWORD);
+            assertStyle(styles, line, "1", line.indexOf(" int 1") + 5,
+                    McFunctionHighlighter.NUMBER);
+            assertStyle(styles, line, "run", 0, McFunctionHighlighter.KEYWORD);
+            assertStyle(styles, line, "data", line.indexOf("run data") + 4,
+                    McFunctionHighlighter.COMMAND);
+            assertStyle(styles, line, "get", 0, McFunctionHighlighter.KEYWORD);
+            assertStyle(styles, line, "entity", line.indexOf("get entity") + 4,
+                    McFunctionHighlighter.KEYWORD);
+            assertStyle(styles, line, "@s", line.lastIndexOf("@s"),
+                    McFunctionHighlighter.SELECTOR);
+            assertStyle(styles, line, "Pos", 0, McFunctionHighlighter.BLOCK_STATE);
+            assertStyle(styles, line, String.valueOf(coordinate),
+                    line.lastIndexOf("Pos[") + 4, McFunctionHighlighter.NUMBER);
+        }
+
+        String success = "execute store success entity @e[type=pig,limit=1] data.frontier[-1].x double 2 run say ok";
+        int[] successStyles = McFunctionHighlighter.highlight(success);
+        assertStyle(successStyles, success, "success", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(successStyles, success, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(successStyles, success, "@e", 0, McFunctionHighlighter.SELECTOR);
+        int successPath = success.indexOf("data.frontier");
+        assertStyle(successStyles, success, "data", successPath, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(successStyles, success, "frontier", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(successStyles, success, "double", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(successStyles, success, "2", 0, McFunctionHighlighter.NUMBER);
+    }
+
+    @Test
     void highlightsDataModifyBlockEntityStringAndComputeSources() {
         String fromBlock = "data modify storage t:d n set from block ~ 70 ~-2 nested.value";
         int[] fromBlockStyles = McFunctionHighlighter.highlight(fromBlock);

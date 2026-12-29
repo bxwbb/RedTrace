@@ -4504,6 +4504,12 @@ public final class FunctionSimulator {
         if (store.scoreHolders() != null) {
             return "store " + mode + " score " + store.scoreHolderText() + " " + store.objective();
         }
+        if (store.entityIndex() >= 0 || store.entityUuid() != null) {
+            String target = store.entityUuid() != null
+                    ? store.entityUuid() : "entity[" + store.entityIndex() + "]";
+            return "store " + mode + " entity " + target + " " + store.path().describe()
+                    + "（类型 " + store.type() + "，倍率 " + store.scale() + "）";
+        }
         return "store " + mode + " storage " + store.storageId() + " " + store.path().describe()
                 + "（类型 " + store.type() + "，倍率 " + store.scale() + "）";
     }
@@ -4925,7 +4931,7 @@ public final class FunctionSimulator {
                 throw new CommandExecutionException("记分项 " + objectiveName + " 不存在");
             }
             return new StoreOperation(null, null, successMode, null, 1.0,
-                    List.copyOf(holders), holderText, objectiveName);
+                    List.copyOf(holders), holderText, objectiveName, -1, null);
         }
         if (ids.size() != 2) {
             throw new CommandExecutionException("execute store 语法应为 result|success 与数据类型");
@@ -4941,8 +4947,30 @@ public final class FunctionSimulator {
                     "execute store 的数据类型无效：" + ids.get(1).getText());
         };
         double scale = parseScale(part.NUMBER().getText());
+        NbtPath path = NbtPath.parse(part.nbt_expr().getText());
+        if (part.KW_ENTITY() != null) {
+            NbtCompound entity = resolveSingleEntityTarget(
+                    part.entityTarget(), "execute store entity", call);
+            List<NbtCompound> entities = context.entityData();
+            int index = -1;
+            for (int i = 0; i < entities.size(); i++) {
+                if (entities.get(i) == entity) {
+                    index = i;
+                    break;
+                }
+            }
+            UUID uuid = entityUuid(entity);
+            if (index < 0 && uuid != null) {
+                index = findEntityIndexByUuid(entities, uuid);
+            }
+            if (index < 0) {
+                throw new CommandExecutionException("execute store 无法定位目标实体");
+            }
+            return new StoreOperation(null, path, successMode, type, scale,
+                    null, null, null, index, uuid == null ? null : uuid.toString());
+        }
         return new StoreOperation(part.resourceLocation().getText(),
-                NbtPath.parse(part.nbt_expr().getText()), successMode, type, scale, null, null, null);
+                path, successMode, type, scale, null, null, null, -1, null);
     }
 
     private static double parseScale(String raw) {
@@ -4981,6 +5009,21 @@ public final class FunctionSimulator {
                 case FLOAT -> new NbtFloat((float) scaled);
                 case DOUBLE -> new NbtDouble(scaled);
             };
+            if (store.entityIndex() >= 0 || store.entityUuid() != null) {
+                NbtCompound entity = resolveStoreEntity(store);
+                UUID identityUuid = entityUuid(entity);
+                NbtTag identityId = entity.get("id");
+                boolean existed = store.path.exists(entity);
+                int changed = store.path.set(entity, value);
+                restoreEntityIdentity(entity, identityUuid, identityId);
+                // 写入相同值时 set 返回 0，但 execute store 仍算写入成功；只有路径本来不可写才失败。
+                if (changed == 0 && !existed) {
+                    throw new CommandExecutionException(
+                            "execute store 无法写入 entity " + storeLabel(store)
+                                    + " 的路径 " + store.path().describe());
+                }
+                continue;
+            }
             NbtCompound root = context.storage().root(store.storageId);
             boolean existed = store.path.exists(root);
             int changed = store.path.set(root, value);
@@ -4991,6 +5034,27 @@ public final class FunctionSimulator {
                                 + store.path.describe());
             }
         }
+    }
+
+    private static String storeLabel(StoreOperation store) {
+        return store.entityUuid() != null ? store.entityUuid() : "entity[" + store.entityIndex() + "]";
+    }
+
+    private NbtCompound resolveStoreEntity(StoreOperation store) {
+        List<NbtCompound> entities = context.entityData();
+        if (store.entityUuid() != null) {
+            UUID uuid = parseUuid(store.entityUuid());
+            int index = uuid == null ? -1 : findEntityIndexByUuid(entities, uuid);
+            if (index < 0) {
+                throw new CommandExecutionException(
+                        "execute store 目标实体不存在：" + store.entityUuid());
+            }
+            return entities.get(index);
+        }
+        if (store.entityIndex() < 0 || store.entityIndex() >= entities.size()) {
+            throw new CommandExecutionException("execute store 目标实体不存在");
+        }
+        return entities.get(store.entityIndex());
     }
 
     /**
@@ -5037,6 +5101,7 @@ public final class FunctionSimulator {
 
     private record StoreOperation(String storageId, NbtPath path, boolean successMode,
                                   StoreType type, double scale, List<String> scoreHolders,
-                                  String scoreHolderText, String objective) {
+                                  String scoreHolderText, String objective,
+                                  int entityIndex, String entityUuid) {
     }
 }

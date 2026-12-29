@@ -1457,7 +1457,7 @@ final class McFunctionHighlighter {
         return end;
     }
 
-    /** `execute store result|success (score|storage) ...` 的专属着色。 */
+    /** `execute store result|success (score|storage|entity) ...` 的专属着色。 */
     private static int highlightExecuteStoreTarget(String line, int[] styles, int afterStore) {
         int modeStart = skipSpaces(line, afterStore);
         int modeEnd = scanDataWord(line, modeStart);
@@ -1472,14 +1472,17 @@ final class McFunctionHighlighter {
             return modeEnd;
         }
         String kind = line.substring(kindStart, kindEnd);
-        if (!kind.equals("score") && !kind.equals("storage")) {
+        if (!kind.equals("score") && !kind.equals("storage") && !kind.equals("entity")) {
             return modeEnd;
         }
         Arrays.fill(styles, kindStart, kindEnd, KEYWORD);
         if (kind.equals("score")) {
             return highlightStoreScoreArguments(line, styles, kindEnd);
         }
-        return highlightStoreStorageArguments(line, styles, kindEnd);
+        if (kind.equals("storage")) {
+            return highlightStoreStorageArguments(line, styles, kindEnd);
+        }
+        return highlightStoreEntityArguments(line, styles, kindEnd);
     }
 
     /** `execute store result|success storage <storage-id> <path> <type> <scale>`。 */
@@ -1487,7 +1490,18 @@ final class McFunctionHighlighter {
                                                       int afterStorage) {
         int cursor = highlightDataStorageId(line, styles, afterStorage);
         cursor = highlightDataPath(line, styles, cursor);
-        cursor = skipSpaces(line, cursor);
+        return highlightStoreTypeAndScale(line, styles, cursor);
+    }
+
+    /** `execute store result|success entity <target> <path> <type> <scale>`。 */
+    private static int highlightStoreEntityArguments(String line, int[] styles, int afterEntity) {
+        int cursor = highlightTeleportEntityTarget(line, styles, afterEntity);
+        cursor = highlightDataPath(line, styles, cursor);
+        return highlightStoreTypeAndScale(line, styles, cursor);
+    }
+
+    private static int highlightStoreTypeAndScale(String line, int[] styles, int afterPath) {
+        int cursor = skipSpaces(line, afterPath);
         int typeStart = cursor;
         int typeEnd = scanDataWord(line, typeStart);
         if (typeEnd > typeStart) {
