@@ -9,6 +9,7 @@ import io.github.bxwbb.storage.NbtMatcher;
 import io.github.bxwbb.storage.NbtPath;
 import io.github.bxwbb.storage.NbtStorage;
 import io.github.bxwbb.storage.NbtString;
+import io.github.bxwbb.storage.NbtStrings;
 import io.github.bxwbb.storage.NbtTag;
 
 import java.util.ArrayList;
@@ -392,10 +393,12 @@ public final class CommandInvocationPredictor {
             details.add(ExecuteTrace.leaf(condition.nbt_expr() != null
                     ? "路径：" + condition.nbt_expr().getText() : "匹配模式：" + condition.snbt().getText()));
         } else if (condition.KW_SCORE() != null) {
-            var names = condition.name();
-            details.add(ExecuteTrace.leaf("记分板：" + names.get(0).getText() + " " + names.get(1).getText()
-                    + (names.size() > 2 ? " " + condition.scoreComparator().getText() + " "
-                    + names.get(2).getText() + " " + names.get(3).getText()
+            var holders = condition.scoreHolder();
+            var objectives = condition.scoreObjective();
+            details.add(ExecuteTrace.leaf("记分板：" + holders.get(0).getText() + " "
+                    + objectives.get(0).getText()
+                    + (holders.size() > 1 ? " " + condition.scoreComparator().getText() + " "
+                    + holders.get(1).getText() + " " + objectives.get(1).getText()
                     : " matches " + condition.randomRange().getText())));
         } else if (condition.KW_ENTITY() != null) {
             String raw = condition.targetSelector().getText();
@@ -465,14 +468,21 @@ public final class CommandInvocationPredictor {
                     entityTypeTagResolver).isEmpty();
         }
         if (condition.KW_SCORE() != null) {
-            var names = condition.name();
-            String holder = names.get(0).getText();
-            String objective = names.get(1).getText();
-            Integer left = scoreboard == null || holder.equals("*") ? null : scoreboard.get(holder, objective);
+            var holders = condition.scoreHolder();
+            var objectives = condition.scoreObjective();
+            String objective = objectives.get(0).getText();
+            if (scoreboard == null || !scoreboard.hasObjective(objective)) return false;
+            String holder = resolveScoreConditionHolder(holders.get(0), entities, source,
+                    entityTypeTagResolver);
+            Integer left = holder == null ? null : scoreboard.get(holder, objective);
             if (left == null) return false;
             if (condition.scoreComparator() != null) {
-                Integer right = names.get(2).getText().equals("*") ? null
-                        : scoreboard.get(names.get(2).getText(), names.get(3).getText());
+                String sourceObjective = objectives.get(1).getText();
+                if (!scoreboard.hasObjective(sourceObjective)) return false;
+                String sourceHolder = resolveScoreConditionHolder(holders.get(1), entities, source,
+                        entityTypeTagResolver);
+                Integer right = sourceHolder == null ? null
+                        : scoreboard.get(sourceHolder, sourceObjective);
                 if (right == null) return false;
                 int compare = Integer.compare(left, right);
                 return switch (condition.scoreComparator().getText()) {
@@ -485,23 +495,39 @@ public final class CommandInvocationPredictor {
                 };
             }
             if (condition.KW_MATCHES() != null) {
-                String text = condition.randomRange().getText();
-                int min = Integer.MIN_VALUE;
-                int max = Integer.MAX_VALUE;
-                if (condition.randomRange().INT_RANGE() != null) {
-                    if (!text.equals("..")) {
-                        int sep = text.indexOf("..");
-                        if (!text.startsWith("..")) min = Integer.parseInt(text.substring(0, sep));
-                        if (!text.endsWith("..")) max = Integer.parseInt(text.substring(sep + 2));
-                    }
-                } else {
-                    min = Integer.parseInt(text);
-                    max = min;
+                int[] range;
+                try {
+                    range = FunctionSimulator.parseScoreConditionRange(condition.randomRange());
+                } catch (RuntimeException exception) {
+                    return false;
                 }
-                return left >= min && left <= max;
+                return left >= range[0] && left <= range[1];
             }
         }
         return false;
+    }
+
+    private static String resolveScoreConditionHolder(McFunctionParser.ScoreHolderContext holder,
+                                                      List<NbtCompound> entities,
+                                                      TargetSelector.Source source,
+                                                      Function<String, List<String>> entityTypeTagResolver) {
+        String raw = holder.getText();
+        if (holder.STRING() != null) {
+            raw = NbtStrings.unquote(raw);
+        }
+        if (raw.equals("*")) return null;
+        if (!TargetSelector.isSelector(raw)) return raw;
+        TargetSelector.Parsed parsed = TargetSelector.parse(raw);
+        if (parsed.maxResults() > 1) {
+            throw new CommandExecutionException("execute score 的目标选择器必须最多选中一个实体：" + raw);
+        }
+        List<TargetSelector.Target> selected = selectTargets(raw, entities, source,
+                entityTypeTagResolver);
+        if (selected.isEmpty()) return null;
+        if (selected.size() != 1) {
+            throw new CommandExecutionException("execute score 的目标选择器必须恰好选中一个实体：" + raw);
+        }
+        return FunctionSimulator.scoreHolderKey(selected.getFirst());
     }
 
     private static NbtTag resolvePredicate(McFunctionParser.TerminalConditionContext condition,

@@ -680,42 +680,59 @@ public final class FunctionSimulator {
 
     /** 解析 int_range；返回 null 表示可能值少于 2 个（如单值或 min>max），属于命令执行失败。 */
     private static RandomRange parseRandomRange(McFunctionParser.RandomRangeContext rangeContext) {
+        int[] bounds = parseIntRangeBounds(rangeContext, "random");
+        long count = (long) bounds[1] - bounds[0] + 1;
+        if (count < 2) {
+            return null;
+        }
+        return new RandomRange(bounds[0], bounds[1], count);
+    }
+
+    /** 解析给定 int_range 的上下界；不拒绝单值或反向范围，由调用方按各自语义处理。 */
+    private static int[] parseIntRangeBounds(McFunctionParser.RandomRangeContext rangeContext,
+                                             String subject) {
         String text = rangeContext.getText();
         int min;
         int max;
         if (rangeContext.INT_RANGE() == null) {
-            min = parseRandomBound(text, text);
+            min = parseIntRangeBound(text, text, subject);
             max = min;
         } else if (text.equals("..")) {
             min = Integer.MIN_VALUE;
             max = Integer.MAX_VALUE;
         } else if (text.startsWith("..")) {
             min = Integer.MIN_VALUE;
-            max = parseRandomBound(text.substring(2), text);
+            max = parseIntRangeBound(text.substring(2), text, subject);
         } else if (text.endsWith("..")) {
-            min = parseRandomBound(text.substring(0, text.length() - 2), text);
+            min = parseIntRangeBound(text.substring(0, text.length() - 2), text, subject);
             max = Integer.MAX_VALUE;
         } else {
             int separator = text.indexOf("..");
-            min = parseRandomBound(text.substring(0, separator), text);
-            max = parseRandomBound(text.substring(separator + 2), text);
+            min = parseIntRangeBound(text.substring(0, separator), text, subject);
+            max = parseIntRangeBound(text.substring(separator + 2), text, subject);
         }
-        long count = (long) max - min + 1;
-        if (count < 2) {
-            return null;
-        }
-        return new RandomRange(min, max, count);
+        return new int[]{min, max};
     }
 
-    private static int parseRandomBound(String bound, String fullRange) {
+    private static int parseIntRangeBound(String bound, String fullRange, String subject) {
         if (!bound.matches("[+-]?[0-9]+")) {
-            throw new CommandExecutionException("random 的 <range> 必须是 32 位整数范围：" + fullRange);
+            throw new CommandExecutionException(subject + " 的 <range> 必须是 32 位整数范围：" + fullRange);
         }
         try {
             return Integer.parseInt(bound);
         } catch (NumberFormatException exception) {
-            throw new CommandExecutionException("random 的 <range> 超出 32 位整数范围：" + fullRange);
+            throw new CommandExecutionException(subject + " 的 <range> 超出 32 位整数范围：" + fullRange);
         }
+    }
+
+    /** execute if/unless score matches 的范围；与 random 不同，单值有效且 min>max 是错误。 */
+    static int[] parseScoreConditionRange(McFunctionParser.RandomRangeContext rangeContext) {
+        int[] bounds = parseIntRangeBounds(rangeContext, "execute score");
+        if (bounds[0] > bounds[1]) {
+            throw new CommandExecutionException(
+                    "execute score 的 <range> 最小值不能大于最大值：" + rangeContext.getText());
+        }
+        return bounds;
     }
 
     private static long parseRandomSeed(String text) {
@@ -3056,10 +3073,12 @@ public final class FunctionSimulator {
                         : "匹配模式：" + condition.snbt().getText()));
                 details.add(ExecuteTrace.leaf("匹配结果：result=" + outcome.resultCount()));
             } else if (condition.KW_SCORE() != null) {
-                List<McFunctionParser.NameContext> names = condition.name();
-                details.add(ExecuteTrace.leaf("记分板：" + names.get(0).getText() + " " + names.get(1).getText()
-                        + (names.size() > 2 ? " " + condition.scoreComparator().getText() + " "
-                        + names.get(2).getText() + " " + names.get(3).getText() : " matches "
+                List<McFunctionParser.ScoreHolderContext> holders = condition.scoreHolder();
+                List<McFunctionParser.ScoreObjectiveContext> objectives = condition.scoreObjective();
+                details.add(ExecuteTrace.leaf("记分板：" + holders.get(0).getText() + " "
+                        + objectives.get(0).getText()
+                        + (holders.size() > 1 ? " " + condition.scoreComparator().getText() + " "
+                        + holders.get(1).getText() + " " + objectives.get(1).getText() : " matches "
                         + condition.randomRange().getText())));
                 details.add(ExecuteTrace.leaf("匹配结果：result=" + outcome.resultCount()));
             } else if (condition.KW_ENTITY() != null) {
@@ -3146,46 +3165,87 @@ public final class FunctionSimulator {
             return new ConditionResult(matched, matched ? 1 : 0);
         }
         if (condition.KW_SCORE() != null) {
-            List<McFunctionParser.NameContext> names = condition.name();
-            String holder = names.get(0).getText();
-            String objective = names.get(1).getText();
-            boolean matched = false;
-            Integer left = holder.equals("*") ? null : context.scoreboard().get(holder, objective);
-            if (left != null) {
-                if (condition.scoreComparator() != null) {
-                    Integer right = names.get(2).getText().equals("*") ? null
-                            : context.scoreboard().get(names.get(2).getText(), names.get(3).getText());
-                    if (right != null) {
-                        int compare = Integer.compare(left, right);
-                        matched = switch (condition.scoreComparator().getText()) {
-                            case "=" -> compare == 0;
-                            case "<" -> compare < 0;
-                            case "<=" -> compare <= 0;
-                            case ">" -> compare > 0;
-                            case ">=" -> compare >= 0;
-                            default -> false;
-                        };
-                    }
-                } else if (condition.KW_MATCHES() != null) {
-                    String text = condition.randomRange().getText();
-                    int min = Integer.MIN_VALUE;
-                    int max = Integer.MAX_VALUE;
-                    if (condition.randomRange().INT_RANGE() != null) {
-                        if (!text.equals("..")) {
-                            int sep = text.indexOf("..");
-                            if (!text.startsWith("..")) min = parseRandomBound(text.substring(0, sep), text);
-                            if (!text.endsWith("..")) max = parseRandomBound(text.substring(sep + 2), text);
-                        }
-                    } else {
-                        min = parseRandomBound(text, text);
-                        max = min;
-                    }
-                    matched = left >= min && left <= max;
-                }
-            }
-            return new ConditionResult(matched, matched ? 1 : 0);
+            return evaluateScoreCondition(condition, call);
         }
         throw new CommandExecutionException("不支持的 execute 条件");
+    }
+
+    /**
+     * execute if/unless score：holder 可以是目标选择器、玩家名、UUID 或 *。
+     * * 和没有任何分数的持有者都使条件不成立；多选选择器与不存在的记分项是命令错误。
+     */
+    private ConditionResult evaluateScoreCondition(McFunctionParser.TerminalConditionContext condition,
+                                                    CommandCall call) {
+        Scoreboard board = context.scoreboard();
+        List<McFunctionParser.ScoreHolderContext> holders = condition.scoreHolder();
+        List<McFunctionParser.ScoreObjectiveContext> objectives = condition.scoreObjective();
+        String targetObjective = requireScoreConditionObjective(objectives.get(0).getText(), board);
+        String target = resolveScoreConditionHolder(holders.get(0), "target", call);
+        boolean matched = false;
+        if (condition.scoreComparator() != null) {
+            String sourceObjective = requireScoreConditionObjective(objectives.get(1).getText(), board);
+            String source = resolveScoreConditionHolder(holders.get(1), "source", call);
+            if (target != null && source != null) {
+                Integer left = board.get(target, targetObjective);
+                Integer right = board.get(source, sourceObjective);
+                if (left != null && right != null) {
+                    int compare = Integer.compare(left, right);
+                    matched = switch (condition.scoreComparator().getText()) {
+                        case "=" -> compare == 0;
+                        case "<" -> compare < 0;
+                        case "<=" -> compare <= 0;
+                        case ">" -> compare > 0;
+                        case ">=" -> compare >= 0;
+                        default -> false;
+                    };
+                }
+            }
+        } else if (condition.KW_MATCHES() != null) {
+            int[] range = parseScoreConditionRange(condition.randomRange());
+            if (target != null) {
+                Integer value = board.get(target, targetObjective);
+                if (value != null) matched = value >= range[0] && value <= range[1];
+            }
+        }
+        return new ConditionResult(matched, matched ? 1 : 0);
+    }
+
+    private String resolveScoreConditionHolder(McFunctionParser.ScoreHolderContext holder,
+                                               String role, CommandCall call) {
+        String raw = holder.getText();
+        if (holder.STRING() != null) {
+            raw = NbtStrings.unquote(raw);
+        }
+        if (raw.equals("*")) {
+            return null;
+        }
+        if (!TargetSelector.isSelector(raw)) {
+            return raw;
+        }
+        TargetSelector.Parsed parsed = TargetSelector.parse(raw);
+        if (parsed.maxResults() > 1) {
+            throw new CommandExecutionException("execute score 的 " + role
+                    + " 目标选择器必须最多选中一个实体：" + raw);
+        }
+        List<TargetSelector.Target> selected = selectTargets(raw, call);
+        if (selected.isEmpty()) {
+            return null;
+        }
+        if (selected.size() != 1) {
+            throw new CommandExecutionException("execute score 的 " + role
+                    + " 目标选择器必须恰好选中一个实体：" + raw);
+        }
+        return scoreHolderKey(selected.getFirst());
+    }
+
+    private static String requireScoreConditionObjective(String objective, Scoreboard board) {
+        if (!OBJECTIVE_NAME_PATTERN.matcher(objective).matches()) {
+            throw new CommandExecutionException("记分项名称只能包含 -、+、.、_、A-Z、a-z、0-9：" + objective);
+        }
+        if (!board.hasObjective(objective)) {
+            throw new CommandExecutionException("记分项 " + objective + " 不存在");
+        }
+        return objective;
     }
 
     /**

@@ -1641,6 +1641,81 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void executeScoreConditionsSupportComparisonsRangesSelectorsUuidAndWildcard() throws IOException {
+        Run run = run("""
+                scoreboard objectives add a dummy
+                scoreboard objectives add b dummy
+                scoreboard objectives add my.obj dummy
+                scoreboard players set @s a 5
+                scoreboard players set @s b 5
+                scoreboard players set Bob b 3
+                scoreboard players set Offline a 7
+                scoreboard players set Alice my.obj 9
+                execute if score @s a = @s b run say self-equal
+                execute if score @s a > Bob b run say greater
+                execute if score Bob b < @s a run say less
+                execute if score @s a >= @s b run say greater-equal
+                execute if score Bob b <= @s a run say less-equal
+                execute if score 00000001-0000-0002-0000-000300000004 a matches 5 run say uuid-match
+                execute if score Offline a matches 7 run say offline-name
+                execute if score @s a matches 5 run say exact
+                execute if score @s a matches -5..5 run say closed-negative
+                execute if score @s a matches ..5 run say upper-bound
+                execute if score @s a matches 5.. run say lower-bound
+                execute if score @s a matches .. run say any-value
+                execute if score Alice my.obj matches 9 run say dotted-objective
+                execute unless score @s a matches 6.. run say unless-false
+                execute if score @s a < Bob b run say never-less
+                execute if score Nobody a matches 0 run say never-missing
+                execute if score Nobody a = Missing b run say never-missing-pair
+                execute if score * a matches 5 run say never-star
+                execute if score * a = Bob b run say never-star-compare
+                execute if score @s a = * b run say never-source-star
+                """);
+
+        assertEquals(List.of("self-equal", "greater", "less", "greater-equal", "less-equal",
+                        "uuid-match", "offline-name", "exact", "closed-negative", "upper-bound",
+                        "lower-bound", "any-value", "dotted-objective", "unless-false"),
+                run.recorder().says,
+                run.recorder().errors.toString());
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+    }
+
+    @Test
+    void executeScoreConditionsRejectUnknownObjectivesMultiSelectorsAndInvalidRanges()
+            throws IOException {
+        Run run = run("""
+                scoreboard objectives add a dummy
+                scoreboard objectives add b dummy
+                scoreboard players set @s a 5
+                scoreboard players set Bob b 3
+                execute if score @a a matches 5 run say never1
+                execute unless score @e a matches 0 run say never2
+                execute if score Alice missing matches 0 run say never3
+                execute if score @s a = Bob missing run say never4
+                execute if score @s a matches 8..3 run say never5
+                execute if score @s a matches 5..3 run say never6
+                execute if score @s a > @a b run say never7
+                execute if score @s a matches 2147483648 run say never8
+                execute if score @s a matches 1.5 run say never9
+                """);
+
+        assertTrue(run.recorder().says.isEmpty(), run.recorder().says.toString());
+        assertEquals(9, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals(9, run.recorder().errors.size(), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.stream().anyMatch(error -> error.contains("最多选中一个实体")),
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.stream().anyMatch(error -> error.contains("记分项 missing 不存在")),
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.stream().anyMatch(error -> error.contains("最小值不能大于最大值")),
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.stream().anyMatch(error -> error.contains("超出 32 位整数范围")),
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.stream().anyMatch(error -> error.contains("必须是 32 位整数范围")),
+                run.recorder().errors.toString());
+    }
+
+    @Test
     void scoreboardPlayersAddStartsAtZeroRejectsNegativeAndClampsAtMax() throws IOException {
         Run run = run("""
                 scoreboard objectives add pts dummy
@@ -1904,6 +1979,45 @@ class FunctionSimulatorTest {
         List<String> failedLabels = new ArrayList<>();
         collectTraceLabels(failedPreview.traces().getFirst(), failedLabels);
         assertTrue(failedLabels.contains("分支执行中断：后续子命令不执行"), failedLabels.toString());
+    }
+
+    @Test
+    void invocationPredictorSupportsSelectorScoresWildcardAndRanges() {
+        MinecraftContext context = new MinecraftContext();
+        context.scoreboard().addObjective("a", "dummy");
+        context.scoreboard().set("00000001-0000-0002-0000-000300000004", "a", 5);
+        List<NbtCompound> entities = List.of(entity(
+                "{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"));
+        TargetSelector.Source source = TargetSelector.Source.ORIGIN.withExecutor(0);
+        var storage = context.storage();
+        var scoreboard = context.scoreboard();
+        Function<String, List<String>> noTags = tag -> List.of();
+
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(
+                "execute if score @s a matches 5 run function demo:foo",
+                storage, scoreboard, entities, source, noTags, List.of(), noTags));
+        assertTrue(CommandInvocationPredictor.willInvokeFunction(
+                "execute if score @s a = 00000001-0000-0002-0000-000300000004 a run function demo:foo",
+                storage, scoreboard, entities, source, noTags, List.of(), noTags));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(
+                "execute if score @s a matches 6..10 run function demo:foo",
+                storage, scoreboard, entities, source, noTags, List.of(), noTags));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(
+                "execute if score * a matches 5 run function demo:foo",
+                storage, scoreboard, entities, source, noTags, List.of(), noTags));
+        assertFalse(CommandInvocationPredictor.willInvokeFunction(
+                "execute if score @a a matches 5 run function demo:foo",
+                storage, scoreboard, entities, source, noTags, List.of(), noTags),
+                "多目标选择器不是合法的单个 score_holder");
+
+        var preview = CommandInvocationPredictor.preview(
+                "execute if score @s a matches 5 run function demo:foo",
+                storage, scoreboard, entities, source, noTags, List.of(), noTags);
+        assertTrue(preview.invokesFunction());
+        List<String> labels = new ArrayList<>();
+        collectTraceLabels(preview.traces().getFirst(), labels);
+        assertTrue(labels.contains("记分板：@s a matches 5"), labels.toString());
+        assertTrue(labels.contains("if 子命令：通过"), labels.toString());
     }
 
     @Test

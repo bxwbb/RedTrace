@@ -220,7 +220,7 @@ terminalCondition
     | KW_PREDICATE snbt
     | KW_ENTITY targetSelector
     | KW_BLOCK position blockPredicate
-    | KW_SCORE name name (scoreComparator name name | KW_MATCHES randomRange)
+    | KW_SCORE scoreHolder scoreObjective (scoreComparator scoreHolder scoreObjective | KW_MATCHES randomRange)
     ;
 
 // 数据包谓词 id 允许路径包含点和数字段，例如 luisb1202:random2.5。

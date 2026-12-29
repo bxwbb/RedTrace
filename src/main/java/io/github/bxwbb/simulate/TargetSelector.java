@@ -281,6 +281,14 @@ public final class TargetSelector {
             return variable;
         }
 
+        /** 该选择器最多允许选中的实体数量；记分板等只接受单个持有者的参数用它判断。 */
+        public int maxResults() {
+            return limit != null ? limit
+                    : (variable == Variable.NEAREST_PLAYER || variable == Variable.RANDOM_PLAYER
+                    || variable == Variable.EXECUTOR
+                    ? 1 : Integer.MAX_VALUE);
+        }
+
         public List<Target> select(List<NbtCompound> entities, Source source) {
             return select(entities, source, tag -> List.of());
         }
@@ -381,7 +389,7 @@ public final class TargetSelector {
             } else if (order == SortOrder.RANDOM) {
                 Collections.shuffle(result, new Random(0x5EEDL ^ variable.ordinal()));
             }
-            int max = limit != null ? limit : (variable == Variable.NEAREST_PLAYER || variable == Variable.RANDOM_PLAYER ? 1 : Integer.MAX_VALUE);
+            int max = maxResults();
             return result.size() > max ? List.copyOf(result.subList(0, max)) : List.copyOf(result);
         }
     }

@@ -267,6 +267,11 @@ final class McFunctionHighlighter {
                         index = highlightBlockPredicate(line, styles, index);
                         continue;
                     }
+                    if (word.equals("score")) {
+                        Arrays.fill(styles, start, index, KEYWORD);
+                        index = highlightExecuteScoreCondition(line, styles, index);
+                        continue;
+                    }
                 }
                 if (COMMANDS.contains(word)) {
                     Arrays.fill(styles, start, index, COMMAND);
@@ -947,6 +952,74 @@ final class McFunctionHighlighter {
         }
         Arrays.fill(styles, kindStart, kindEnd, KEYWORD);
         return highlightStoreScoreArguments(line, styles, kindEnd);
+    }
+
+    /**
+     * `execute if/unless score <target> <objective> <comparator> <source> <objective>`
+     * 或 `execute if/unless score <target> <objective> matches <range>`。
+     */
+    private static int highlightExecuteScoreCondition(String line, int[] styles, int afterScore) {
+        int cursor = highlightScoreConditionHolder(line, styles, afterScore);
+        if (cursor < 0) return afterScore;
+        cursor = highlightScoreConditionObjective(line, styles, cursor);
+        if (cursor < 0) return afterScore;
+        int operatorStart = skipSpaces(line, cursor);
+        if (operatorStart >= line.length()) return cursor;
+        int operatorEnd = operatorStart;
+        while (operatorEnd < line.length() && !Character.isWhitespace(line.charAt(operatorEnd))) {
+            operatorEnd++;
+        }
+        String operator = line.substring(operatorStart, operatorEnd);
+        if (operator.equals("matches")) {
+            Arrays.fill(styles, operatorStart, operatorEnd, KEYWORD);
+            return highlightScoreConditionRange(line, styles, operatorEnd);
+        }
+        if (!operator.equals("=") && !operator.equals("<") && !operator.equals("<=")
+                && !operator.equals(">") && !operator.equals(">=")) {
+            return cursor;
+        }
+        Arrays.fill(styles, operatorStart, operatorEnd, KEYWORD);
+        int sourceEnd = highlightScoreConditionHolder(line, styles, operatorEnd);
+        if (sourceEnd < 0) return operatorEnd;
+        int objectiveEnd = highlightScoreConditionObjective(line, styles, sourceEnd);
+        return objectiveEnd < 0 ? sourceEnd : objectiveEnd;
+    }
+
+    private static int highlightScoreConditionHolder(String line, int[] styles, int start) {
+        start = skipSpaces(line, start);
+        if (start >= line.length()) return -1;
+        if (isSelectorStart(line, start)) {
+            int end = scanSelector(line, start);
+            highlightSelector(line, styles, start, end);
+            return end;
+        }
+        if (line.charAt(start) == '"' || line.charAt(start) == '\'') {
+            int end = scanString(line, start, line.charAt(start));
+            Arrays.fill(styles, start, end, OBJECTIVE);
+            return end;
+        }
+        return highlightStoreScoreToken(line, styles, start);
+    }
+
+    private static int highlightScoreConditionObjective(String line, int[] styles, int start) {
+        start = skipSpaces(line, start);
+        if (start >= line.length()) return -1;
+        return highlightStoreScoreToken(line, styles, start);
+    }
+
+    private static int highlightScoreConditionRange(String line, int[] styles, int start) {
+        start = skipSpaces(line, start);
+        if (start >= line.length()) return start;
+        int end = start;
+        while (end < line.length() && !Character.isWhitespace(line.charAt(end))) end++;
+        String token = line.substring(start, end);
+        if (RANGE_PATTERN.matcher(token).matches() || NUMBER_PATTERN.matcher(token).matches()) {
+            Arrays.fill(styles, start, end, NUMBER);
+        } else if (token.startsWith("$(")) {
+            int macroEnd = scanMacro(line, start);
+            if (macroEnd > start) Arrays.fill(styles, start, macroEnd, MACRO);
+        }
+        return end;
     }
 
     private static int highlightStoreScoreArguments(String line, int[] styles, int afterScore) {

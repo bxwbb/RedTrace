@@ -776,6 +776,57 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsExecuteIfUnlessScoreComparisonsAndRanges() {
+        String compare = "execute if score @s a = @s b run say ok";
+        int[] styles = McFunctionHighlighter.highlight(compare);
+        assertStyle(styles, compare, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(styles, compare, "if", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, compare, "score", 0, McFunctionHighlighter.KEYWORD);
+        int targetAt = compare.indexOf("score @s") + "score ".length();
+        assertStyle(styles, compare, "@s", targetAt, McFunctionHighlighter.SELECTOR);
+        int targetObjectiveAt = compare.indexOf(" a ", targetAt) + 1;
+        assertStyle(styles, compare, "a", targetObjectiveAt, McFunctionHighlighter.OBJECTIVE);
+        int comparatorAt = compare.indexOf("=", targetObjectiveAt);
+        assertStyle(styles, compare, "=", comparatorAt, McFunctionHighlighter.KEYWORD);
+        int sourceAt = compare.indexOf("@s", comparatorAt);
+        assertStyle(styles, compare, "@s", sourceAt, McFunctionHighlighter.SELECTOR);
+        int sourceObjectiveAt = compare.indexOf(" b ", sourceAt) + 1;
+        assertStyle(styles, compare, "b", sourceObjectiveAt, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(styles, compare, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(styles, compare, "say", 0, McFunctionHighlighter.COMMAND);
+
+        for (String operator : new String[]{"<", "<=", ">", ">="}) {
+            String line = "execute if score @s a " + operator + " @s b run say ok";
+            int[] lineStyles = McFunctionHighlighter.highlight(line);
+            assertStyle(lineStyles, line, operator, 0, McFunctionHighlighter.KEYWORD);
+            assertStyle(lineStyles, line, "@s", 0, McFunctionHighlighter.SELECTOR);
+            int objectiveAt = line.indexOf(" a ", line.indexOf("@s")) + 1;
+            assertStyle(lineStyles, line, "a", objectiveAt, McFunctionHighlighter.OBJECTIVE);
+        }
+
+        String matches = "execute unless score @e[tag=afijo,tag=!dead,limit=1] points "
+                + "matches 1..5 run say ok";
+        int[] matchesStyles = McFunctionHighlighter.highlight(matches);
+        assertStyle(matchesStyles, matches, "unless", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(matchesStyles, matches, "score", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(matchesStyles, matches, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(matchesStyles, matches, "tag", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(matchesStyles, matches, "afijo", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(matchesStyles, matches, "!dead", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(matchesStyles, matches, "limit", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(matchesStyles, matches, "points", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(matchesStyles, matches, "matches", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(matchesStyles, matches, "1..5", 0, McFunctionHighlighter.NUMBER);
+
+        String star = "execute if score * target.obj matches ..0 run say never";
+        int[] starStyles = McFunctionHighlighter.highlight(star);
+        assertStyle(starStyles, star, "*", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(starStyles, star, "target.obj", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(starStyles, star, "matches", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(starStyles, star, "..0", 0, McFunctionHighlighter.NUMBER);
+    }
+
+    @Test
     void highlightsExternalPredicateIdsAsLinksWithoutSplittingNumericPathSegments() {
         String line = "execute if predicate luisb1202:random2.5 run say ok";
         int[] styles = McFunctionHighlighter.highlight(line);
