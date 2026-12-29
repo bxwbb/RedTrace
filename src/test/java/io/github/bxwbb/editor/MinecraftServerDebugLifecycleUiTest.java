@@ -226,14 +226,16 @@ class MinecraftServerDebugLifecycleUiTest {
             String entityQuery = "execute as @e run data get entity @s";
             String playerQuery = "execute as @a run data get entity @s UUID";
             String pigUuid = "00000005-0000-0006-0000-000700000008";
-            String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+            String scoreQuery = "scoreboard players list " + pigUuid;
             FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
             server.readyOnStart = true;
             server.executeOutputLinesByCommand.put(entityQuery, List.of(
                     "Pig has the following entity data: "
                             + "{Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}"));
-            server.queueExecuteOutput(scoreQuery, List.of("Pig has 11 [break_spawner]"));
-            server.queueExecuteOutput(scoreQuery, List.of("Pig has 20 [break_spawner]"));
+            server.queueExecuteOutput(scoreQuery, List.of(
+                    pigUuid + " has 1 score(s):", "[break_spawner]: 11"));
+            server.queueExecuteOutput(scoreQuery, List.of(
+                    pigUuid + " has 1 score(s):", "[break_spawner]: 20"));
             Path file = write("sync-non-dummy.mcfunction", """
                     scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
                     scoreboard objectives add pts dummy
@@ -251,10 +253,12 @@ class MinecraftServerDebugLifecycleUiTest {
             pumpUntil(session, () -> session.debugSession() == null);
 
             assertEquals(List.of(
-                    entityQuery, playerQuery, scoreQuery,
-                    entityQuery, playerQuery, scoreQuery), server.executedCommands);
-            assertFalse(server.executedCommands.stream().anyMatch(command -> command.endsWith(" pts")),
-                    "dummy 计分项不应查询服务端：" + server.executedCommands);
+                    entityQuery, playerQuery,
+                    entityQuery, playerQuery), server.executedCommands);
+            assertEquals(List.of(scoreQuery, scoreQuery),
+                    server.chatExecutedCommands.stream()
+                            .filter(command -> command.startsWith("scoreboard players list "))
+                            .toList());
             GameContext loaded = session.gameContextSnapshot();
             assertEquals(Integer.valueOf(20), loaded.scoreboard().get(pigUuid, "break_spawner"),
                     "execute if score 读取前应同步到服务端的最新分数 20");
@@ -275,14 +279,14 @@ class MinecraftServerDebugLifecycleUiTest {
             EditorLocalization.initialize(tempDir, Locale.US);
             String entityQuery = "execute as @e run data get entity @s";
             String pigUuid = "00000005-0000-0006-0000-000700000008";
-            String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+            String scoreQuery = "scoreboard players list " + pigUuid;
             FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
             server.readyOnStart = true;
             server.executeOutputLinesByCommand.put(entityQuery, List.of(
                     "Pig has the following entity data: "
                             + "{Pos:[0.0d,64.0d,0.0d],UUID:[I;5,6,7,8]}"));
             server.executeOutputLinesByCommand.put(scoreQuery,
-                    List.of("Can't get value of break_spawner for Pig; none is set"));
+                    List.of(pigUuid + " has no scores to show"));
             Path file = write("sync-no-score.mcfunction", """
                     scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
                     scoreboard players set @e break_spawner 7
@@ -298,8 +302,12 @@ class MinecraftServerDebugLifecycleUiTest {
             pumpUntil(session, () -> session.debugSession() == null);
 
             assertEquals(List.of(
-                    entityQuery, "execute as @a run data get entity @s UUID", scoreQuery),
+                    entityQuery, "execute as @a run data get entity @s UUID"),
                     server.executedCommands);
+            assertEquals(List.of(scoreQuery),
+                    server.chatExecutedCommands.stream()
+                            .filter(command -> command.startsWith("scoreboard players list "))
+                            .toList());
             GameContext loaded = session.gameContextSnapshot();
             assertNull(loaded.scoreboard().get(pigUuid, "break_spawner"),
                     "服务端未赋分的实体不应保留旧分数");

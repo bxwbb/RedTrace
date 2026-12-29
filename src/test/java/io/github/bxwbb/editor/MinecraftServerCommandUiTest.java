@@ -375,14 +375,11 @@ class MinecraftServerCommandUiTest {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
         String pigUuid = "00000005-0000-0006-0000-000700000008";
-        String nonDummyQuery = "scoreboard players get " + pigUuid + " break_spawner";
-        String dummyQuery = "scoreboard players get " + pigUuid + " pts";
+        String listQuery = "scoreboard players list " + pigUuid;
         server.executeOutputLinesByCommand.put(ENTITY_QUERY,
                 List.of(entityLine("Pig", PIG_ENTITY)));
-        server.executeOutputLinesByCommand.put(nonDummyQuery,
-                List.of("Pig has 42 [break_spawner]"));
-        server.executeOutputLinesByCommand.put(dummyQuery,
-                List.of("Pig has 9 [pts]"));
+        server.executeOutputLinesByCommand.put(listQuery,
+                List.of(pigUuid + " has 2 score(s):", "[break_spawner]: 42", "[pts]: 9"));
         session = session(write("update-scoreboard.mcfunction", """
                 scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
                 scoreboard objectives add pts dummy
@@ -408,8 +405,8 @@ class MinecraftServerCommandUiTest {
         pumpUntil(() -> session.message()
                 .equals("Refreshed Minecraft server scoreboard: 1 entities, 2 objectives, 2 scores"));
 
-        assertEquals(List.of(ENTITY_QUERY, nonDummyQuery, dummyQuery),
-                server.executedCommands);
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of(listQuery), server.chatExecutedCommands);
         GameContext loaded = session.gameContextSnapshot();
         assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
         assertEquals(Integer.valueOf(9), loaded.scoreboard().get(pigUuid, "pts"));
@@ -448,14 +445,11 @@ class MinecraftServerCommandUiTest {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
         String pigUuid = "00000005-0000-0006-0000-000700000008";
-        String nonDummyQuery = "scoreboard players get " + pigUuid + " break_spawner";
-        String dummyQuery = "scoreboard players get " + pigUuid + " pts";
+        String listQuery = "scoreboard players list " + pigUuid;
         server.executeOutputLinesByCommand.put(ENTITY_QUERY,
                 List.of(entityLine("Pig", PIG_ENTITY)));
-        server.executeOutputLinesByCommand.put(nonDummyQuery,
-                List.of("Pig has 42 [break_spawner]"));
-        server.executeOutputLinesByCommand.put(dummyQuery,
-                List.of("Pig has 9 [pts]"));
+        server.executeOutputLinesByCommand.put(listQuery,
+                List.of(pigUuid + " has 2 score(s):", "[break_spawner]: 42", "[pts]: 9"));
         session = session(write("update-all.mcfunction", "say paused\n"), server);
         GameContext context = GameContext.blank();
         context.scoreboard().addObjective("break_spawner", "minecraft.mined:minecraft.spawner");
@@ -473,8 +467,8 @@ class MinecraftServerCommandUiTest {
         pumpUntil(() -> session.message()
                 .equals("Refreshed all Minecraft server state: 1 entities, 2 objectives, 2 scores"));
 
-        assertEquals(List.of(ENTITY_QUERY, nonDummyQuery, dummyQuery),
-                server.executedCommands);
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of(listQuery), server.chatExecutedCommands);
         GameContext loaded = session.gameContextSnapshot();
         assertEquals(List.of("minecraft:pig"), entityIds(loaded));
         assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
@@ -483,18 +477,93 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void updateAllParsesBatchedScoreboardListsAndClearsMissingObjectives() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String sheepUuid = "00000009-0000-000a-0000-000b0000000c";
+        String sheepEntity = """
+                {id:"minecraft:sheep",Pos:[1.0d,64.0d,0.0d],UUID:[I;9,10,11,12]}
+                """.strip();
+        String pigList = "scoreboard players list " + pigUuid;
+        String sheepList = "scoreboard players list " + sheepUuid;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY), entityLine("Sheep", sheepEntity)));
+        server.executeOutputLinesByCommand.put(pigList,
+                List.of(pigUuid + " has 2 score(s):", "[break_spawner]: 42", "[pts]: 9"));
+        server.executeOutputLinesByCommand.put(sheepList,
+                List.of(sheepUuid + " has 1 score(s):", "[break_spawner]: 7"));
+        session = session(write("update-all-multiple.mcfunction", "say paused\n"), server);
+        GameContext context = GameContext.blank();
+        context.scoreboard().addObjective("break_spawner", "minecraft.mined:minecraft.spawner");
+        context.scoreboard().addObjective("pts", "dummy");
+        context.scoreboard().set(sheepUuid, "pts", 5);
+        session.loadGameContext(context);
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 0);
+
+        invokeExtendedCommand("mts -u");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed all Minecraft server state: 2 entities, 2 objectives, 3 scores"));
+
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of(pigList, sheepList), server.chatExecutedCommands);
+        GameContext loaded = session.gameContextSnapshot();
+        assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
+        assertEquals(Integer.valueOf(9), loaded.scoreboard().get(pigUuid, "pts"));
+        assertEquals(Integer.valueOf(7), loaded.scoreboard().get(sheepUuid, "break_spawner"));
+        assertNull(loaded.scoreboard().get(sheepUuid, "pts"),
+                "服务端分数列表中缺少的计分项应清除本地旧分数");
+    }
+
+    @Test
+    void updateAllMapsPlayerNameScoreboardHeadersBackToUuid() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        String playerUuid = "00000001-0000-0002-0000-000300000004";
+        String playerList = "scoreboard players list " + playerUuid;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Steve", PLAYER_ENTITY)));
+        server.executeOutputLinesByCommand.put(playerList,
+                List.of("Steve has 1 score(s):", "[pts]: 8"));
+        session = session(write("update-all-player.mcfunction", "say paused\n"), server);
+        GameContext context = GameContext.blank();
+        context.scoreboard().addObjective("pts", "dummy");
+        session.loadGameContext(context);
+        session.handleKey(KeyEvent.ctrl('x'));
+        session.handleKey(KeyEvent.character(' '));
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.debugSession() != null
+                && session.debugSession().getState() == DebugState.PAUSED
+                && session.lineIndex() == 0);
+
+        invokeExtendedCommand("mts -u");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed all Minecraft server state: 1 entities, 1 objectives, 1 scores"));
+
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of(playerList), server.chatExecutedCommands);
+        assertEquals(Integer.valueOf(8),
+                session.gameContextSnapshot().scoreboard().get(playerUuid, "pts"),
+                "玩家分数头使用玩家名时也应映射回实体 UUID");
+    }
+
+    @Test
     void playerJoinAutomaticallyRefreshesEntitiesAndAllScoreboardObjectives() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
         String pigUuid = "00000005-0000-0006-0000-000700000008";
-        String nonDummyQuery = "scoreboard players get " + pigUuid + " break_spawner";
-        String dummyQuery = "scoreboard players get " + pigUuid + " pts";
+        String listQuery = "scoreboard players list " + pigUuid;
         server.executeOutputLinesByCommand.put(ENTITY_QUERY,
                 List.of(entityLine("Pig", PIG_ENTITY)));
-        server.executeOutputLinesByCommand.put(nonDummyQuery,
-                List.of("Pig has 42 [break_spawner]"));
-        server.executeOutputLinesByCommand.put(dummyQuery,
-                List.of("Pig has 9 [pts]"));
+        server.executeOutputLinesByCommand.put(listQuery,
+                List.of(pigUuid + " has 2 score(s):", "[break_spawner]: 42", "[pts]: 9"));
         session = session(write("player-join-update.mcfunction", "say paused\n"), server);
         GameContext context = GameContext.blank();
         context.scoreboard().addObjective("break_spawner", "minecraft.mined:minecraft.spawner");
@@ -512,8 +581,8 @@ class MinecraftServerCommandUiTest {
         pumpUntil(() -> session.message()
                 .equals("Refreshed all Minecraft server state: 1 entities, 2 objectives, 2 scores"));
 
-        assertEquals(List.of(ENTITY_QUERY, nonDummyQuery, dummyQuery),
-                server.executedCommands);
+        assertEquals(List.of(ENTITY_QUERY), server.executedCommands);
+        assertEquals(List.of(listQuery), server.chatExecutedCommands);
         GameContext loaded = session.gameContextSnapshot();
         assertEquals(List.of("minecraft:pig"), entityIds(loaded));
         assertEquals(Integer.valueOf(42), loaded.scoreboard().get(pigUuid, "break_spawner"));
@@ -620,7 +689,7 @@ class MinecraftServerCommandUiTest {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
         String pigUuid = "00000005-0000-0006-0000-000700000008";
-        String scoreQuery = "scoreboard players get " + pigUuid + " break_spawner";
+        String scoreQuery = "scoreboard players list " + pigUuid;
         server.readyOutputLines = List.of(
                 entityLine("Steve", PLAYER_ENTITY),
                 entityLine("Pig", PIG_ENTITY));
@@ -628,7 +697,7 @@ class MinecraftServerCommandUiTest {
                 entityLine("Steve", PLAYER_ENTITY),
                 entityLine("Pig", PIG_ENTITY)));
         server.executeOutputLinesByCommand.put(scoreQuery,
-                List.of("Pig has 42 [break_spawner]"));
+                List.of(pigUuid + " has 1 score(s):", "[break_spawner]: 42"));
         String tellraw = "tellraw @a {\"text\":\"normal server run\",\"color\":\"gold\"}";
         session = session(write("normal-server.mcfunction", """
                 scoreboard objectives add break_spawner minecraft.mined:minecraft.spawner
@@ -647,8 +716,8 @@ class MinecraftServerCommandUiTest {
         assertNull(session.debugSession());
         assertTrue(server.executedCommands.contains(ENTITY_QUERY),
                 server.executedCommands.toString());
-        assertTrue(server.executedCommands.contains(scoreQuery),
-                server.executedCommands.toString());
+        assertTrue(server.chatExecutedCommands.contains(scoreQuery),
+                server.chatExecutedCommands.toString());
         assertTrue(server.sentCommands.contains(tellraw), server.sentCommands.toString());
         assertEquals(1, server.sentCommands.stream().filter(tellraw::equals).count(),
                 "tellraw 在普通运行中也应先发送一次，不能再走通用的成功后镜像");

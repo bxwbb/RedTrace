@@ -108,12 +108,24 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
 
     /** 模拟 executeWithChat：按实体 UUID 返回 `/say` 的显示名聊天行。 */
     @Override
-    public MinecraftServerCommandOutput executeWithChat(List<String> commands, long timeoutMillis) {
+    public MinecraftServerCommandOutput executeWithChat(List<String> commands, long timeoutMillis)
+            throws IOException {
         chatExecutedCommands.addAll(commands);
+        if (!executeError.isEmpty()) {
+            throw new IOException(executeError);
+        }
         List<String> lines = new ArrayList<>();
         for (String command : commands) {
             Matcher matcher = ENTITY_SAY.matcher(command);
             if (!matcher.matches()) {
+                Queue<List<String>> sequence = executeOutputSequencesByCommand.get(command);
+                List<String> mapped = sequence == null ? null : sequence.poll();
+                if (mapped == null) {
+                    mapped = executeOutputLinesByCommand.get(command);
+                }
+                if (mapped != null) {
+                    lines.addAll(mapped);
+                }
                 continue;
             }
             UUID uuid;

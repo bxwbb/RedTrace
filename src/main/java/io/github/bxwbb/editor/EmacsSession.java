@@ -6,6 +6,7 @@ import io.github.bxwbb.server.MinecraftClientLaunch;
 import io.github.bxwbb.server.MinecraftClientLauncher;
 import io.github.bxwbb.server.MinecraftClientProcessLauncher;
 import io.github.bxwbb.server.MinecraftServerCommandOutput;
+import io.github.bxwbb.server.MinecraftServerCommandConsole;
 import io.github.bxwbb.server.MinecraftServerDownloadTask;
 import io.github.bxwbb.server.MinecraftServerInstaller;
 import io.github.bxwbb.server.MinecraftServerLifecycle;
@@ -58,6 +59,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -1587,29 +1589,111 @@ public final class EmacsSession {
     private static ServerScoreboardSnapshot fetchServerScoreboardSnapshot(
             MinecraftServerLifecycle lifecycle, List<String> objectives,
             List<NbtCompound> entities) throws IOException {
-        Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
-        Set<String> clearKeys = new HashSet<>();
+        if (objectives.isEmpty()) {
+            return new ServerScoreboardSnapshot(entities, List.of(), Map.of(), Set.of());
+        }
+        Set<String> holderSet = new LinkedHashSet<>();
         for (NbtCompound entity : entities) {
             UUID uuid = uuidOfEntity(entity);
-            if (uuid == null) {
+            if (uuid != null) {
+                holderSet.add(uuid.toString());
+            }
+        }
+        Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
+        Set<String> clearKeys = new HashSet<>();
+        if (!holderSet.isEmpty()) {
+            List<String> holders = new ArrayList<>(holderSet);
+            List<String> commands = new ArrayList<>(holders.size());
+            for (String holder : holders) {
+                commands.add("scoreboard players list " + holder);
+            }
+            long timeout = Math.max(MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS,
+                    5_000L + holders.size() * 10L);
+            MinecraftServerCommandOutput output = lifecycle.executeWithChat(commands, timeout);
+            requireServerSyncCompleted(output);
+            parseScoreboardListFeedback(output.lines(), holders, objectives, scores, clearKeys);
+        }
+        return new ServerScoreboardSnapshot(entities, List.copyOf(objectives), scores, clearKeys);
+    }
+
+    /**
+     * 解析批量 {@code scoreboard players list <UUID>} 反馈。服务器按请求顺序返回：
+     * 有分数时先输出 {@code <holder> has N score(s):} 和若干 {@code [objective]: value} 行，
+     * 无分数时输出 {@code <holder> has no scores to show}。已明确返回的持有者中，
+     * 未出现在本次请求计分项里的旧分数会被标记清除；无法识别的反馈保留原值。
+     */
+    private static void parseScoreboardListFeedback(List<String> lines, List<String> holderOrder,
+                                                    List<String> objectives,
+                                                    Map<String, Map<String, Integer>> scores,
+                                                    Set<String> clearKeys) {
+        Set<String> objectiveSet = new HashSet<>(objectives);
+        Set<String> holders = new HashSet<>(holderOrder);
+        Set<String> observed = new HashSet<>();
+        int nextHolder = 0;
+        String currentHolder = null;
+        boolean collectingScores = false;
+        for (String rawLine : lines) {
+            String line = rawLine.strip();
+            int has = line.indexOf(" has ");
+            if (has > 0) {
+                String headerName = line.substring(0, has);
+                String rest = line.substring(has + " has ".length());
+                int scoresAt = rest.indexOf(" score(s):");
+                boolean scoresHeader = scoresAt > 0
+                        && rest.substring(0, scoresAt).chars().allMatch(Character::isDigit);
+                boolean noScoresHeader = rest.equals("no scores to show");
+                if (scoresHeader || noScoresHeader) {
+                    String holder;
+                    if (holders.contains(headerName)) {
+                        holder = headerName;
+                        int index = holderOrder.indexOf(headerName);
+                        if (index >= 0) {
+                            nextHolder = Math.max(nextHolder, index + 1);
+                        }
+                    } else if (nextHolder < holderOrder.size()) {
+                        // 在线玩家的计分板持有者名是玩家名而不是 UUID，按批量查询顺序映射回原 UUID。
+                        holder = holderOrder.get(nextHolder++);
+                    } else {
+                        currentHolder = null;
+                        collectingScores = false;
+                        continue;
+                    }
+                    currentHolder = holder;
+                    collectingScores = scoresHeader;
+                    observed.add(holder);
+                    continue;
+                }
+                currentHolder = null;
+                collectingScores = false;
                 continue;
             }
-            String holder = uuid.toString();
+            if (!collectingScores || currentHolder == null) {
+                continue;
+            }
+            int colon = line.indexOf("]: ");
+            if (!line.startsWith("[") || colon <= 1) {
+                continue;
+            }
+            String objective = line.substring(1, colon);
+            if (!objectiveSet.contains(objective)) {
+                continue;
+            }
+            try {
+                int value = Integer.parseInt(line.substring(colon + 3).strip());
+                scores.computeIfAbsent(currentHolder, ignored -> new LinkedHashMap<>())
+                        .put(objective, value);
+            } catch (NumberFormatException ignored) {
+                // 无法解析为整数的非标准反馈不覆盖旧值。
+            }
+        }
+        for (String holder : observed) {
+            Map<String, Integer> holderScores = scores.getOrDefault(holder, Map.of());
             for (String objective : objectives) {
-                MinecraftServerCommandOutput scoreOutput = lifecycle.execute(
-                        "scoreboard players get " + holder + " " + objective);
-                requireServerSyncCompleted(scoreOutput);
-                Integer score = scoreFromServerFeedback(scoreOutput.lines(), objective);
-                if (score != null) {
-                    scores.computeIfAbsent(holder, ignored -> new LinkedHashMap<>())
-                            .put(objective, score);
-                } else if (scoreOutput.lines().isEmpty()
-                        || isNoScoreServerFeedback(scoreOutput.lines(), objective)) {
+                if (!holderScores.containsKey(objective)) {
                     clearKeys.add(holder + "\u0000" + objective);
                 }
             }
         }
-        return new ServerScoreboardSnapshot(entities, List.copyOf(objectives), scores, clearKeys);
     }
 
     /**
@@ -1693,21 +1777,6 @@ public final class EmacsSession {
             }
         }
         return null;
-    }
-
-    /** 服务端明确表示该实体未赋分、实体已不存在或该目标在服务端不存在时，应清除旧记录。 */
-    private static boolean isNoScoreServerFeedback(List<String> lines, String objective) {
-        String noValuePrefix = "Can't get value of " + objective + " for ";
-        String unknownObjective = "Unknown scoreboard objective '" + objective + "'";
-        for (String line : lines) {
-            if (line.startsWith(noValuePrefix) && line.endsWith("; none is set")) {
-                return true;
-            }
-            if (line.contains(unknownObjective) || line.contains("No entity was found")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** 在原来的 M-x 输入中解析 mts / minecraft_test_server 的参数，不打开新的提示。 */
