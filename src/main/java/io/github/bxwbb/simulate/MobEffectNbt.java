@@ -8,6 +8,7 @@ import io.github.bxwbb.storage.NbtScalar;
 import io.github.bxwbb.storage.NbtString;
 import io.github.bxwbb.storage.NbtTag;
 
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -32,6 +33,19 @@ final class MobEffectNbt {
     /** 仅这三个效果在 <seconds> 参数中直接使用游戏刻；省略时默认 1 刻。 */
     private static final Set<String> INSTANTANEOUS_EFFECTS = Set.of(
             "instant_health", "instant_damage", "saturation");
+
+    /** 26.3 中 addEffect 直接返回 false 的原版实体类型：免疫全部状态效果。 */
+    private static final Set<String> FULLY_IMMUNE_ENTITIES = Set.of(
+            "minecraft:wither", "minecraft:ender_dragon");
+
+    /** 26.3 中通过 canBeAffected 覆写免疫特定效果的原版实体类型。 */
+    private static final Map<String, Set<String>> ENTITY_EFFECT_IMMUNITIES = Map.of(
+            "minecraft:spider", Set.of("minecraft:poison"),
+            "minecraft:cave_spider", Set.of("minecraft:poison"),
+            "minecraft:nautilus", Set.of("minecraft:poison"),
+            "minecraft:zombie_nautilus", Set.of("minecraft:poison"),
+            "minecraft:wither_skeleton", Set.of("minecraft:wither"),
+            "minecraft:parched", Set.of("minecraft:weakness"));
 
     /** 不代表生物（LivingEntity）的原版实体类型；effect 会忽略这些目标。 */
     private static final Set<String> NON_LIVING_ENTITIES = Set.of(
@@ -73,6 +87,11 @@ final class MobEffectNbt {
         return id;
     }
 
+    /** 26.3 的全部内置状态效果 ID（不含 minecraft: 前缀）。 */
+    static Set<String> vanillaEffectIds() {
+        return VANILLA_EFFECTS;
+    }
+
     static boolean isInstantaneous(String effectId) {
         return effectId.startsWith("minecraft:")
                 && INSTANTANEOUS_EFFECTS.contains(effectId.substring("minecraft:".length()));
@@ -104,6 +123,12 @@ final class MobEffectNbt {
             case "minecraft:oozing" -> "minecraft:immune_to_oozing";
             default -> null;
         };
+    }
+
+    /** 实体类型本身带来的免疫（不含实体类型标签规则）；参数为带 minecraft: 的实体类型 ID。 */
+    static boolean isImmuneByType(String entityType, String effectId) {
+        return FULLY_IMMUNE_ENTITIES.contains(entityType)
+                || ENTITY_EFFECT_IMMUNITIES.getOrDefault(entityType, Set.of()).contains(effectId);
     }
 
     /** 模拟 LivingEntity.addEffect：返回效果是否新加入或实际更新。 */

@@ -16,11 +16,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EffectCommandTest {
@@ -90,6 +92,15 @@ class EffectCommandTest {
             }
         }
         throw new AssertionError("找不到实体：" + uuid);
+    }
+
+    private static NbtCompound entityOfType(MinecraftContext context, String type) {
+        for (NbtCompound candidate : context.entities()) {
+            if (candidate.get("id") instanceof NbtString id && id.value().equals(type)) {
+                return candidate;
+            }
+        }
+        throw new AssertionError("找不到实体类型：" + type);
     }
 
     private static NbtCompound root(Run run, String id) {
@@ -289,6 +300,92 @@ class EffectCommandTest {
         assertEquals("minecraft:speed", ((NbtString) assertInstanceOf(NbtCompound.class,
                 slime.get(0)).require("id")).value());
         assertNull(entity(context, "0000000d-0000-000e-0000-000f00000010").get("active_effects"));
+    }
+
+    @Test
+    void effectIdListMatchesJavaVanillaListFromWiki() {
+        Set<String> wikiJavaEffects = Set.of(
+                "speed", "slowness", "haste", "mining_fatigue", "strength", "instant_health",
+                "instant_damage", "jump_boost", "nausea", "regeneration", "resistance",
+                "fire_resistance", "water_breathing", "invisibility", "blindness", "night_vision",
+                "hunger", "weakness", "poison", "wither", "health_boost", "absorption", "saturation",
+                "glowing", "levitation", "luck", "unluck", "slow_falling", "conduit_power",
+                "dolphins_grace", "bad_omen", "hero_of_the_village", "darkness", "trial_omen",
+                "raid_omen", "wind_charged", "weaving", "oozing", "infested",
+                "breath_of_the_nautilus");
+
+        assertEquals(40, wikiJavaEffects.size(), "维基状态效果列表 Java 版共有 40 个 ID");
+        assertEquals(wikiJavaEffects, MobEffectNbt.vanillaEffectIds());
+        for (String id : wikiJavaEffects) {
+            assertEquals("minecraft:" + id, MobEffectNbt.normalizeEffectId(id));
+            assertEquals("minecraft:" + id, MobEffectNbt.normalizeEffectId("minecraft:" + id));
+        }
+        assertThrows(CommandExecutionException.class,
+                () -> MobEffectNbt.normalizeEffectId("fatal_poison"), "fatal_poison 仅基岩版有");
+        assertThrows(CommandExecutionException.class,
+                () -> MobEffectNbt.normalizeEffectId("freezing"), "freezing 仅基岩版有");
+        assertThrows(CommandExecutionException.class,
+                () -> MobEffectNbt.normalizeEffectId("#minecraft:speed"), "26.3 不支持效果标签");
+    }
+
+    @Test
+    void effectHonorsEntityTypeImmunitiesVerifiedOn263() throws IOException {
+        MinecraftContext context = context(PLAYER,
+                "{id:\"minecraft:pig\",UUID:[I;70,71,72,73]}",
+                "{id:\"minecraft:spider\",UUID:[I;74,75,76,77]}",
+                "{id:\"minecraft:cave_spider\",UUID:[I;78,79,80,81]}",
+                "{id:\"minecraft:nautilus\",UUID:[I;82,83,84,85]}",
+                "{id:\"minecraft:zombie_nautilus\",UUID:[I;86,87,88,89]}",
+                "{id:\"minecraft:wither_skeleton\",UUID:[I;90,91,92,93]}",
+                "{id:\"minecraft:parched\",UUID:[I;94,95,96,97]}",
+                "{id:\"minecraft:wither\",UUID:[I;98,99,100,101]}",
+                "{id:\"minecraft:ender_dragon\",UUID:[I;102,103,104,105]}");
+        Run run = run(context, """
+                execute store result storage t:o spiderPoison int 1 run effect give @e[type=spider,limit=1] poison 5
+                execute store result storage t:o caveSpiderPoison int 1 run effect give @e[type=cave_spider,limit=1] poison 5
+                execute store result storage t:o nautilusPoison int 1 run effect give @e[type=nautilus,limit=1] poison 5
+                execute store result storage t:o zombieNautilusPoison int 1 run effect give @e[type=zombie_nautilus,limit=1] poison 5
+                execute store result storage t:o witherSkeletonWither int 1 run effect give @e[type=wither_skeleton,limit=1] wither 5
+                execute store result storage t:o parchedWeakness int 1 run effect give @e[type=parched,limit=1] weakness 5
+                execute store result storage t:o witherSpeed int 1 run effect give @e[type=wither,limit=1] speed 5
+                execute store result storage t:o enderDragonSpeed int 1 run effect give @e[type=ender_dragon,limit=1] speed 5
+                execute store result storage t:o spiderSpeed int 1 run effect give @e[type=spider,limit=1] speed 5
+                execute store result storage t:o nautilusSpeed int 1 run effect give @e[type=nautilus,limit=1] speed 5
+                execute store result storage t:o witherSkeletonSpeed int 1 run effect give @e[type=wither_skeleton,limit=1] speed 5
+                execute store result storage t:o parchedSpeed int 1 run effect give @e[type=parched,limit=1] speed 5
+                execute store result storage t:o pigPoison int 1 run effect give @e[type=pig,limit=1] poison 5
+                """);
+
+        NbtCompound out = root(run, "t:o");
+        assertEquals("0", out.require("spiderPoison").toSnbt(), "蜘蛛免疫中毒");
+        assertEquals("0", out.require("caveSpiderPoison").toSnbt(), "洞穴蜘蛛继承蜘蛛的中毒免疫");
+        assertEquals("0", out.require("nautilusPoison").toSnbt(), "鹦鹉螺免疫中毒");
+        assertEquals("0", out.require("zombieNautilusPoison").toSnbt(), "僵尸鹦鹉螺继承 AbstractNautilus 的中毒免疫");
+        assertEquals("0", out.require("witherSkeletonWither").toSnbt(), "凋灵骷髅免疫凋零");
+        assertEquals("0", out.require("parchedWeakness").toSnbt(), "焦骸免疫虚弱");
+        assertEquals("0", out.require("witherSpeed").toSnbt(), "凋灵免疫全部效果");
+        assertEquals("0", out.require("enderDragonSpeed").toSnbt(), "末影龙免疫全部效果");
+        assertEquals("1", out.require("spiderSpeed").toSnbt(), "蜘蛛仍可获得非免疫效果");
+        assertEquals("1", out.require("nautilusSpeed").toSnbt(), "鹦鹉螺仍可获得非免疫效果");
+        assertEquals("1", out.require("witherSkeletonSpeed").toSnbt(), "凋灵骷髅仍可获得非免疫效果");
+        assertEquals("1", out.require("parchedSpeed").toSnbt(), "焦骸仍可获得非免疫效果");
+        assertEquals("1", out.require("pigPoison").toSnbt(), "普通生物仍可获得中毒");
+        assertEquals(8, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+
+        assertEquals("minecraft:speed", ((NbtString) assertInstanceOf(NbtCompound.class,
+                effects(entityOfType(context, "minecraft:spider")).get(0)).require("id")).value());
+        assertNull(entityOfType(context, "minecraft:cave_spider").get("active_effects"));
+        assertEquals("minecraft:speed", ((NbtString) assertInstanceOf(NbtCompound.class,
+                effects(entityOfType(context, "minecraft:nautilus")).get(0)).require("id")).value());
+        assertNull(entityOfType(context, "minecraft:zombie_nautilus").get("active_effects"));
+        assertEquals("minecraft:speed", ((NbtString) assertInstanceOf(NbtCompound.class,
+                effects(entityOfType(context, "minecraft:wither_skeleton")).get(0)).require("id")).value());
+        assertEquals("minecraft:speed", ((NbtString) assertInstanceOf(NbtCompound.class,
+                effects(entityOfType(context, "minecraft:parched")).get(0)).require("id")).value());
+        assertNull(entityOfType(context, "minecraft:wither").get("active_effects"));
+        assertNull(entityOfType(context, "minecraft:ender_dragon").get("active_effects"));
+        assertEquals("minecraft:poison", ((NbtString) assertInstanceOf(NbtCompound.class,
+                effects(entityOfType(context, "minecraft:pig")).get(0)).require("id")).value());
     }
 
     @Test

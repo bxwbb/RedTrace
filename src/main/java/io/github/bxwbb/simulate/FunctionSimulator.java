@@ -1625,12 +1625,15 @@ public final class FunctionSimulator {
     }
 
     private boolean effectImmune(NbtCompound entity, String effectId) {
-        String tag = MobEffectNbt.immunityTag(effectId);
         String type = MobEffectNbt.normalizedEntityType(entity);
-        if (tag == null || type == null) {
+        if (type == null) {
             return false;
         }
-        return resolveEntityTypeTag(tag).contains(type);
+        if (MobEffectNbt.isImmuneByType(type, effectId)) {
+            return true;
+        }
+        String tag = MobEffectNbt.immunityTag(effectId);
+        return tag != null && resolveEntityTypeTag(tag).contains(type);
     }
 
     private static List<UUID> effectRefreshTargets(List<TargetSelector.Target> targets) {
