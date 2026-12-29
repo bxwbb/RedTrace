@@ -32,20 +32,24 @@ final class DebugEntityTellraw {
         if (position == null) {
             return null;
         }
-        UUID uuid;
         try {
-            uuid = UUID.fromString(uuidText);
+            UUID.fromString(uuidText);
         } catch (IllegalArgumentException exception) {
             return null;
         }
         String coordinates = coordinateText(position[0]) + " " + coordinateText(position[1])
                 + " " + coordinateText(position[2]);
+        String entityTranslation = "entity." + entityId.replace(':', '.');
+        // 26.3 客户端只在 F3+H 高级提示框开启时显示 show_entity 悬停；show_text 始终显示。
         return "tellraw @a [{\"text\":\"[点击传送至 " + uuidText + "]\",\"color\":\"green\","
                 + "\"underlined\":1b,"
                 + "\"click_event\":{\"action\":\"run_command\",\"command\":\"tp " + coordinates + "\"},"
-                + "\"hover_event\":{\"action\":\"show_entity\",\"uuid\":" + uuidArrayText(uuid)
-                + ",\"id\":\"" + jsonText(entityId) + "\","
-                + "\"name\":{\"selector\":\"" + uuidText + "\"}}}]";
+                + "\"hover_event\":{\"action\":\"show_text\",\"value\":["
+                + "{\"selector\":\"" + uuidText + "\"},"
+                + "{\"text\":\"\\n\"},"
+                + "{\"translate\":\"gui.entity_tooltip.type\",\"with\":[{\"translate\":\""
+                + jsonText(entityTranslation) + "\"}]},"
+                + "{\"text\":\"\\n" + uuidText + "\"}]}}]";
     }
 
     private static double[] position(NbtCompound entity) {
@@ -65,13 +69,6 @@ final class DebugEntityTellraw {
             result[i] = coordinate;
         }
         return result;
-    }
-
-    private static String uuidArrayText(UUID uuid) {
-        long most = uuid.getMostSignificantBits();
-        long least = uuid.getLeastSignificantBits();
-        return "[I;" + (int) (most >>> 32) + "," + (int) most + ","
-                + (int) (least >>> 32) + "," + (int) least + "]";
     }
 
     /** 与调试命令镜像使用的坐标格式一致：普通十进制并去掉无意义的尾随零。 */

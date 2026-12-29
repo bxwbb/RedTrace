@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,9 +24,12 @@ class DebugEntityTellrawTest {
         String expected = "tellraw @a [{\"text\":\"[点击传送至 "
                 + "00000005-0000-0006-0000-000700000008]\",\"color\":\"green\",\"underlined\":1b,"
                 + "\"click_event\":{\"action\":\"run_command\",\"command\":\"tp 1.5 64 -2.5\"},"
-                + "\"hover_event\":{\"action\":\"show_entity\",\"uuid\":[I;5,6,7,8],"
-                + "\"id\":\"minecraft:pig\",\"name\":{\"selector\":"
-                + "\"00000005-0000-0006-0000-000700000008\"}}}]";
+                + "\"hover_event\":{\"action\":\"show_text\",\"value\":["
+                + "{\"selector\":\"00000005-0000-0006-0000-000700000008\"},"
+                + "{\"text\":\"\\n\"},"
+                + "{\"translate\":\"gui.entity_tooltip.type\",\"with\":[{\"translate\":"
+                + "\"entity.minecraft.pig\"}]},"
+                + "{\"text\":\"\\n00000005-0000-0006-0000-000700000008\"}]}}]";
 
         assertEquals(expected, DebugEntityTellraw.commandFor(pig));
         DebugStorageTree tree = DebugStorageTree.from(
@@ -44,9 +48,14 @@ class DebugEntityTellrawTest {
         assertNotNull(command);
         assertTrue(command.contains(
                 "\"text\":\"[点击传送至 00000000-0000-0001-0000-000000000002]\""), command);
-        assertTrue(command.contains("\"uuid\":[I;0,1,0,2]"), command);
+        assertTrue(command.contains("\"action\":\"show_text\""), command);
+        assertTrue(command.contains("\"translate\":\"entity.minecraft.player\""), command);
+        assertTrue(command.contains(
+                "\"text\":\"\\n00000000-0000-0001-0000-000000000002\""), command);
         assertTrue(command.contains("\"command\":\"tp 0 64 0\""), command);
         assertTrue(command.contains("\"selector\":\"00000000-0000-0001-0000-000000000002\""), command);
+        assertFalse(command.contains("show_entity"),
+                "show_entity 悬停在 26.3 默认客户端中不显示，应始终使用 show_text");
 
         assertNull(DebugEntityTellraw.commandFor(
                 entity("{id:\"minecraft:pig\",Pos:[0.0d,0.0d,0.0d]}")));

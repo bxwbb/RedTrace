@@ -494,10 +494,10 @@ class MinecraftServerDebugLifecycleUiTest {
                         && session.lineIndex() == 0);
 
                 String pigCommand = expectedTellraw(
-                        "00000005-0000-0006-0000-000700000008", "[I;5,6,7,8]",
+                        "00000005-0000-0006-0000-000700000008",
                         "minecraft:pig", "1.5 64 -2.5");
                 String playerCommand = expectedTellraw(
-                        "00000001-0000-0002-0000-000300000004", "[I;1,2,3,4]",
+                        "00000001-0000-0002-0000-000300000004",
                         "minecraft:player", "0 0 0");
                 assertFalse(server.sentCommands.stream()
                                 .anyMatch(command -> command.startsWith("tellraw @a")),
@@ -542,14 +542,16 @@ class MinecraftServerDebugLifecycleUiTest {
         }
     }
 
-    private static String expectedTellraw(String uuid, String uuidArray, String entityType,
-                                          String coordinates) {
+    private static String expectedTellraw(String uuid, String entityType, String coordinates) {
         return "tellraw @a [{\"text\":\"[点击传送至 " + uuid + "]\",\"color\":\"green\","
                 + "\"underlined\":1b,\"click_event\":{\"action\":\"run_command\","
                 + "\"command\":\"tp " + coordinates + "\"},"
-                + "\"hover_event\":{\"action\":\"show_entity\",\"uuid\":" + uuidArray
-                + ",\"id\":\"" + entityType + "\","
-                + "\"name\":{\"selector\":\"" + uuid + "\"}}}]";
+                + "\"hover_event\":{\"action\":\"show_text\",\"value\":["
+                + "{\"selector\":\"" + uuid + "\"},"
+                + "{\"text\":\"\\n\"},"
+                + "{\"translate\":\"gui.entity_tooltip.type\",\"with\":["
+                + "{\"translate\":\"entity." + entityType.replace(':', '.') + "\"}]},"
+                + "{\"text\":\"\\n" + uuid + "\"}]}}]";
     }
 
     @Test
