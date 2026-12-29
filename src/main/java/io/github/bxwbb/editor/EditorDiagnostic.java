@@ -15,6 +15,7 @@ record EditorDiagnostic(Kind kind, int line, int column, String command, String 
 
     enum Kind {
         PARSE_ERROR,
+        INVALID_ARGUMENT,
         UNSUPPORTED,
         RUNTIME_ERROR
     }

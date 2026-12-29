@@ -5103,7 +5103,9 @@ public final class EmacsSession {
         for (RuntimeFailure failure : runtimeFailures) {
             if (!failure.source().equals(source)
                     || !failure.sourceContent().equals(content)
-                    || failure.line() < 1 || failure.line() > buffer.lineCount()) {
+                    || failure.line() < 1 || failure.line() > buffer.lineCount()
+                    || diagnosticCache.stream()
+                    .anyMatch(diagnostic -> diagnostic.line() == failure.line())) {
                 continue;
             }
             result.add(CommandDiagnostics.runtime(buffer.line(failure.line() - 1),

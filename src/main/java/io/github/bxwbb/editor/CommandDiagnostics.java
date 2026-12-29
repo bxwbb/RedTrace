@@ -1,9 +1,15 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.antlr.McFunctionParser;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.parser.Diagnostic;
 import io.github.bxwbb.parser.FunctionParseException;
 import io.github.bxwbb.parser.FunctionParser;
+import io.github.bxwbb.parser.ParsedFunction;
+import io.github.bxwbb.parser.ParsedLine;
+import io.github.bxwbb.simulate.GameRuleType;
+import io.github.bxwbb.simulate.GameRules;
+import org.antlr.v4.runtime.tree.TerminalNode;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,20 +64,149 @@ final class CommandDiagnostics {
             return List.of();
         }
         String sourceName = buffer.path().map(Path::toString).orElse(buffer.displayName());
-        List<Diagnostic> parserDiagnostics;
+        ParsedFunction parsed;
         try {
-            FunctionParser.parse(sourceName, buffer.content(), false);
-            return List.of();
+            parsed = FunctionParser.parse(sourceName, buffer.content(), false);
         } catch (FunctionParseException exception) {
-            parserDiagnostics = exception.getDiagnostics();
+            List<Diagnostic> parserDiagnostics = exception.getDiagnostics();
+            List<EditorDiagnostic> result = new ArrayList<>(parserDiagnostics.size());
+            for (Diagnostic diagnostic : parserDiagnostics) {
+                int line = Math.max(1, Math.min(diagnostic.line(), buffer.lineCount()));
+                String sourceLine = buffer.line(line - 1);
+                result.add(parseDiagnostic(sourceLine, line, diagnostic));
+            }
+            return List.copyOf(result);
         }
-        List<EditorDiagnostic> result = new ArrayList<>(parserDiagnostics.size());
-        for (Diagnostic diagnostic : parserDiagnostics) {
-            int line = Math.max(1, Math.min(diagnostic.line(), buffer.lineCount()));
-            String sourceLine = buffer.line(line - 1);
-            result.add(parseDiagnostic(sourceLine, line, diagnostic));
+        List<EditorDiagnostic> result = new ArrayList<>();
+        for (ParsedLine line : parsed.lines()) {
+            McFunctionParser.Com_gameruleContext gameRule =
+                    gameRuleCommand(line.command());
+            if (gameRule == null) {
+                continue;
+            }
+            int lineNumber = Math.max(1, Math.min(line.lineNumber(), buffer.lineCount()));
+            String sourceLine = buffer.line(lineNumber - 1);
+            if (sourceLine.stripLeading().startsWith("$") || sourceLine.contains("$(")) {
+                continue;
+            }
+            EditorDiagnostic diagnostic = validateGameRule(sourceLine, lineNumber, gameRule);
+            if (diagnostic != null) {
+                result.add(diagnostic);
+            }
         }
         return List.copyOf(result);
+    }
+
+    /** 沿 execute ... run / return run 链找到正在执行的 gamerule 子命令。 */
+    private static McFunctionParser.Com_gameruleContext gameRuleCommand(
+            McFunctionParser.CommandContext command) {
+        if (command == null) {
+            return null;
+        }
+        if (command.com_gamerule() != null) {
+            return command.com_gamerule();
+        }
+        if (command.com_execute() != null && command.com_execute().command() != null) {
+            return gameRuleCommand(command.com_execute().command());
+        }
+        if (command.com_return() != null && command.com_return().command() != null) {
+            return gameRuleCommand(command.com_return().command());
+        }
+        return null;
+    }
+
+    /**
+     * 在编辑阶段复用与模拟器相同的严格规则表、值类型和布尔/32 位整数限制。
+     * 规则名区分大小写；不合法时在卡片中直接给出精确 token 列和修正建议。
+     */
+    private static EditorDiagnostic validateGameRule(String sourceLine, int line,
+                                                      McFunctionParser.Com_gameruleContext gameRule) {
+        String name = gameRule.ID(0).getText();
+        int nameColumn = gameRule.ID(0).getSymbol().getCharPositionInLine() + 1;
+        GameRules.Definition definition = GameRules.definition(name).orElse(null);
+        if (definition == null) {
+            String suggestion = suggestGameRule(name);
+            return new EditorDiagnostic(EditorDiagnostic.Kind.INVALID_ARGUMENT,
+                    line, nameColumn, sourceLine,
+                    EditorLocalization.t("Unknown game rule: %s", name),
+                    suggestion == null ? null
+                            : EditorLocalization.t("Did you mean \"%s\"?", suggestion),
+                    null);
+        }
+        TerminalNode valueId = gameRule.ID().size() > 1 ? gameRule.ID(1) : null;
+        org.antlr.v4.runtime.Token valueToken = valueId != null ? valueId.getSymbol()
+                : gameRule.NUMBER() != null ? gameRule.NUMBER().getSymbol()
+                : gameRule.KW_TRUE() != null ? gameRule.KW_TRUE().getSymbol()
+                : gameRule.KW_FALSE() != null ? gameRule.KW_FALSE().getSymbol() : null;
+        if (valueToken == null) {
+            return null;
+        }
+        String rawValue = valueToken.getText();
+        String message = null;
+        if (definition.type() == GameRuleType.BOOLEAN) {
+            if (!rawValue.equals("true") && !rawValue.equals("false")) {
+                message = EditorLocalization.t(
+                        "Game rule %s expects a boolean value (true or false)", name);
+            }
+        } else {
+            try {
+                Integer.parseInt(rawValue);
+            } catch (NumberFormatException exception) {
+                message = EditorLocalization.t(
+                        "Game rule %s expects a 32-bit integer value", name);
+            }
+        }
+        if (message == null) {
+            return null;
+        }
+        return new EditorDiagnostic(EditorDiagnostic.Kind.INVALID_ARGUMENT,
+                line, valueToken.getCharPositionInLine() + 1, sourceLine,
+                message, null, null);
+    }
+
+    /** 规则名大小写错误、驼峰写法或轻微拼写错误给出最接近的合法名称。 */
+    private static String suggestGameRule(String name) {
+        String snake = camelToSnakeCase(name);
+        if (!snake.equals(name) && GameRules.isKnown(snake)) {
+            return snake;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (!lower.equals(name) && GameRules.isKnown(lower)) {
+            return lower;
+        }
+        String best = null;
+        int bestDistance = Integer.MAX_VALUE;
+        for (GameRules.Definition definition : GameRules.definitions()) {
+            int distance = editDistance(lower, definition.name());
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = definition.name();
+            }
+        }
+        int limit = lower.length() <= 4 ? 1 : lower.length() <= 7 ? 2 : 3;
+        return bestDistance <= limit ? best : null;
+    }
+
+    private static String camelToSnakeCase(String name) {
+        StringBuilder result = new StringBuilder(name.length() + 4);
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (Character.isUpperCase(c)) {
+                if (i > 0) {
+                    char previous = name.charAt(i - 1);
+                    char next = i + 1 < name.length() ? name.charAt(i + 1) : 0;
+                    if (previous != '_' && (Character.isLowerCase(previous)
+                            || Character.isDigit(previous)
+                            || (next != 0 && Character.isLowerCase(next)))) {
+                        result.append('_');
+                    }
+                }
+                result.append(Character.toLowerCase(c));
+            } else {
+                result.append(c);
+            }
+        }
+        return result.toString();
     }
 
     static EditorDiagnostic parseDiagnostic(String sourceLine, int line, Diagnostic diagnostic) {

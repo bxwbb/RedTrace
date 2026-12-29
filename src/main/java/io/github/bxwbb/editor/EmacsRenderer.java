@@ -555,6 +555,7 @@ public final class EmacsRenderer {
     private static String diagnosticTitle(EditorDiagnostic diagnostic) {
         String kind = switch (diagnostic.kind()) {
             case PARSE_ERROR -> EditorLocalization.t("Parse error");
+            case INVALID_ARGUMENT -> EditorLocalization.t("Invalid argument");
             case UNSUPPORTED -> EditorLocalization.t("Not supported");
             case RUNTIME_ERROR -> EditorLocalization.t("Runtime error");
         };

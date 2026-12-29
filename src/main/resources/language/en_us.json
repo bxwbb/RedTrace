@@ -312,5 +312,6 @@
     "Current version supports: %s":  "Current version supports: %s",
     "No diagnostic on this line":  "No diagnostic on this line",
     "Diagnostics are only supported in .mcfunction files":  "Diagnostics are only supported in .mcfunction files",
-    "Esc close":  "Esc close"
+    "Esc close":  "Esc close",
+    "Invalid argument":  "Invalid argument"
 }

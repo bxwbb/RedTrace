@@ -121,4 +121,69 @@ class CommandDiagnosticsTest {
         assertEquals(2, diagnostics.getFirst().line());
         assertEquals(EditorDiagnostic.Kind.PARSE_ERROR, diagnostics.getFirst().kind());
     }
+
+    @Test
+    void invalidGameRuleCaseIsReportedStaticallyWithSnakeCaseSuggestion() throws IOException {
+        String sourceLine = "  gamerule keepInventory true";
+        List<EditorDiagnostic> diagnostics = CommandDiagnostics.parse(buffer(sourceLine + "\n"));
+
+        assertEquals(1, diagnostics.size(), diagnostics.toString());
+        EditorDiagnostic diagnostic = diagnostics.getFirst();
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, diagnostic.kind());
+        assertEquals(1, diagnostic.line());
+        assertEquals(sourceLine.indexOf("keepInventory") + 1, diagnostic.column());
+        assertEquals(EditorLocalization.t("Unknown game rule: %s", "keepInventory"),
+                diagnostic.message());
+        assertEquals(EditorLocalization.t("Did you mean \"%s\"?", "keep_inventory"),
+                diagnostic.suggestion());
+        assertEquals(sourceLine, diagnostic.command());
+    }
+
+    @Test
+    void invalidGameRuleValueTypeAndRangeAreReportedAtTheValueColumn() throws IOException {
+        String booleanLine = "gamerule keep_inventory maybe";
+        EditorDiagnostic booleanDiagnostic = CommandDiagnostics.parse(
+                buffer(booleanLine + "\n")).getFirst();
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, booleanDiagnostic.kind());
+        assertEquals(booleanLine.indexOf("maybe") + 1, booleanDiagnostic.column());
+        assertEquals(EditorLocalization.t(
+                "Game rule %s expects a boolean value (true or false)", "keep_inventory"),
+                booleanDiagnostic.message());
+
+        String integerLine = "gamerule random_tick_speed 2147483648";
+        EditorDiagnostic integerDiagnostic = CommandDiagnostics.parse(
+                buffer(integerLine + "\n")).getFirst();
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, integerDiagnostic.kind());
+        assertEquals(integerLine.indexOf("2147483648") + 1, integerDiagnostic.column());
+        assertEquals(EditorLocalization.t(
+                "Game rule %s expects a 32-bit integer value", "random_tick_speed"),
+                integerDiagnostic.message());
+    }
+
+    @Test
+    void validGameRulesIncludingQueriesAndNestedCommandsProduceNoFalseDiagnostics() throws IOException {
+        assertTrue(CommandDiagnostics.parse(buffer("""
+                gamerule keep_inventory true
+                gamerule keep_inventory
+                execute as @a run gamerule random_tick_speed 5
+                return run gamerule advance_time true
+                """)).isEmpty());
+    }
+
+    @Test
+    void invalidNestedGameRulesAreStillReportedWithTheirCommandColumn() throws IOException {
+        String executeLine = "execute as @a run gamerule keepInventory true";
+        EditorDiagnostic executeDiagnostic = CommandDiagnostics.parse(
+                buffer(executeLine + "\n")).getFirst();
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, executeDiagnostic.kind());
+        assertEquals(executeLine.indexOf("keepInventory") + 1, executeDiagnostic.column());
+        assertEquals(EditorLocalization.t("Did you mean \"%s\"?", "keep_inventory"),
+                executeDiagnostic.suggestion());
+
+        String returnLine = "return run gamerule keepInventory";
+        EditorDiagnostic returnDiagnostic = CommandDiagnostics.parse(
+                buffer(returnLine + "\n")).getFirst();
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, returnDiagnostic.kind());
+        assertEquals(returnLine.indexOf("keepInventory") + 1, returnDiagnostic.column());
+    }
 }

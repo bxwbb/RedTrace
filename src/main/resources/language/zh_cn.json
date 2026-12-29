@@ -312,5 +312,6 @@
     "Current version supports: %s":  "当前版本支持：%s",
     "No diagnostic on this line":  "这一行没有错误诊断",
     "Diagnostics are only supported in .mcfunction files":  "错误诊断只支持 .mcfunction 文件",
-    "Esc close":  "Esc 关闭"
+    "Esc close":  "Esc 关闭",
+    "Invalid argument":  "参数错误"
 }

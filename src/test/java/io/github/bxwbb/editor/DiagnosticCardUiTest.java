@@ -359,4 +359,42 @@ class DiagnosticCardUiTest {
         assertTrue(rows.get(top + 2).startsWith("│     ^"),
                 "第 5 列应位于首行命令的 4 个前导空格之后：" + rows.get(top + 2));
     }
+
+    @Test
+    void invalidGameRuleIsReportedBeforeRunningAndKeepsTheStaticCardAfterAFailedRun() throws IOException {
+        String sourceLine = "gamerule keepInventory true";
+        Path file = write("pack/data/demo/function/invalid-rule.mcfunction", sourceLine + "\n");
+        EmacsSession session = session(file);
+        openDiagnostic(session);
+
+        EditorDiagnostic card = session.diagnosticCard();
+        assertNotNull(card, "即使尚未运行模拟，无效游戏规则也应立即显示诊断");
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, card.kind());
+        assertEquals(1, card.line());
+        assertEquals(sourceLine.indexOf("keepInventory") + 1, card.column());
+        assertEquals(EditorLocalization.t("Unknown game rule: %s", "keepInventory"),
+                card.message());
+        assertEquals(EditorLocalization.t("Did you mean \"%s\"?", "keep_inventory"),
+                card.suggestion());
+
+        Screen screen = EmacsRenderer.render(session, 24, 100);
+        String plain = String.join("\n", plainLines(screen));
+        assertTrue(plain.contains("┌─ " + EditorLocalization.t(
+                "Line %d, column %d · %s", 1,
+                sourceLine.indexOf("keepInventory") + 1,
+                EditorLocalization.t("Invalid argument"))), plain);
+        assertTrue(plain.contains(EditorLocalization.t("Did you mean \"%s\"?", "keep_inventory")),
+                plain);
+
+        session.handleKey(KeyEvent.ctrl('c'));
+        session.handleKey(KeyEvent.ctrl('r'));
+        assertTrue(session.message().contains("failed command"), session.message());
+        openDiagnostic(session);
+        EditorDiagnostic afterRun = session.diagnosticCard();
+        assertNotNull(afterRun);
+        assertEquals(EditorDiagnostic.Kind.INVALID_ARGUMENT, afterRun.kind(),
+                "同一行应保留带建议的静态诊断，而不是被泛化的运行期错误覆盖");
+        assertEquals(card.message(), afterRun.message());
+        assertEquals(card.suggestion(), afterRun.suggestion());
+    }
 }
