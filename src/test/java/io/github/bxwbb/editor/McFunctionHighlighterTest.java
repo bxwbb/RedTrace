@@ -513,6 +513,30 @@ class McFunctionHighlighterTest {
         assertStyle(mergeStyles, merge, "flag", 0, McFunctionHighlighter.BLOCK_STATE);
         assertStyle(mergeStyles, merge, "true", 0, McFunctionHighlighter.KEYWORD);
 
+        String mergeBlock = "data merge block ~ 70 ~-2 {nested:{value:1},flag:true}";
+        int[] mergeBlockStyles = McFunctionHighlighter.highlight(mergeBlock);
+        assertStyle(mergeBlockStyles, mergeBlock, "merge", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(mergeBlockStyles, mergeBlock, "block", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(mergeBlockStyles, mergeBlock, "~", mergeBlock.indexOf("block ~") + "block ".length(),
+                McFunctionHighlighter.NUMBER);
+        assertStyle(mergeBlockStyles, mergeBlock, "70", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(mergeBlockStyles, mergeBlock, "~-2", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(mergeBlockStyles, mergeBlock, "nested", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(mergeBlockStyles, mergeBlock, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(mergeBlockStyles, mergeBlock, "flag", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(mergeBlockStyles, mergeBlock, "true", 0, McFunctionHighlighter.KEYWORD);
+
+        String mergeEntity = "data merge entity @e[type=pig,limit=1] {nested:{value:1}}";
+        int[] mergeEntityStyles = McFunctionHighlighter.highlight(mergeEntity);
+        assertStyle(mergeEntityStyles, mergeEntity, "merge", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(mergeEntityStyles, mergeEntity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(mergeEntityStyles, mergeEntity, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(mergeEntityStyles, mergeEntity, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(mergeEntityStyles, mergeEntity, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(mergeEntityStyles, mergeEntity, "limit", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(mergeEntityStyles, mergeEntity, "nested", 0, McFunctionHighlighter.BLOCK_STATE);
+        assertStyle(mergeEntityStyles, mergeEntity, "value", 0, McFunctionHighlighter.BLOCK_STATE);
+
         String snbt = "data modify storage t:d data.value.set set value "
                 + "{data:{get:1},value:2,list:[1,2],flag:true}";
         int[] snbtStyles = McFunctionHighlighter.highlight(snbt);

@@ -67,6 +67,8 @@ com_data
     | COM_DATA CH_GET    KW_BLOCK position (nbt_expr NUMBER?)?
     | COM_DATA CH_GET    KW_ENTITY entityTarget (nbt_expr NUMBER?)?
     | COM_DATA CH_MERGE  CH_STORAGE resourceLocation snbt
+    | COM_DATA CH_MERGE  KW_BLOCK position snbt
+    | COM_DATA CH_MERGE  KW_ENTITY entityTarget snbt
     | COM_DATA CH_MODIFY CH_STORAGE resourceLocation nbt_expr dataAction
     ;
 

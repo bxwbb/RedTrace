@@ -1693,16 +1693,11 @@ public final class FunctionSimulator {
             return executeDataGet(data, call);
         }
 
-        String storageId = data.resourceLocation().getText();
-
         if (data.CH_MERGE() != null) {
-            NbtTag value = SnbtParser.build(data.snbt());
-            if (!(value instanceof NbtCompound compound)) {
-                throw new CommandExecutionException("data merge 需要复合标签，实际为 " + value.toSnbt());
-            }
-            context.storage().root(storageId).merge(compound);
-            return CommandResult.success(1);
+            return executeDataMerge(data, call);
         }
+
+        String storageId = data.resourceLocation().getText();
 
         if (data.CH_REMOVE() != null) {
             NbtPath path = NbtPath.parse(data.nbt_expr().getText());
@@ -1765,6 +1760,56 @@ public final class FunctionSimulator {
         throw new CommandExecutionException("不支持的 data 子命令");
     }
 
+    /** data merge (block|entity|storage) <target> <nbt>。 */
+    private CommandResult executeDataMerge(McFunctionParser.Com_dataContext data, CommandCall call) {
+        NbtTag value = SnbtParser.build(data.snbt());
+        if (!(value instanceof NbtCompound compound)) {
+            throw new CommandExecutionException("data merge 需要复合标签，实际为 " + value.toSnbt());
+        }
+        if (data.KW_BLOCK() != null) {
+            return executeDataMergeBlock(data, compound);
+        }
+        if (data.KW_ENTITY() != null) {
+            return executeDataMergeEntity(data, compound, call);
+        }
+        String storageId = data.resourceLocation().getText();
+        context.storage().root(storageId).merge(compound);
+        return CommandResult.success(1);
+    }
+
+    private CommandResult executeDataMergeBlock(McFunctionParser.Com_dataContext data,
+                                                 NbtCompound compound) {
+        DataBlockTarget target = resolveDataBlock(data.position());
+        int[] position = target.coordinates();
+        ReferencedBlock block = target.block();
+        String coordinates = position[0] + " " + position[1] + " " + position[2];
+        if (block.blockEntityState() == ReferencedBlock.BlockEntityState.ABSENT) {
+            throw new CommandExecutionException("方块 " + coordinates + " 不是方块实体");
+        }
+        if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT
+                || block.nbt() == null) {
+            throw new CommandExecutionException("无法读取方块 " + coordinates + " 的方块实体 NBT");
+        }
+        NbtCompound merged = block.nbt();
+        merged.merge(compound);
+        context.putBlock(new ReferencedBlock(block.dimension(), block.x(), block.y(), block.z(),
+                block.type(), block.states(), Map.of(),
+                ReferencedBlock.BlockEntityState.PRESENT, merged));
+        return CommandResult.success(1);
+    }
+
+    private CommandResult executeDataMergeEntity(McFunctionParser.Com_dataContext data,
+                                                  NbtCompound compound, CommandCall call) {
+        NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data merge entity");
+        UUID uuid = entityUuid(entity);
+        NbtTag id = entity.get("id");
+        entity.merge(compound);
+        // 与 /data merge entity 的实体身份语义一致：合并数据不能改写已有的 UUID 和实体类型 id。
+        if (uuid != null) entity.put("UUID", uuidIntArray(uuid));
+        if (id != null) entity.put("id", id.copy());
+        return CommandResult.success(1);
+    }
+
     /** data get 的公共入口：支持 block、entity 和 storage 三种目标。 */
     private CommandResult executeDataGet(McFunctionParser.Com_dataContext data, CommandCall call) {
         if (data.KW_BLOCK() != null) {
@@ -1782,16 +1827,34 @@ public final class FunctionSimulator {
     }
 
     private CommandResult executeDataGetEntity(McFunctionParser.Com_dataContext data, CommandCall call) {
-        NbtCompound entity = resolveDataGetEntity(data.entityTarget());
+        NbtCompound entity = resolveSingleEntityTarget(data.entityTarget(), "data get entity");
         return publishDataGet(entity, "entity " + data.entityTarget().getText(), data, call);
     }
 
     private CommandResult executeDataGetBlock(McFunctionParser.Com_dataContext data, CommandCall call) {
-        int[] position = resolveBlockPosition(data.position());
+        DataBlockTarget target = resolveDataBlock(data.position());
+        int[] position = target.coordinates();
+        ReferencedBlock block = target.block();
+        String coordinates = position[0] + " " + position[1] + " " + position[2];
+        if (block.blockEntityState() == ReferencedBlock.BlockEntityState.ABSENT) {
+            throw new CommandExecutionException("方块 " + coordinates + " 不是方块实体");
+        }
+        if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT
+                || block.nbt() == null) {
+            throw new CommandExecutionException("无法读取方块 " + coordinates + " 的方块实体 NBT");
+        }
+        return publishDataGet(block.nbt(), "block " + coordinates, data, call);
+    }
+
+    /** 解析 data block 目标并在需要时从调试服务端回读方块实体 NBT；返回的结果已写回游戏上下文。 */
+    private DataBlockTarget resolveDataBlock(McFunctionParser.PositionContext position) {
+        int[] coordinates = resolveBlockPosition(position);
         String dimension = source.dimension();
-        ReferencedBlock block = context.block(dimension, position[0], position[1], position[2]);
+        ReferencedBlock block = context.block(dimension,
+                coordinates[0], coordinates[1], coordinates[2]);
         if (block == null) {
-            block = new ReferencedBlock(dimension, position[0], position[1], position[2],
+            block = new ReferencedBlock(dimension,
+                    coordinates[0], coordinates[1], coordinates[2],
                     null, null, Map.of(), ReferencedBlock.BlockEntityState.UNKNOWN, null);
             context.putBlock(block);
         }
@@ -1811,15 +1874,7 @@ public final class FunctionSimulator {
                         "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
             }
         }
-        String coordinates = position[0] + " " + position[1] + " " + position[2];
-        if (block.blockEntityState() == ReferencedBlock.BlockEntityState.ABSENT) {
-            throw new CommandExecutionException("方块 " + coordinates + " 不是方块实体");
-        }
-        if (block.blockEntityState() != ReferencedBlock.BlockEntityState.PRESENT
-                || block.nbt() == null) {
-            throw new CommandExecutionException("无法读取方块 " + coordinates + " 的方块实体 NBT");
-        }
-        return publishDataGet(block.nbt(), "block " + coordinates, data, call);
+        return new DataBlockTarget(coordinates, block);
     }
 
     /**
@@ -1861,7 +1916,8 @@ public final class FunctionSimulator {
         return CommandResult.success(result);
     }
 
-    private NbtCompound resolveDataGetEntity(McFunctionParser.EntityTargetContext target) {
+    private NbtCompound resolveSingleEntityTarget(McFunctionParser.EntityTargetContext target,
+                                                   String command) {
         String raw = target.getText();
         if (TargetSelector.isSelector(raw)) {
             List<TargetSelector.Target> targets = TargetSelector.select(raw, context.entityData(), source,
@@ -1870,7 +1926,7 @@ public final class FunctionSimulator {
                 throw new CommandExecutionException("没有找到实体：" + raw);
             }
             if (targets.size() != 1) {
-                throw new CommandExecutionException("data get entity 需要恰好一个实体，目标选择器匹配了 "
+                throw new CommandExecutionException(command + " 需要恰好一个实体，目标选择器匹配了 "
                         + targets.size() + " 个：" + raw);
             }
             return targets.getFirst().entity();
@@ -1880,7 +1936,7 @@ public final class FunctionSimulator {
             try {
                 name = NbtStrings.unquote(raw);
             } catch (RuntimeException exception) {
-                throw new CommandExecutionException("data get entity 的目标字符串无效：" + raw);
+                throw new CommandExecutionException(command + " 的目标字符串无效：" + raw);
             }
         }
         List<NbtCompound> entities = context.entityData();
@@ -1902,7 +1958,7 @@ public final class FunctionSimulator {
         }
         if (named.size() == 1) return named.getFirst();
         if (named.size() > 1) {
-            throw new CommandExecutionException("data get entity 目标名称不唯一：" + raw);
+            throw new CommandExecutionException(command + " 目标名称不唯一：" + raw);
         }
         throw new CommandExecutionException("没有找到实体：" + raw);
     }
@@ -3281,6 +3337,9 @@ public final class FunctionSimulator {
 
     private enum StoreType {
         BYTE, SHORT, INT, LONG, FLOAT, DOUBLE
+    }
+
+    private record DataBlockTarget(int[] coordinates, ReferencedBlock block) {
     }
 
     private record StoreOperation(String storageId, NbtPath path, boolean successMode,

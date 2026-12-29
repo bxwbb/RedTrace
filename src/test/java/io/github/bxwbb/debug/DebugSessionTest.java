@@ -138,6 +138,38 @@ class DebugSessionTest {
     }
 
     @Test
+    void dataMergeStorageEmitsBeforeAfterChanges() throws Exception {
+        Path file = write("merge-summary.mcfunction", """
+                data modify storage t:d root set value {a:1,nested:{x:1},list:[1,2]}
+                data merge storage t:d {root:{a:2,nested:{y:2},extra:true}}
+                """);
+        EventLog log = new EventLog();
+        try (DebugSession session = DebugSession.builder(file)
+                .listener(log)
+                .stopOnEntry(false)
+                .traceCommands(true)
+                .build()) {
+            session.start();
+            awaitEnd(session);
+        }
+
+        DebugEvent.Command merge = log.ofType(DebugEvent.Command.class).stream()
+                .filter(event -> event.call().command().startsWith("data merge storage t:d"))
+                .findFirst().orElseThrow();
+        assertTrue(merge.result().success());
+        assertEquals(1, merge.result().result());
+        assertTrue(merge.storageChanges().contains("storage t:d root.a: 1 → 2"),
+                merge.storageChanges().toString());
+        assertTrue(merge.storageChanges().contains("storage t:d root.extra: 新增 1b"),
+                merge.storageChanges().toString());
+        assertTrue(merge.storageChanges().contains("storage t:d root.nested.y: 新增 2"),
+                merge.storageChanges().toString());
+        assertTrue(merge.storageMutations().stream()
+                        .anyMatch(mutation -> mutation.path().equals("$/t:d/root/a")),
+                merge.storageMutations().toString());
+    }
+
+    @Test
     void conditionalBreakpointByFunctionIdEvaluatesStorageAndBuildsCallStack() throws Exception {
         Path pack = tempDir.resolve("cond-pack");
         writeFunction(pack, "demo:lib/inc", "data modify storage t:d n compute add value 1\n");

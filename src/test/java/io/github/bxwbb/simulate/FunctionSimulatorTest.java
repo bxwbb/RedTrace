@@ -478,6 +478,137 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void dataMergeSupportsBlockEntityAndStorageTargets() throws IOException {
+        Path pack = tempDir.resolve("data-merge-targets");
+        Path main = writeFunction(pack, "demo:main", """
+                data merge storage t:d {a:{x:1},list:[1,2],flag:true}
+                data merge storage t:d {a:{y:2},list:[3],flag:false,extra:"new"}
+                execute store result storage t:o blockResult int 1 run data merge block 0 70 0 {CustomName:"Merged",nested:{b:2},Items:[{Slot:0b,id:"minecraft:dirt",count:3b}],extra:7}
+                execute store result storage t:o entityResult int 1 run data merge entity @e[type=pig,limit=1] {CustomName:"MergedPig",Health:9.0f,Tags:["new"],nested:{b:2},extra:8,UUID:[I;9,9,9,9],id:"minecraft:cow"}
+                """);
+        MinecraftContext context = new MinecraftContext();
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 0, 70, 0, "minecraft:chest",
+                null, Map.of(), ReferencedBlock.BlockEntityState.PRESENT,
+                entity("{id:\"minecraft:chest\",CustomName:\"Original\",nested:{a:1},"
+                        + "Items:[{Slot:0b,id:\"minecraft:stone\",count:2b}]}")));
+        context.entities(List.of(entity("{id:\"minecraft:pig\",CustomName:\"OriginalPig\","
+                + "Health:5.0f,Tags:[\"old\"],UUID:[I;2,3,4,5],nested:{a:1}}")));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, main, pack, recorder, SimulationOptions.defaults());
+
+        simulator.run();
+
+        NbtCompound storage = assertInstanceOf(NbtCompound.class,
+                context.storage().findRoot("t:d"));
+        assertEquals("{x:1,y:2}", storage.require("a").toSnbt());
+        assertEquals("[3]", storage.require("list").toSnbt());
+        assertEquals("0b", storage.require("flag").toSnbt());
+        assertEquals("\"new\"", storage.require("extra").toSnbt());
+
+        NbtCompound out = assertInstanceOf(NbtCompound.class,
+                context.storage().findRoot("t:o"));
+        assertEquals("1", out.require("blockResult").toSnbt());
+        assertEquals("1", out.require("entityResult").toSnbt());
+
+        ReferencedBlock block = context.block("minecraft:overworld", 0, 70, 0);
+        assertNotNull(block);
+        NbtCompound blockNbt = block.nbt();
+        assertNotNull(blockNbt);
+        assertEquals("minecraft:chest", block.type());
+        assertEquals("\"Merged\"", blockNbt.require("CustomName").toSnbt());
+        assertEquals("{a:1,b:2}", blockNbt.require("nested").toSnbt());
+        assertEquals("7", blockNbt.require("extra").toSnbt());
+        assertEquals("[{Slot:0b,id:\"minecraft:dirt\",count:3b}]",
+                blockNbt.require("Items").toSnbt());
+
+        NbtCompound pig = context.entities().getFirst();
+        assertEquals("\"MergedPig\"", pig.require("CustomName").toSnbt());
+        assertEquals("9.0f", pig.require("Health").toSnbt());
+        assertEquals("[\"new\"]", pig.require("Tags").toSnbt());
+        assertEquals("{a:1,b:2}", pig.require("nested").toSnbt());
+        assertEquals("8", pig.require("extra").toSnbt());
+        assertEquals("minecraft:pig", ((NbtString) pig.require("id")).value(),
+                "data merge entity 不应改写实体类型 id");
+        assertEquals("[I;2,3,4,5]", pig.require("UUID").toSnbt(),
+                "data merge entity 不应改写已有 UUID");
+        assertEquals(0, simulator.getFailedCommandCount(), recorder.errors.toString());
+    }
+
+    @Test
+    void dataMergeBlockFallsBackToServerAndCachesMergedNbt() throws IOException {
+        int[] loads = new int[1];
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+            }
+
+            @Override
+            public Optional<ReferencedBlock> loadBlockEntity(String dimension, int x, int y, int z) {
+                loads[0]++;
+                if (x != 5 || y != 6 || z != 7) {
+                    return Optional.empty();
+                }
+                return Optional.of(new ReferencedBlock(dimension, x, y, z, null, null, Map.of(),
+                        ReferencedBlock.BlockEntityState.PRESENT,
+                        entity("{id:\"minecraft:chest\",n:7,nested:{a:1}}")));
+            }
+        };
+
+        Run run = run("""
+                execute store result storage t:o result int 1 run data merge block 5 6 7 {n:9,nested:{b:2},extra:true}
+                data get block 5 6 7
+                """, SimulationOptions.defaults(), mirror);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals("1", root(run, "t:o").require("result").toSnbt());
+        ReferencedBlock cached = run.context().block("minecraft:overworld", 5, 6, 7);
+        assertNotNull(cached);
+        assertEquals(ReferencedBlock.BlockEntityState.PRESENT, cached.blockEntityState());
+        assertEquals("9", cached.nbt().require("n").toSnbt());
+        assertEquals("{a:1,b:2}", cached.nbt().require("nested").toSnbt());
+        assertEquals("1b", cached.nbt().require("extra").toSnbt());
+        assertEquals(1, loads[0], "合并后应缓存方块实体 NBT，后续读取不应再次查询服务端");
+    }
+
+    @Test
+    void dataMergeRejectsInvalidNbtAndMissingTargets() throws IOException {
+        Path pack = tempDir.resolve("data-merge-errors");
+        Path main = writeFunction(pack, "demo:main", """
+                data merge storage t:d [1,2]
+                data merge block 0 70 0 {n:1}
+                data merge entity Nobody {n:1}
+                data merge entity @e {n:1}
+                data merge block 1 70 0 {n:1}
+                """);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,0.0d,0.0d],UUID:[I;1,2,3,4]}"),
+                entity("{id:\"minecraft:player\",Pos:[1.0d,0.0d,0.0d],UUID:[I;5,6,7,8]}")));
+        context.putBlock(new ReferencedBlock("minecraft:overworld", 1, 70, 0,
+                "minecraft:stone", null, Map.of(), ReferencedBlock.BlockEntityState.ABSENT, null));
+        Recorder recorder = new Recorder();
+        FunctionSimulator simulator = new FunctionSimulator(
+                context, main, pack, recorder, SimulationOptions.defaults());
+
+        simulator.run();
+
+        assertEquals(5, simulator.getFailedCommandCount(), recorder.errors.toString());
+        assertEquals(5, recorder.errors.size());
+        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("需要复合标签")),
+                recorder.errors.toString());
+        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("无法读取方块 0 70 0")),
+                recorder.errors.toString());
+        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("没有找到实体：Nobody")),
+                recorder.errors.toString());
+        assertTrue(recorder.errors.stream().anyMatch(
+                        error -> error.contains("data merge entity 需要恰好一个实体")),
+                recorder.errors.toString());
+        assertTrue(recorder.errors.stream().anyMatch(error -> error.contains("不是方块实体")),
+                recorder.errors.toString());
+    }
+
+    @Test
     void fromStorageCopiesDeeplyAcrossStorages() throws IOException {
         Run run = run("""
                 data modify storage a:one whole set value {items:[1,2],nested:{v:1}}
