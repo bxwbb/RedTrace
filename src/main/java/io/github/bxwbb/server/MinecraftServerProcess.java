@@ -16,8 +16,9 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
- * 为一次调试会话运行 Minecraft 服务端：启动后异步读取日志识别 "Done ..."，
- * 停止时先请求游戏内核按正常流程保存并退出，再强制终止，最后清理运行文件；
+ * 管理 Minecraft 服务端进程：启动后异步读取日志识别 "Done ..."，
+ * 停止时先请求游戏内核按正常流程保存并退出，再强制终止；
+ * 运行生成文件的清理由单独的 {@link #cleanupGeneratedFiles()} 完成。
  * 同时通过控制台标准输入/输出提供 {@link MinecraftServerCommandConsole} 命令接口。
  */
 public final class MinecraftServerProcess implements MinecraftServerLifecycle {
@@ -118,7 +119,14 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
 
     @Override
     public void start(Path applicationDir, MinecraftServerSettings settings) throws IOException {
+        start(applicationDir, settings, MinecraftServerStartOptions.defaults());
+    }
+
+    @Override
+    public void start(Path applicationDir, MinecraftServerSettings settings,
+                      MinecraftServerStartOptions options) throws IOException {
         Objects.requireNonNull(settings, "settings");
+        Objects.requireNonNull(options, "options");
         if (applicationDir == null) {
             throw new IOException("Configuration directory is unavailable");
         }
@@ -130,14 +138,19 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
             throw new IOException("Accept the Minecraft EULA in server settings before starting the server");
         }
         String javaExecutable = resolveJava(settings.javaPath());
-        List<String> command = List.of(javaExecutable, "-jar", MinecraftServerFiles.SERVER_JAR, "nogui");
+        List<String> command = new ArrayList<>();
+        command.add(javaExecutable);
+        command.addAll(options.jvmArguments());
+        command.addAll(List.of("-jar", MinecraftServerFiles.SERVER_JAR, "nogui"));
 
         synchronized (lock) {
             if (process != null && process.isAlive()) {
                 throw new IOException("Minecraft server is already running");
             }
             serverDirectory = directory;
-            MinecraftServerFiles.deleteGeneratedFiles(directory);
+            if (options.resetGeneratedFiles()) {
+                MinecraftServerFiles.deleteGeneratedFiles(directory);
+            }
             MinecraftServerFiles.writeServerProperties(applicationDir, settings);
             recentOutput.clear();
             stopRequested = false;

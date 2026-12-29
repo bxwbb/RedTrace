@@ -5,10 +5,19 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 调试会话使用的 Minecraft 服务器进程生命周期和控制台命令接口。 */
+/** 调试会话和手动服务端使用的 Minecraft 服务器进程生命周期和控制台命令接口。 */
 public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole {
     /** 启动服务器进程；调用成功后进程可能仍在启动，状态从 STARTING 变为 RUNNING。 */
     void start(Path applicationDir, MinecraftServerSettings settings) throws IOException;
+
+    /**
+     * 使用指定启动选项启动服务器。默认实现忽略选项并委托给
+     * {@link #start(Path, MinecraftServerSettings)}，以兼容只实现旧方法的生命周期。
+     */
+    default void start(Path applicationDir, MinecraftServerSettings settings,
+                       MinecraftServerStartOptions options) throws IOException {
+        start(applicationDir, settings);
+    }
 
     /** 发送控制台 stop 命令并等待进程退出；超时后依次 destroy、destroyForcibly。 */
     void stop() throws IOException;

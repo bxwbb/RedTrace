@@ -125,6 +125,37 @@ class MinecraftServerProcessTest {
     }
 
     @Test
+    void startsWithoutResetAndAddsJvmMemoryOptionsBeforeJar() throws Exception {
+        installFakeServer();
+        Path serverDir = MinecraftServerInstaller.serverDirectory(tempDir);
+        Files.createDirectories(serverDir.resolve("world"));
+        Files.writeString(serverDir.resolve("world/level.dat"), "keep world",
+                StandardCharsets.UTF_8);
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(
+                ignored -> { }, launcher, 1_000, 200);
+
+        server.start(tempDir, settings(), new MinecraftServerStartOptions(false, "512M", "2G"));
+
+        assertEquals(List.of(javaExecutable(), "-Xms512M", "-Xmx2G",
+                "-jar", "server.jar", "nogui"), launcher.command);
+        assertEquals("keep world",
+                Files.readString(serverDir.resolve("world/level.dat"), StandardCharsets.UTF_8),
+                "mts -s 不应清空现有世界数据");
+        launcher.process.sayReady();
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+        server.stop();
+    }
+
+    @Test
+    void rejectsInvalidMemorySizes() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new MinecraftServerStartOptions(false, "2GB", ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> new MinecraftServerStartOptions(false, "", "-1G"));
+    }
+
+    @Test
     void unexpectedExitBeforeReadyMarksStoppedAndReportsLastOutput() throws Exception {
         installFakeServer();
         FakeLauncher launcher = new FakeLauncher();

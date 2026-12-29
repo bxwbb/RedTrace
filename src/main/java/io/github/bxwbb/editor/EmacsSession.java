@@ -12,6 +12,7 @@ import io.github.bxwbb.server.MinecraftServerInstaller;
 import io.github.bxwbb.server.MinecraftServerLifecycle;
 import io.github.bxwbb.server.MinecraftServerProcess;
 import io.github.bxwbb.server.MinecraftServerSettings;
+import io.github.bxwbb.server.MinecraftServerStartOptions;
 import io.github.bxwbb.server.MinecraftServerStatus;
 import io.github.bxwbb.server.ProxyConfig;
 
@@ -93,6 +94,10 @@ public final class EmacsSession {
     private static final String READ_ONLY_MESSAGE =
             "Buffer is read-only";
     private static final String DEBUG_SERVER_READY_COMMAND = "/tick freeze";
+    private static final String MINECRAFT_SERVER_TICK_QUERY_COMMAND = "tick query";
+    private static final String MINECRAFT_SERVER_TICK_FREEZE_COMMAND = "tick freeze";
+    private static final String MINECRAFT_SERVER_TICK_UNFREEZE_COMMAND = "tick unfreeze";
+    private static final long MINECRAFT_SERVER_USE_COMMANDS_TIMEOUT_MILLIS = 15_000;
     private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
     private static final String MINECRAFT_ENTITY_QUERY_COMMAND = "execute as @e run data get entity @s";
     private static final String MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND =
@@ -149,6 +154,11 @@ public final class EmacsSession {
     private final ConcurrentLinkedQueue<String> minecraftServerNotices = new ConcurrentLinkedQueue<>();
     private MinecraftServerLifecycle serverLifecycle;
     private MinecraftServerSettings activeMinecraftServerSettings;
+    private final Object minecraftServerStateLock = new Object();
+    private MinecraftServerOwner minecraftServerOwner = MinecraftServerOwner.NONE;
+    private long minecraftServerUseGeneration;
+    private boolean manualServerFrozenForUse;
+    private boolean manualServerFrozenBeforeUse;
     private MinecraftClientLauncher minecraftClientLauncher;
     private ExecutorService minecraftClientExecutor;
     private final List<MinecraftClientLaunch> minecraftClientLaunches = new CopyOnWriteArrayList<>();
@@ -221,6 +231,11 @@ public final class EmacsSession {
 
     private enum ServerSimulationPhase {
         IDLE, STARTING, RUNNING
+    }
+
+    /** 当前服务端进程由谁启动：调试/普通模拟自动启动，或用户通过 mts -s/-rs 手动启动。 */
+    private enum MinecraftServerOwner {
+        NONE, AUTOMATIC, MANUAL
     }
 
     private record ServerSimulationOutcome(SimulationRunner.Result result, String error) {
@@ -1226,6 +1241,65 @@ public final class EmacsSession {
         startMinecraftServer(output -> startDebugSessionAfterServerReady(debugSession, output));
     }
 
+    /**
+     * mts -s/-rs：手动启动服务端。手动服务端不计入当前调试/模拟的生命周期，
+     * 结束时不会自动关闭或清空运行生成的数据。
+     */
+    private void startManualMinecraftServer(MinecraftServerStartOptions options) {
+        if (debugSessionActive() || serverSimulationPhase != ServerSimulationPhase.IDLE) {
+            message = EditorLocalization.t(
+                    "Stop the active debug or simulation run before starting a manual Minecraft server");
+            return;
+        }
+        if (serverDownloadTask != null && serverDownloadTask.active()) {
+            message = EditorLocalization.t("Minecraft server download is still in progress");
+            return;
+        }
+        MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
+        MinecraftServerStatus status = lifecycle.status();
+        if (status == MinecraftServerStatus.STARTING) {
+            message = EditorLocalization.t("Minecraft server is still starting");
+            return;
+        }
+        if (status == MinecraftServerStatus.RUNNING) {
+            message = EditorLocalization.t("Minecraft server is already running");
+            return;
+        }
+        Path applicationDir = EditorLocalization.applicationDirectory();
+        try {
+            closeAllMinecraftClients();
+            clearMinecraftPlayerEvents();
+            inferredServerEntityTypes.clear();
+            lifecycle.setReadyCommands(List.of());
+            lifecycle.setReadyOutputListener(ignored -> { });
+            lifecycle.setOutputListener(this::onMinecraftServerOutputLine);
+            MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
+            activeMinecraftServerSettings = settings;
+            synchronized (minecraftServerStateLock) {
+                minecraftServerOwner = MinecraftServerOwner.MANUAL;
+                manualServerFrozenForUse = false;
+                manualServerFrozenBeforeUse = false;
+                minecraftServerUseGeneration++;
+            }
+            message = EditorLocalization.t("Starting manual Minecraft server...");
+            lifecycle.start(applicationDir, settings, options);
+            if (lifecycle.status() == MinecraftServerStatus.RUNNING) {
+                message = EditorLocalization.t("Manual Minecraft server started");
+            }
+        } catch (IOException | RuntimeException exception) {
+            synchronized (minecraftServerStateLock) {
+                if (lifecycle.status() == MinecraftServerStatus.STOPPED) {
+                    minecraftServerOwner = MinecraftServerOwner.NONE;
+                    manualServerFrozenForUse = false;
+                    manualServerFrozenBeforeUse = false;
+                    minecraftServerUseGeneration++;
+                }
+            }
+            message = EditorLocalization.t("Minecraft server failed to start: %s",
+                    localizedServerDetail(exception));
+        }
+    }
+
     /** 启动服务端并按顺序执行就绪命令；就绪输出交给调用方更新实体/开始模拟。 */
     private void startMinecraftServer(
             java.util.function.Consumer<MinecraftServerCommandOutput> readyListener) throws IOException {
@@ -1238,14 +1312,150 @@ public final class EmacsSession {
             closeAllMinecraftClients();
             clearMinecraftPlayerEvents();
             inferredServerEntityTypes.clear();
+            if (canReuseManualMinecraftServer(lifecycle)) {
+                prepareManualMinecraftServerForUse(lifecycle, readyListener);
+                return;
+            }
+            synchronized (minecraftServerStateLock) {
+                minecraftServerOwner = MinecraftServerOwner.AUTOMATIC;
+                manualServerFrozenForUse = false;
+                manualServerFrozenBeforeUse = false;
+                minecraftServerUseGeneration++;
+            }
             lifecycle.setReadyCommands(debugServerReadyCommands());
             lifecycle.setReadyOutputListener(readyListener);
             lifecycle.setOutputListener(this::onMinecraftServerOutputLine);
             MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
             activeMinecraftServerSettings = settings;
-            lifecycle.start(applicationDir, settings);
+            lifecycle.start(applicationDir, settings, MinecraftServerStartOptions.defaults());
         } catch (IOException | RuntimeException exception) {
             throw new IOException(localizedServerDetail(exception), exception);
+        }
+    }
+
+    private boolean canReuseManualMinecraftServer(MinecraftServerLifecycle lifecycle) {
+        synchronized (minecraftServerStateLock) {
+            return minecraftServerOwner == MinecraftServerOwner.MANUAL
+                    && (lifecycle.status() == MinecraftServerStatus.STARTING
+                    || lifecycle.status() == MinecraftServerStatus.RUNNING);
+        }
+    }
+
+    /**
+     * 复用手动服务端时不再启动新进程；等服务端就绪后在后台执行与自动启动相同的
+     * 冻结、游戏规则同步和实体查询，再把结果交给本次调试或普通模拟。
+     */
+    private void prepareManualMinecraftServerForUse(
+            MinecraftServerLifecycle lifecycle,
+            java.util.function.Consumer<MinecraftServerCommandOutput> readyListener) throws IOException {
+        long generation;
+        synchronized (minecraftServerStateLock) {
+            generation = ++minecraftServerUseGeneration;
+        }
+        List<String> commands = debugServerReadyCommands();
+        try {
+            minecraftServerCommandExecutor().submit(() -> {
+                try {
+                    while (manualServerUseIsCurrent(lifecycle, generation)
+                            && lifecycle.status() == MinecraftServerStatus.STARTING) {
+                        Thread.sleep(50);
+                    }
+                    if (!manualServerUseIsCurrent(lifecycle, generation)
+                            || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+                        return;
+                    }
+                    boolean wasFrozen = false;
+                    try {
+                        MinecraftServerCommandOutput query = lifecycle.execute(
+                                MINECRAFT_SERVER_TICK_QUERY_COMMAND, 5_000);
+                        wasFrozen = serverTickQuerySaysFrozen(query.lines());
+                    } catch (IOException | RuntimeException exception) {
+                        if (!manualServerUseIsCurrent(lifecycle, generation)
+                                || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+                            return;
+                        }
+                    }
+                    MinecraftServerCommandOutput output;
+                    try {
+                        output = lifecycle.executeWithChat(commands,
+                                MINECRAFT_SERVER_USE_COMMANDS_TIMEOUT_MILLIS);
+                    } catch (IOException | RuntimeException exception) {
+                        boolean current;
+                        synchronized (minecraftServerStateLock) {
+                            current = manualServerUseIsCurrentLocked(lifecycle, generation);
+                            if (current && lifecycle.status() == MinecraftServerStatus.RUNNING) {
+                                manualServerFrozenForUse = true;
+                                manualServerFrozenBeforeUse = wasFrozen;
+                            }
+                        }
+                        if (!current || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+                            return;
+                        }
+                        // 与自动启动的就绪命令一致：命令异常仍以空输出进入模拟，由后续命令报告问题。
+                        try {
+                            readyListener.accept(new MinecraftServerCommandOutput(
+                                    "", List.of(), true));
+                        } catch (RuntimeException ignored) {
+                        }
+                        return;
+                    }
+                    boolean current;
+                    synchronized (minecraftServerStateLock) {
+                        current = manualServerUseIsCurrentLocked(lifecycle, generation);
+                        if (current) {
+                            manualServerFrozenForUse = true;
+                            manualServerFrozenBeforeUse = wasFrozen;
+                        }
+                    }
+                    if (!current) {
+                        restoreManualMinecraftServerTickState(lifecycle, wasFrozen);
+                        return;
+                    }
+                    try {
+                        readyListener.accept(output);
+                    } catch (RuntimeException ignored) {
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        } catch (RuntimeException exception) {
+            throw new IOException(localizedServerDetail(exception), exception);
+        }
+    }
+
+    private boolean manualServerUseIsCurrent(MinecraftServerLifecycle lifecycle, long generation) {
+        synchronized (minecraftServerStateLock) {
+            return manualServerUseIsCurrentLocked(lifecycle, generation);
+        }
+    }
+
+    private boolean manualServerUseIsCurrentLocked(MinecraftServerLifecycle lifecycle, long generation) {
+        return minecraftServerOwner == MinecraftServerOwner.MANUAL
+                && serverLifecycle == lifecycle
+                && minecraftServerUseGeneration == generation;
+    }
+
+    private static boolean serverTickQuerySaysFrozen(List<String> lines) {
+        for (String line : lines) {
+            if (line != null && line.contains("The game is frozen")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void restoreManualMinecraftServerTickState(
+            MinecraftServerLifecycle lifecycle, boolean wasFrozen) {
+        if (lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return;
+        }
+        try {
+            lifecycle.send(wasFrozen
+                    ? MINECRAFT_SERVER_TICK_FREEZE_COMMAND
+                    : MINECRAFT_SERVER_TICK_UNFREEZE_COMMAND);
+        } catch (IOException | RuntimeException ignored) {
+            // 取消复用时只需尽力恢复 tick；后续命令会报告服务端连接问题。
         }
     }
 
@@ -1782,6 +1992,22 @@ public final class EmacsSession {
     /** 在原来的 M-x 输入中解析 mts / minecraft_test_server 的参数，不打开新的提示。 */
     private void executeMinecraftTestServerCommand(String arguments) {
         String options = arguments == null ? "" : arguments.strip();
+        if (startsWithMinecraftServerCommandFlag(options, "-rs")) {
+            MinecraftServerStartOptions startOptions = parseMinecraftServerStartOptions(
+                    options.substring("-rs".length()), true);
+            if (startOptions != null) {
+                startManualMinecraftServer(startOptions);
+                return;
+            }
+        }
+        if (startsWithMinecraftServerCommandFlag(options, "-s")) {
+            MinecraftServerStartOptions startOptions = parseMinecraftServerStartOptions(
+                    options.substring("-s".length()), false);
+            if (startOptions != null) {
+                startManualMinecraftServer(startOptions);
+                return;
+            }
+        }
         if (options.equals("-u")) {
             refreshMinecraftServerAll();
             return;
@@ -1811,13 +2037,49 @@ public final class EmacsSession {
         showMinecraftTestServerUsage();
     }
 
+    private static boolean startsWithMinecraftServerCommandFlag(String options, String flag) {
+        return options.equals(flag)
+                || (options.startsWith(flag) && options.length() > flag.length()
+                && Character.isWhitespace(options.charAt(flag.length())));
+    }
+
+    /**
+     * 解析 -s/-rs 后可选的 Java 内存参数。两个参数都使用 Java 原生写法，顺序不限：
+     * -Xms&lt;size&gt;、-Xmx&lt;size&gt;；未提供时沿用 JVM 默认值。
+     */
+    private static MinecraftServerStartOptions parseMinecraftServerStartOptions(
+            String raw, boolean resetGeneratedFiles) {
+        String initialMemory = "";
+        String maximumMemory = "";
+        boolean sawInitialMemory = false;
+        boolean sawMaximumMemory = false;
+        if (!raw.isBlank()) {
+            for (String token : raw.strip().split("\\s+")) {
+                if (token.startsWith("-Xms") && token.length() > 4 && !sawInitialMemory) {
+                    initialMemory = token.substring("-Xms".length());
+                    sawInitialMemory = true;
+                } else if (token.startsWith("-Xmx") && token.length() > 4 && !sawMaximumMemory) {
+                    maximumMemory = token.substring("-Xmx".length());
+                    sawMaximumMemory = true;
+                } else {
+                    return null;
+                }
+            }
+        }
+        try {
+            return new MinecraftServerStartOptions(resetGeneratedFiles, initialMemory, maximumMemory);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
     private static boolean isMinecraftTestServerCommand(String name) {
         return "mts".equals(name) || "minecraft_test_server".equals(name);
     }
 
     private void showMinecraftTestServerUsage() {
         message = EditorLocalization.t(
-                "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard) | mts -j \"<player>\" (join_client)");
+                "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard) | mts -j \"<player>\" (join_client) | mts -s [-Xms<size> -Xmx<size>] (start_server) | mts -rs [-Xms<size> -Xmx<size>] (reset_start_server)");
     }
 
     private static String parseMinecraftClientPlayerName(String raw) {
@@ -2043,16 +2305,30 @@ public final class EmacsSession {
 
     private boolean canUseMinecraftServerCommand() {
         MinecraftServerLifecycle lifecycle = serverLifecycle;
-        return debugMode && debugSessionActive() && lifecycle != null
-                && lifecycle.status() == MinecraftServerStatus.RUNNING;
+        if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return false;
+        }
+        if (debugMode && debugSessionActive()) {
+            return true;
+        }
+        synchronized (minecraftServerStateLock) {
+            return minecraftServerOwner == MinecraftServerOwner.MANUAL;
+        }
     }
 
     private String minecraftServerCommandUnavailableMessage() {
-        if (!debugMode) {
-            return EditorLocalization.t("Minecraft server commands are only available in debug mode");
+        boolean manualServer;
+        synchronized (minecraftServerStateLock) {
+            manualServer = minecraftServerOwner == MinecraftServerOwner.MANUAL;
         }
-        if (!debugSessionActive()) {
-            return EditorLocalization.t("Start a debug run before using Minecraft server commands");
+        if (!manualServer) {
+            if (!debugMode) {
+                return EditorLocalization.t(
+                        "Start a debug run or start a manual Minecraft server with mts -s before using Minecraft server commands");
+            }
+            if (!debugSessionActive()) {
+                return EditorLocalization.t("Start a debug run before using Minecraft server commands");
+            }
         }
         MinecraftServerLifecycle lifecycle = serverLifecycle;
         if (lifecycle == null || lifecycle.status() == MinecraftServerStatus.STOPPED) {
@@ -2346,31 +2622,115 @@ public final class EmacsSession {
         message = text;
     }
 
-    /** 返回需要追加到 echo area 的错误；成功时返回空串。 */
-    private String stopMinecraftServerForDebug() {
+    /**
+     * 结束一次调试/普通模拟的服务器使用：自动启动的服务端仍按原行为停止并清理；
+     * 手动服务端只恢复 tick 并保留进程和运行生成的数据。
+     *
+     * @return 需要追加到 echo area 的错误；成功时返回空串
+     */
+    private String releaseMinecraftServerAfterSimulation() {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        MinecraftServerOwner owner;
+        boolean restoreManualTick;
+        boolean manualFrozenBeforeUse;
+        synchronized (minecraftServerStateLock) {
+            minecraftServerUseGeneration++;
+            owner = minecraftServerOwner;
+            restoreManualTick = owner == MinecraftServerOwner.MANUAL && manualServerFrozenForUse;
+            manualFrozenBeforeUse = manualServerFrozenBeforeUse;
+            manualServerFrozenForUse = false;
+            manualServerFrozenBeforeUse = false;
+        }
+        closeAllMinecraftClients();
+        clearMinecraftPlayerEvents();
+        if (lifecycle == null) {
+            return "";
+        }
+        if (owner == MinecraftServerOwner.AUTOMATIC) {
+            String stopError = stopMinecraftServerProcess(lifecycle);
+            if (!stopError.isEmpty()) {
+                return stopError;
+            }
+            synchronized (minecraftServerStateLock) {
+                if (minecraftServerOwner == MinecraftServerOwner.AUTOMATIC
+                        && serverLifecycle == lifecycle) {
+                    minecraftServerOwner = MinecraftServerOwner.NONE;
+                }
+            }
+            try {
+                lifecycle.cleanupGeneratedFiles();
+                return "";
+            } catch (IOException | RuntimeException exception) {
+                return EditorLocalization.t("Minecraft server file cleanup failed: %s",
+                        localizedServerDetail(exception));
+            }
+        }
+        if (owner == MinecraftServerOwner.MANUAL) {
+            if (restoreManualTick && lifecycle.status() == MinecraftServerStatus.RUNNING) {
+                try {
+                    lifecycle.send(manualFrozenBeforeUse
+                            ? MINECRAFT_SERVER_TICK_FREEZE_COMMAND
+                            : MINECRAFT_SERVER_TICK_UNFREEZE_COMMAND);
+                } catch (IOException | RuntimeException exception) {
+                    if (lifecycle.status() != MinecraftServerStatus.STOPPED) {
+                        return EditorLocalization.t(
+                                "Minecraft server failed to restore tick state after simulation: %s",
+                                localizedServerDetail(exception));
+                    }
+                }
+            }
+            synchronized (minecraftServerStateLock) {
+                if (lifecycle.status() == MinecraftServerStatus.STOPPED
+                        && minecraftServerOwner == MinecraftServerOwner.MANUAL
+                        && serverLifecycle == lifecycle) {
+                    minecraftServerOwner = MinecraftServerOwner.NONE;
+                }
+            }
+        }
+        return "";
+    }
+
+    /** 停止服务端进程但不清理运行文件；用于退出时关闭手动服务端。 */
+    private String stopMinecraftServerProcess(MinecraftServerLifecycle lifecycle) {
+        try {
+            lifecycle.stop();
+            return "";
+        } catch (IOException | RuntimeException exception) {
+            return EditorLocalization.t("Minecraft server failed to stop: %s",
+                    localizedServerDetail(exception));
+        }
+    }
+
+    /** 应用退出时关闭仍有进程存活的服务端；手动服务端不清理世界等运行生成文件。 */
+    private void stopMinecraftServerForExit() {
         closeAllMinecraftClients();
         clearMinecraftPlayerEvents();
         MinecraftServerLifecycle lifecycle = serverLifecycle;
         if (lifecycle == null) {
-            return "";
+            return;
         }
-        String stopError = null;
-        try {
-            lifecycle.stop();
-        } catch (IOException | RuntimeException exception) {
-            stopError = EditorLocalization.t("Minecraft server failed to stop: %s",
-                    localizedServerDetail(exception));
+        MinecraftServerOwner owner;
+        synchronized (minecraftServerStateLock) {
+            minecraftServerUseGeneration++;
+            owner = minecraftServerOwner;
+            manualServerFrozenForUse = false;
+            manualServerFrozenBeforeUse = false;
         }
-        clearMinecraftPlayerEvents();
-        if (stopError != null) {
-            return stopError;
+        if (lifecycle.status() != MinecraftServerStatus.STOPPED
+                && stopMinecraftServerProcess(lifecycle).isEmpty()
+                && owner == MinecraftServerOwner.AUTOMATIC) {
+            try {
+                lifecycle.cleanupGeneratedFiles();
+            } catch (IOException | RuntimeException ignored) {
+                // 退出流程不再向用户报告清理错误。
+            }
         }
-        try {
-            lifecycle.cleanupGeneratedFiles();
-            return "";
-        } catch (IOException | RuntimeException exception) {
-            return EditorLocalization.t("Minecraft server file cleanup failed: %s",
-                    localizedServerDetail(exception));
+        if (lifecycle.status() == MinecraftServerStatus.STOPPED) {
+            synchronized (minecraftServerStateLock) {
+                if (serverLifecycle == lifecycle) {
+                    minecraftServerOwner = MinecraftServerOwner.NONE;
+                }
+            }
         }
     }
 
@@ -2435,11 +2795,21 @@ public final class EmacsSession {
             Path mainFile = serverSimulationMainFile;
             serverSimulationPhase = ServerSimulationPhase.IDLE;
             serverSimulationMainFile = null;
-            String cleanupError = stopMinecraftServerForDebug();
+            String cleanupError = releaseMinecraftServerAfterSimulation();
             String reason = appendServerError(EditorLocalization.t(
                     "Minecraft server stopped before the simulation started"), cleanupError);
                 runSimulationLocally(mainFile, EditorLocalization.t(
                         "Minecraft server unavailable; simulated locally: %s", reason));
+        }
+        if (lifecycle != null && lifecycle.status() == MinecraftServerStatus.STOPPED) {
+            synchronized (minecraftServerStateLock) {
+                if (minecraftServerOwner == MinecraftServerOwner.MANUAL
+                        && serverLifecycle == lifecycle) {
+                    minecraftServerOwner = MinecraftServerOwner.NONE;
+                    manualServerFrozenForUse = false;
+                    manualServerFrozenBeforeUse = false;
+                }
+            }
         }
     }
 
@@ -2457,6 +2827,7 @@ public final class EmacsSession {
         serverSimulationMainFile = null;
         serverSimulationOutcomes.clear();
         terminateActiveDebugSession(false);
+        stopMinecraftServerForExit();
         closeAllMinecraftClients();
         clearMinecraftPlayerEvents();
         if (minecraftServerCommandExecutor != null) {
@@ -3177,7 +3548,7 @@ public final class EmacsSession {
         } catch (IOException | RuntimeException exception) {
             serverSimulationPhase = ServerSimulationPhase.IDLE;
             serverSimulationMainFile = null;
-            String cleanupError = stopMinecraftServerForDebug();
+            String cleanupError = releaseMinecraftServerAfterSimulation();
             String reason = appendServerError(detailOf(exception), cleanupError);
             runSimulationLocally(mainFile, EditorLocalization.t(
                     "Minecraft server unavailable; simulated locally: %s", reason));
@@ -3213,7 +3584,7 @@ public final class EmacsSession {
         Path mainFile = serverSimulationMainFile;
         serverSimulationPhase = ServerSimulationPhase.IDLE;
         serverSimulationMainFile = null;
-        String cleanupError = stopMinecraftServerForDebug();
+        String cleanupError = releaseMinecraftServerAfterSimulation();
         if (outcome.result() == null) {
             String reason = appendServerError(outcome.error(), cleanupError);
             runSimulationLocally(mainFile, EditorLocalization.t(
@@ -3354,7 +3725,7 @@ public final class EmacsSession {
                 debugSession.close();
                 debugSession = null;
             }
-            String serverError = stopMinecraftServerForDebug();
+            String serverError = releaseMinecraftServerAfterSimulation();
             debugEvents.clear();
             debugBreakpointIds.clear();
             clearDebugHighlight();
@@ -3984,7 +4355,7 @@ public final class EmacsSession {
     }
 
     private void handleDebugTerminated(TerminationInfo info) {
-        String serverError = stopMinecraftServerForDebug();
+        String serverError = releaseMinecraftServerAfterSimulation();
         debugExecutedCommands = info.executedCommands();
         debugFailedCommands = info.failedCommands();
         if (info.cancelled()) {
@@ -4042,7 +4413,7 @@ public final class EmacsSession {
             debugOriginBuffer = null;
             debugPackRoot = null;
         }
-        String serverError = stopMinecraftServerForDebug();
+        String serverError = releaseMinecraftServerAfterSimulation();
         if (forExit && hadDebugSession && outputWindow != null && outputBuffer != null) {
             debugPhase = "cancelled";
             addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消")

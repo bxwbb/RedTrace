@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class MinecraftServerCommandUiTest {
     private static final String USAGE =
-            "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard) | mts -j \"<player>\" (join_client)";
+            "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard) | mts -j \"<player>\" (join_client) | mts -s [-Xms<size> -Xmx<size>] (start_server) | mts -rs [-Xms<size> -Xmx<size>] (reset_start_server)";
     private static final String ENTITY_QUERY = "execute as @e run data get entity @s";
     private static final String PLAYER_UUID_QUERY = "execute as @a run data get entity @s UUID";
     private static final String PLAYER_ENTITY = """
@@ -685,6 +685,121 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void debugRunReusesManualServerAndLeavesItRunning() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("reuse-debug.mcfunction", "say debug on manual server\n"), server);
+
+        invokeExtendedCommand("mts -s");
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.message().startsWith("Debug simulation finished"));
+
+        assertEquals(1, server.startCalls);
+        assertEquals(0, server.stopCalls);
+        assertEquals(0, server.cleanupCalls);
+        assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertTrue(server.chatExecutedCommands.contains("/tick freeze"),
+                server.chatExecutedCommands.toString());
+        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+        assertNull(session.debugSession());
+    }
+
+    @Test
+    void reusedManualServerRestoresPreviousFrozenTickState() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put("tick query",
+                List.of("The game is frozen"));
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("reuse-debug-frozen.mcfunction", "say debug\n"), server);
+
+        invokeExtendedCommand("mts -s");
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.message().startsWith("Debug simulation finished"));
+
+        assertTrue(server.executedCommands.contains("tick query"),
+                server.executedCommands.toString());
+        assertTrue(server.sentCommands.contains("tick freeze"),
+                server.sentCommands.toString());
+        assertFalse(server.sentCommands.contains("tick unfreeze"),
+                "模拟前已冻结的手动服务端应在结束后保持冻结：" + server.sentCommands);
+        assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertEquals(0, server.stopCalls);
+    }
+
+    @Test
+    void normalRunReusesManualServerAndLeavesItRunning() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("reuse-normal.mcfunction", "say normal on manual server\n"), server);
+
+        invokeExtendedCommand("mts -s");
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.message().startsWith("Simulation finished"));
+
+        assertEquals(1, server.startCalls);
+        assertEquals(0, server.stopCalls);
+        assertEquals(0, server.cleanupCalls);
+        assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertTrue(server.chatExecutedCommands.contains("/tick freeze"),
+                server.chatExecutedCommands.toString());
+        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+        assertFalse(session.isDebugMode());
+    }
+
+    @Test
+    void cancellingDebugReleasesManualServerWithoutStoppingIt() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("reuse-debug-cancel.mcfunction", "say first\nsay second\n"), server);
+
+        invokeExtendedCommand("mts -s");
+        startDebugAndPauseAtFirstBreakpoint();
+        press(session, 'c', 'q');
+
+        assertEquals(1, server.startCalls);
+        assertEquals(0, server.stopCalls);
+        assertEquals(0, server.cleanupCalls);
+        assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+        assertFalse(session.isDebugMode());
+        assertNull(session.debugSession());
+    }
+
+    @Test
+    void debugRunWaitsForStartingManualServerAndReusesIt() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("reuse-debug-starting.mcfunction", "say starting\n"), server);
+
+        invokeExtendedCommand("mts -s");
+        assertEquals(MinecraftServerStatus.STARTING, server.status());
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        assertEquals(1, server.startCalls);
+        server.ready();
+        pumpUntil(() -> session.message().startsWith("Debug simulation finished"));
+
+        assertEquals(1, server.startCalls);
+        assertEquals(0, server.stopCalls);
+        assertEquals(0, server.cleanupCalls);
+        assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertTrue(server.chatExecutedCommands.contains("/tick freeze"),
+                server.chatExecutedCommands.toString());
+        assertTrue(server.sentCommands.contains("tick unfreeze"), server.sentCommands.toString());
+    }
+
+    @Test
     void normalRunUsesServerMirrorWithoutDebugModeAndStopsServer() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         server.readyOnStart = true;
@@ -810,6 +925,11 @@ class MinecraftServerCommandUiTest {
                 "mts -j \"\"",
                 "mts -j \"bad name\"",
                 "mts -j \"BXWBB\" extra",
+                "mts -s -Xms",
+                "mts -s -Xmx2G -Xmx3G",
+                "mts -s -Xms 512M",
+                "mts -rs --min",
+                "mts -s -Xmx2G extra",
                 "mts -x");
         for (String invocation : invalidInvocations) {
             invokeExtendedCommand(invocation);
@@ -822,20 +942,145 @@ class MinecraftServerCommandUiTest {
     }
 
     @Test
+    void manualStartUsesJvmMemoryOptionsAndAllowsCommandsOutsideDebug() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        String pigUuid = "00000005-0000-0006-0000-000700000008";
+        String listQuery = "scoreboard players list " + pigUuid;
+        session = session(write("manual-commands.mcfunction", "say first\n"), server);
+
+        invokeExtendedCommand("mts -s -Xmx2G -Xms512M");
+        assertEquals(1, server.startCalls);
+        assertFalse(server.startedOptions.resetGeneratedFiles());
+        assertEquals("512M", server.startedOptions.initialMemory());
+        assertEquals("2G", server.startedOptions.maximumMemory());
+        assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertEquals("Manual Minecraft server started", session.message());
+        assertFalse(session.isDebugMode());
+        assertNull(session.debugSession());
+
+        server.executeOutputLines = List.of("manual command ok");
+        invokeExtendedCommand("mts -c \"list\"");
+        pumpUntil(() -> session.message().equals("manual command ok"));
+
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        server.executeOutputLinesByCommand.put(listQuery,
+                List.of(pigUuid + " has 1 score(s):", "[break_spawner]: 42"));
+        GameContext context = GameContext.blank();
+        context.scoreboard().addObjective("break_spawner", "minecraft.mined:minecraft.spawner");
+        session.loadGameContext(context);
+        invokeExtendedCommand("mts -ue");
+        pumpUntil(() -> session.message()
+                .equals("Refreshed 1 Minecraft entities (including players)"));
+        invokeExtendedCommand("mts -us");
+        pumpUntil(() -> session.message().startsWith("Refreshed Minecraft server scoreboard:"));
+        assertEquals(Integer.valueOf(42),
+                session.gameContextSnapshot().scoreboard().get(pigUuid, "break_spawner"));
+        invokeExtendedCommand("mts -u");
+        pumpUntil(() -> session.message().startsWith("Refreshed all Minecraft server state:"));
+
+        List<String> names = new java.util.concurrent.CopyOnWriteArrayList<>();
+        session.setMinecraftClientLauncher((name, settings, language) -> {
+            names.add(name);
+            return new MinecraftClientLaunch(name, 4242L, "127.0.0.1:25565",
+                    tempDir.resolve("manual-client.log"));
+        });
+        invokeExtendedCommand("mts -j \"BXWBB\"");
+        pumpUntil(() -> names.equals(List.of("BXWBB")));
+        assertTrue(server.executedCommands.contains("list"));
+        assertTrue(server.executedCommands.contains(ENTITY_QUERY));
+        assertTrue(server.chatExecutedCommands.contains(listQuery));
+        assertEquals(MinecraftServerStatus.RUNNING, server.status());
+        assertEquals(1, server.startCalls);
+    }
+
+    @Test
+    void manualStartFailureReportsErrorWithoutCleaningGeneratedFiles() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.startError = "server offline";
+        session = session(write("manual-start-failure.mcfunction", "say first\n"), server);
+
+        invokeExtendedCommand("mts -s");
+
+        assertEquals("Minecraft server failed to start: server offline", session.message());
+        assertEquals(1, server.startCalls);
+        assertEquals(0, server.stopCalls);
+        assertEquals(0, server.cleanupCalls);
+        assertEquals(MinecraftServerStatus.STOPPED, server.status());
+    }
+
+    @Test
+    void resetManualStartRequestsCleanupAndOnlyOneServerMayRun() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("manual-reset.mcfunction", "say first\n"), server);
+
+        invokeExtendedCommand("mts -rs -Xms256M -Xmx1G");
+        assertTrue(server.startedOptions.resetGeneratedFiles());
+        assertEquals("256M", server.startedOptions.initialMemory());
+        assertEquals("1G", server.startedOptions.maximumMemory());
+        assertEquals(1, server.startCalls);
+
+        invokeExtendedCommand("mts -s");
+        assertEquals("Minecraft server is already running", session.message());
+        invokeExtendedCommand("mts -rs -Xmx512M");
+        assertEquals("Minecraft server is already running", session.message());
+        assertEquals(1, server.startCalls);
+        assertEquals("256M", server.startedOptions.initialMemory());
+        assertEquals("1G", server.startedOptions.maximumMemory());
+    }
+
+    @Test
+    void manualStartIsRejectedWhileDebugRunIsActive() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("manual-during-debug.mcfunction", "say first\n"), server);
+        startDebugAndPauseAtFirstBreakpoint();
+
+        invokeExtendedCommand("mts -s");
+        assertEquals(
+                "Stop the active debug or simulation run before starting a manual Minecraft server",
+                session.message());
+        assertEquals(1, server.startCalls);
+        assertNotNull(session.debugSession());
+    }
+
+    @Test
+    void sessionCloseStopsManualServerWithoutCleaningGeneratedFiles() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        session = session(write("manual-close.mcfunction", "say first\n"), server);
+        invokeExtendedCommand("mts -s");
+
+        session.close();
+
+        assertEquals(1, server.stopCalls);
+        assertEquals(0, server.cleanupCalls);
+        assertEquals(MinecraftServerStatus.STOPPED, server.status());
+        assertFalse(session.isDebugMode());
+    }
+
+    @Test
     void validArgumentsRequireDebugModeActiveRunAndReadyServer() throws Exception {
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
         session = session(write("requirements.mcfunction", "say first\nsay second\n"), server);
 
         invokeExtendedCommand("mts -c \"tick freeze\"");
-        assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        assertEquals("Start a debug run or start a manual Minecraft server with mts -s before using Minecraft server commands",
+                session.message());
         invokeExtendedCommand("mts -u");
-        assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        assertEquals("Start a debug run or start a manual Minecraft server with mts -s before using Minecraft server commands",
+                session.message());
         invokeExtendedCommand("mts -ue");
-        assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        assertEquals("Start a debug run or start a manual Minecraft server with mts -s before using Minecraft server commands",
+                session.message());
         invokeExtendedCommand("mts -us");
-        assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        assertEquals("Start a debug run or start a manual Minecraft server with mts -s before using Minecraft server commands",
+                session.message());
         invokeExtendedCommand("mts -j \"BXWBB\"");
-        assertEquals("Minecraft server commands are only available in debug mode", session.message());
+        assertEquals("Start a debug run or start a manual Minecraft server with mts -s before using Minecraft server commands",
+                session.message());
         assertTrue(server.executedCommands.isEmpty());
         assertEquals(EmacsSession.InputMode.NORMAL, session.mode());
 

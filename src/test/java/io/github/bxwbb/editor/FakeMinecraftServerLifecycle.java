@@ -4,6 +4,7 @@ import io.github.bxwbb.server.MinecraftServerLifecycle;
 import io.github.bxwbb.server.MinecraftServerCommandConsole;
 import io.github.bxwbb.server.MinecraftServerCommandOutput;
 import io.github.bxwbb.server.MinecraftServerSettings;
+import io.github.bxwbb.server.MinecraftServerStartOptions;
 import io.github.bxwbb.server.MinecraftServerStatus;
 
 import java.io.IOException;
@@ -34,6 +35,7 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     String cleanupError = "";
     Path startedDirectory;
     MinecraftServerSettings startedSettings;
+    MinecraftServerStartOptions startedOptions = MinecraftServerStartOptions.defaults();
     List<String> readyCommands = List.of();
     List<String> readyOutputLines = List.of();
     final List<String> sentCommands = new CopyOnWriteArrayList<>();
@@ -53,9 +55,16 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
 
     @Override
     public void start(Path applicationDir, MinecraftServerSettings settings) throws IOException {
+        start(applicationDir, settings, MinecraftServerStartOptions.defaults());
+    }
+
+    @Override
+    public void start(Path applicationDir, MinecraftServerSettings settings,
+                      MinecraftServerStartOptions options) throws IOException {
         startCalls++;
         startedDirectory = applicationDir;
         startedSettings = settings;
+        startedOptions = options;
         if (!startError.isEmpty()) {
             throw new IOException(startError);
         }
