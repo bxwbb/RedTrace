@@ -192,6 +192,16 @@ class McFunctionHighlighterTest {
         assertStyle(styles, line, "\"text\"", 0, McFunctionHighlighter.COMMAND);
         assertStyle(styles, line, "\"❤ Health\"", 0, McFunctionHighlighter.STRING);
         assertStyle(styles, line, "\"#FF0000\"", 0, McFunctionHighlighter.STRING);
+
+        String nested = "execute if entity @a run scoreboard objectives add vmr.run "
+                + "minecraft.mined:minecraft.oak_log";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "objectives", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "add", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(nestedStyles, nested, "minecraft.mined:minecraft.oak_log", 0,
+                McFunctionHighlighter.CRITERIA);
     }
 
     @Test
@@ -204,6 +214,13 @@ class McFunctionHighlighterTest {
         assertStyle(styles, line, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
         assertEquals(McFunctionHighlighter.OBJECTIVE, styles[line.indexOf("run")],
                 "objective 名中的 run 不应被当作 execute 子命令");
+
+        String nested = "execute run scoreboard objectives remove vmr.run";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "objectives", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "remove", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "vmr.run", 0, McFunctionHighlighter.OBJECTIVE);
     }
 
     @Test
@@ -241,6 +258,25 @@ class McFunctionHighlighterTest {
         assertStyle(removeStyles, remove, "Alex", 0, McFunctionHighlighter.OBJECTIVE);
         assertStyle(removeStyles, remove, "points", 0, McFunctionHighlighter.OBJECTIVE);
         assertStyle(removeStyles, remove, "2", 0, McFunctionHighlighter.NUMBER);
+
+        String nested = "execute if predicate luisb1202:random2 run scoreboard players add "
+                + "@s[tag=afijo_aplastante] q_aplastante 3";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "execute", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "if", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "predicate", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "luisb1202:random2", 0,
+                McFunctionHighlighter.FUNCTION_NAME);
+        assertStyle(nestedStyles, nested, "run", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "scoreboard", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "players", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "add", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(nestedStyles, nested, "tag", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(nestedStyles, nested, "afijo_aplastante", 0,
+                McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(nestedStyles, nested, "q_aplastante", 0, McFunctionHighlighter.OBJECTIVE);
+        assertStyle(nestedStyles, nested, "3", 0, McFunctionHighlighter.NUMBER);
     }
 
     private static void assertStyle(int[] styles, String line, String token, int fromIndex, int expected) {

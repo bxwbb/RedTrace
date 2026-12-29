@@ -770,7 +770,7 @@ scoreboard players set <targets> <objective> <score>
 - `<objective>`：已存在的记分项名称，支持 `vmr.run` 这类带点名称
 - `<score>`：32 位整数（`-2147483648..2147483647`）；越界、非整数或目标记分项不存在会产生命令错误
 - 命令成功返回 1；选择器选中多个实体时仍然只返回 1，不给选中实体返回数量
-- 语法高亮：`scoreboard` 命令蓝、`players`/`set`/`add`/`remove` 关键字紫，`<targets>`（选择器变量青绿、参数键淡紫、参数值柔和绿；名字面量为亮天蓝）、`<objective>` 亮天蓝、`<score>` 桃色
+- 语法高亮：`scoreboard` 命令蓝、`players`/`set`/`add`/`remove` 关键字紫，`<targets>`（选择器变量青绿、参数键淡紫、参数值柔和绿；名字面量为亮天蓝）、`<objective>` 亮天蓝、`<score>` 桃色；同样的配色也适用于 `execute ... run`（以及 `return run`）后的该命令，而不只识别行首的 `scoreboard`
 - 单数 `<target>` 命令（当前实现中的 `get` 与 `operation` 持有者参数）仍只接受 1 个分数持有者；在这些位置 `*` 无效并报错，多个实体命中也会报错
 
 ### `scoreboard players add`
@@ -1036,6 +1036,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复 `execute ... run` 之后的 `scoreboard` 专属高亮：`scoreboard players set/add/remove` 的目标选择器、记分项名和分数，以及 `scoreboard objectives add/remove` 的记分项、准则和显示名继续按对应颜色显示，不再只识别行首命令。新增用户给出的 `execute if predicate luisb1202:random2 run scoreboard players add @s[tag=afijo_aplastante] q_aplastante 3` 高亮回归测试，并覆盖 `run` 后的 `objectives add` / `remove`。
 - 实现 `data modify block/entity`：`data modify block <pos> <path> ...` 读取并写回引用方块的方块实体 NBT（缺失时从调试服务端回读，修改后清除方块谓词缓存），`data modify entity <target> <path> ...` 支持选择器、UUID、离线玩家名与 `CustomName`/`name`，要求恰好一个实体且保留已有 `UUID` 和实体类型 `id`；两者复用 `storage` 的 `set/merge/append/prepend/insert/compute` 与数据源语义，结果返回修改的目标数量。修复 `data modify entity` 的 NBT 路径键（例如 `DeathLootTable`）未被高亮的问题，并补充 `data modify block/entity` 的坐标、目标与路径高亮。新增用户原命令高亮和方块/实体/存储修改回归测试。
 - 实现 `data merge (block|entity|storage)` 三种目标：`data merge block <pos> <nbt>` 合并引用方块的方块实体 NBT（缺失时从调试服务端回读并缓存，合并后清除过期的方块谓词缓存），`data merge entity <target> <nbt>` 支持选择器/UUID/离线玩家名/CustomName 且必须恰好选中一个实体，并不改写已有 `UUID`/实体类型 `id`；`data merge storage` 保持原有递归合并。三类目标成功均返回 1。补充 `data merge block/entity` 的坐标、目标选择和 SNBT 语法高亮；`data merge storage` 的前后差异继续通过调试摘要展示（并加入回归测试）。新增方块/实体/存储合并、服务端回退缓存、错误输入和 storage 调试差异测试。
 - 完善 `scoreboard players add`/`remove`：`add` 对没有分数的持有者按 0 起算并把结果限制在 32 位范围内；负数参数现在按 Java 版规则作为命令错误拒绝，不再被当作反向加减，且不会创建/修改分数。`add`/`remove` 也加入与 `set` 相同的目标、记分项和分数高亮。新增缺失分数、零值、正数增加、上限截断和负数拒绝回归测试。

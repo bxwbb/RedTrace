@@ -208,6 +208,15 @@ final class McFunctionHighlighter {
                     index = highlightSummonArguments(line, styles, index);
                     continue;
                 }
+                if (atCommandStart && word.equals("scoreboard")
+                        && (highlightScoreboardObjectiveAdd(line, styles, start)
+                        || highlightScoreboardObjectiveRemove(line, styles, start)
+                        || highlightScoreboardPlayersModify(line, styles, start))) {
+                    index = length;
+                    atCommandStart = false;
+                    firstCommand = false;
+                    continue;
+                }
                 if (atCommandStart && COMMANDS.contains(word)) {
                     boolean first = firstCommand;
                     firstCommand = false;
@@ -990,7 +999,11 @@ final class McFunctionHighlighter {
 
     /** `scoreboard objectives add <objective> <criteria> [<displayName>]` 使用专属着色。 */
     private static boolean highlightScoreboardObjectiveAdd(String line, int[] styles) {
-        int index = skipSpaces(line, 0);
+        return highlightScoreboardObjectiveAdd(line, styles, skipSpaces(line, 0));
+    }
+
+    private static boolean highlightScoreboardObjectiveAdd(String line, int[] styles, int startIndex) {
+        int index = startIndex;
         int start = index;
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
         if (!line.substring(start, index).equals("scoreboard")) return false;
@@ -1005,7 +1018,7 @@ final class McFunctionHighlighter {
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
         if (!line.substring(start, index).equals("add")) return false;
         int addEnd = index;
-        Arrays.fill(styles, 0, commandEnd, COMMAND);
+        Arrays.fill(styles, startIndex, commandEnd, COMMAND);
         Arrays.fill(styles, skipSpaces(line, commandEnd), objectivesEnd, KEYWORD);
         Arrays.fill(styles, skipSpaces(line, objectivesEnd), addEnd, KEYWORD);
         index = skipSpaces(line, addEnd);
@@ -1028,7 +1041,11 @@ final class McFunctionHighlighter {
 
     /** `scoreboard objectives remove <objective>` 使用与 add 相同的命令、子命令和 objective 配色。 */
     private static boolean highlightScoreboardObjectiveRemove(String line, int[] styles) {
-        int index = skipSpaces(line, 0);
+        return highlightScoreboardObjectiveRemove(line, styles, skipSpaces(line, 0));
+    }
+
+    private static boolean highlightScoreboardObjectiveRemove(String line, int[] styles, int startIndex) {
+        int index = startIndex;
         int start = index;
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
         if (!line.substring(start, index).equals("scoreboard")) return false;
@@ -1043,7 +1060,7 @@ final class McFunctionHighlighter {
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
         if (!line.substring(start, index).equals("remove")) return false;
         int removeEnd = index;
-        Arrays.fill(styles, 0, commandEnd, COMMAND);
+        Arrays.fill(styles, startIndex, commandEnd, COMMAND);
         Arrays.fill(styles, skipSpaces(line, commandEnd), objectivesEnd, KEYWORD);
         Arrays.fill(styles, skipSpaces(line, objectivesEnd), removeEnd, KEYWORD);
         index = skipSpaces(line, removeEnd);
@@ -1061,7 +1078,11 @@ final class McFunctionHighlighter {
 
     /** `scoreboard players set|add|remove <targets> <objective> <score>` 的专属着色。 */
     private static boolean highlightScoreboardPlayersModify(String line, int[] styles) {
-        int index = skipSpaces(line, 0);
+        return highlightScoreboardPlayersModify(line, styles, skipSpaces(line, 0));
+    }
+
+    private static boolean highlightScoreboardPlayersModify(String line, int[] styles, int startIndex) {
+        int index = startIndex;
         int start = index;
         while (index < line.length() && isWordChar(line.charAt(index))) index++;
         if (!line.substring(start, index).equals("scoreboard")) return false;
@@ -1079,7 +1100,7 @@ final class McFunctionHighlighter {
             return false;
         }
         int actionEnd = index;
-        Arrays.fill(styles, 0, commandEnd, COMMAND);
+        Arrays.fill(styles, startIndex, commandEnd, COMMAND);
         Arrays.fill(styles, skipSpaces(line, commandEnd), playersEnd, KEYWORD);
         Arrays.fill(styles, skipSpaces(line, playersEnd), actionEnd, KEYWORD);
         index = skipSpaces(line, actionEnd);
