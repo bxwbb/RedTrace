@@ -861,9 +861,10 @@ scoreboard objectives remove <objective>
   - `compute default` 与 `data modify ... compute (default|block|entity)` 的数值提供器：识别 `score` 提供器及条件谓词中读取计分板的部分（score 提供器的执行求值尚未实现，检测已预留）
   - `scoreboard players get`/`add`/`remove`/`operation`，目标为 `*` 的 `set`/`reset`（读取当前持有者集合），以及 `execute store result/success score *` 和带 `scores` 过滤器的 store 目标选择器；其他目标只检测带 `scores` 过滤器的选择器
   - 目标选择器 `scores=...` 已纳入检测并按其当前分数过滤；外部谓词、`scores` 选择器以及无法直接列出记分项来源的文本/数值提供器等读取按保守策略整批刷新
-- 需要刷新时，先刷新全部实体（`execute as @e run data get entity @s`；若有实体数据缺少 `id`，再执行 `execute as @a run data get entity @s UUID` 补回玩家类型，并按验证后的显示名补回其他可识别的实体类型），再对上下文中每个带 UUID 的实体各执行一次 `scoreboard players list <UUID>`（合并为一批命令一次发送），只写回非 dummy 计分项的分数
-- 服务端返回 `<holder> has N score(s):` 及其后若干 `[objective]: value`（或 `<holder> has no scores to show`）时解析该实体的全部分数；在线玩家的分数头使用玩家名，按批量查询顺序映射回原 UUID。已成功返回的实体中，本次请求的非 dummy 计分项若未出现在列表里，就清除该 UUID 的旧记录；无法识别的反馈保持原值
-- 虚拟持有者（非上下文实体，例如 `Alice`、`#test`）不会自动变化，不查询也不修改
+- 精确刷新计划：`FunctionSimulator` 根据当前已解析命令只收集实际读取的“持有者 + 记分项”组合（`ScoreboardSyncPlan`）。对于显式玩家名/UUID，以及顶层 `scoreboard players get|add|remove|operation @s ...` 解析出的当前执行者，只把这些持有者加入查询；不刷新服务端实体列表，只执行对应持有者的 `scoreboard players list <holder>`（多个持有者合并为一批）并只写回命令涉及的记分项
+- 选择器或 `*` 无法预先确定持有者时，先刷新全部实体（`execute as @e run data get entity @s`；若有实体数据缺少 `id`，再执行 `execute as @a run data get entity @s UUID` 补回玩家类型，并按验证后的显示名补回其他可识别的实体类型），再只查询命令涉及的记分项；`execute` 分支内部的 `@s` 也按该分支可能的持有者回退到所有实体持有者，但仍只查相关记分项。`tellraw`/`title` 的 score 文本组件、外部谓词、数值 provider 等无法从命令拆出具体记分项的读取仍保守回退到整表刷新
+- 服务端返回 `<holder> has N score(s):` 及其后若干 `[objective]: value`（或 `<holder> has no scores to show`）时解析分数；在线玩家的分数头使用玩家名，按批量查询顺序映射回原 UUID。只把本次命令请求的记分项写回本地；已成功返回的持有者中，请求的记分项若未出现在列表里就清除旧记录，请求之外的记分项不读取也不修改；无法识别的反馈保持原值
+- 直接以名字读取的虚拟/离线持有者（例如 `Alice`、`#test`）会按需查询并写回对应分数；只有选择器/`*` 路径仍只覆盖当前实体 UUID 持有者，不会自动更新未涉及的虚拟持有者
 - 新增 `mts -us`（`minecraft_test_server -us` 等价）手动执行同一读取流程；后台读取完成后在 UI 线程统一写入实体和分数，当时只同步非 dummy 计分项；`-us` 现已改为同步全部计分项（见“未发布”）
 - 扩展方式：新增会读取计分板的命令时实现 `ScoreboardReadDetector.Rule` 并调用 `ScoreboardReadDetector.register(...)`；选择器、谓词、数值提供器和文本组件分别在 `TargetSelector.usesScoreboard`、`PredicateEvaluator.usesScoreboard`、`NumericProviderEvaluator.usesScoreboard`、`TextComponentEvaluator.usesScoreboard` 中登记
 - 查询超时或通信失败会把当前命令标记为同步错误；没有同步服务端通道（本地模拟）时不受影响
@@ -1171,6 +1172,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 优化服务端计分板按需同步：新增 `ScoreboardSyncPlan`，由 `FunctionSimulator` 从当前已解析命令提取实际读取的“持有者 + 记分项”组合。显式玩家名/UUID 或顶层 `@s` 只查询对应持有者的相关记分项，不再刷新全部实体；选择器/`*` 或 `execute` 分支内 `@s` 只回退到相关记分项的全部实体持有者；文本组件、外部谓词和数值 provider 等无法拆分的读取继续整表回退。服务端返回分数时只写回请求的记分项，并只清除请求项的旧记录。更新调试/普通服务端按需同步测试及 `M-x run` 定向查询回归测试。
 - 改进客户端下载与真实服务端按需准备流程：`mts -j` 首次准备 Minecraft 客户端时，echo area 实时显示版本元数据解析、文件检查、下载百分比、已下载/总 MB、已完成/总文件数以及启动阶段；下载与启动完成后不再让进度覆盖最终结果。手动 `mts -s/-rs` 或调试启动遇到真实服务端未安装或未同意 EULA 时，不再只提示进入设置页，而是直接询问是否接受 EULA：同意后缺少 `server.jar` 时自动下载并在完成后自动继续原操作；已有服务端只补写 `eula.txt` 后继续；EULA 已同意时直接下载；拒绝 EULA、下载失败或 Java 不可用则取消操作并报告原因。新增进度回调/客户端进度 UI、EULA 确认/拒绝、自动下载续接、已有 EULA 直接下载和调试启动预检的回归测试。
 - 新增普通模式持续数据包运行命令 `M-x run`：从当前已保存 `.mcfunction` 推断数据包根，启动时执行一次 `#minecraft:load`，随后约每 50ms（20 tick/秒）执行 `#minecraft:tick`、内部 `gameTicks` 加一刻并向可用服务端发送 `tick step 1`；`C-c C-q` 停止。`*RedTrace Output*` 报告持续刷新 `Status`、`Time`（`时:分:秒#刻`，20 tick = 1 秒并正常进位）、`Ticks`、`Commands`、`Failed`，输出时间戳同步使用推进后的时钟；保留最近 2000 行输出。沿用普通服务端所有权：自动服务端在停止后停止并清理，手动服务端复用并保持冻结；没有服务端或启动失败时回退本地运行且不发送 `tick step`。缺少 `#minecraft:load` / `#minecraft:tick` 标签时按空列表处理；运行期间拒绝编辑、其他模拟、调试、手动 `mts` 和上下文加载/保存。新增 `FunctionSimulator.runFunctionTag`、`MinecraftContext.advanceGameTicks`、入口标签解析以及本地持续 tick、时钟/时间戳、自动/手动服务端、停止清理和启动失败回退的回归测试。
 - 补齐 `gamerule` 的编辑期严格诊断：复用运行时的 58 条规则表，按大小写敏感方式检查规则名、布尔值、32 位整数范围以及 `execute ... run gamerule`、`return run gamerule` 等嵌套形式。`gamerule keepInventory true` 现在会在运行前直接显示“参数错误”卡片、精确列号和 `是否想输入 "keep_inventory"？`；同一行的静态参数诊断不会再被泛化的运行期错误覆盖。新增未知规则、驼峰/大小写修正建议、错误值类型/范围、嵌套命令和运行前后卡片回归测试。

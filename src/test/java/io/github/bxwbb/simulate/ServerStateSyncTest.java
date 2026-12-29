@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -114,5 +115,59 @@ class ServerStateSyncTest {
                 events.toString());
         assertEquals(0, simulator.getFailedCommandCount());
         assertEquals(3, context.scoreboard().get("Alice", "q_aplastante"));
+    }
+
+    @Test
+    void scoreboardSyncPlanContainsOnlyTheScoresReadByTheCommand() throws IOException {
+        Path file = Files.createTempFile(tempDir, "plan-", ".mcfunction");
+        Files.writeString(file, """
+                scoreboard objectives add pts minecraft.mined:minecraft.stone
+                scoreboard objectives add other minecraft.mined:minecraft.stone
+                scoreboard players get Alice pts
+                execute if score Alice pts = Bob other
+                execute if entity @e[scores={pts=1}]
+                scoreboard players add @e other 1
+                execute as @e run scoreboard players get @s other
+                tellraw @a {"score":{"name":"Alice","objective":"pts"}}
+                compute default integer {"type":"score","target":"@s","score":"pts"}
+                """, StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        List<ScoreboardSyncPlan> plans = new ArrayList<>();
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+            }
+
+            @Override
+            public void syncBeforeCommand(MinecraftContext synced) {
+                throw new AssertionError("精确计划不应回退到旧的整表同步入口");
+            }
+
+            @Override
+            public void syncBeforeCommand(MinecraftContext synced, ScoreboardSyncPlan plan) {
+                plans.add(plan);
+            }
+        };
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null,
+                SimulationListener.NOOP, SimulationOptions.defaults(), mirror);
+
+        simulator.run();
+
+        assertEquals(7, plans.size(), plans.toString());
+        assertEquals(Set.of(new ScoreboardSyncPlan.Target("Alice", "pts")), plans.get(0).targets());
+        assertTrue(plans.get(0).allHolderObjectives().isEmpty());
+        assertEquals(Set.of(
+                        new ScoreboardSyncPlan.Target("Alice", "pts"),
+                        new ScoreboardSyncPlan.Target("Bob", "other")),
+                plans.get(1).targets(), "两个分数条件只查询两对显式分数");
+        assertEquals(Set.of("pts"), plans.get(2).allHolderObjectives(),
+                "选择器分数过滤只查询涉及的记分项和所有候选持有者");
+        assertEquals(Set.of("other"), plans.get(3).allHolderObjectives(),
+                "选择器持有者只查询命令涉及的记分项");
+        assertEquals(Set.of("other"), plans.get(4).allHolderObjectives(),
+                "execute 内的 @s 无法预先确定分支持有者，回退到该记分项的所有持有者");
+        assertTrue(plans.get(5).allObjectives(),
+                "文本组件中的 score 仍保留整表回退以保持兼容");
+        assertTrue(plans.get(6).allObjectives(), "无法从文本拆分的 provider 仍回退整表");
     }
 }

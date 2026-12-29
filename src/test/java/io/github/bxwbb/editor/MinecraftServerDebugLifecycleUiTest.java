@@ -252,9 +252,8 @@ class MinecraftServerDebugLifecycleUiTest {
             press(session, 'c', 'r');
             pumpUntil(session, () -> session.debugSession() == null);
 
-            assertEquals(List.of(
-                    entityQuery, playerQuery,
-                    entityQuery, playerQuery), server.executedCommands);
+            assertEquals(List.of(entityQuery, playerQuery), server.executedCommands,
+                    "显式 UUID 的分数读取不应再次查询全部实体");
             assertEquals(List.of(scoreQuery, scoreQuery),
                     server.chatExecutedCommands.stream()
                             .filter(command -> command.startsWith("scoreboard players list "))
@@ -301,9 +300,8 @@ class MinecraftServerDebugLifecycleUiTest {
             press(session, 'c', 'r');
             pumpUntil(session, () -> session.debugSession() == null);
 
-            assertEquals(List.of(
-                    entityQuery, "execute as @a run data get entity @s UUID"),
-                    server.executedCommands);
+            assertEquals(List.of(), server.executedCommands,
+                    "显式 UUID 的分数读取应只查询该持有者的分数，不查询实体列表");
             assertEquals(List.of(scoreQuery),
                     server.chatExecutedCommands.stream()
                             .filter(command -> command.startsWith("scoreboard players list "))

@@ -830,8 +830,9 @@ class MinecraftServerCommandUiTest {
         assertEquals(1, server.cleanupCalls);
         assertFalse(session.isDebugMode());
         assertNull(session.debugSession());
-        assertTrue(server.executedCommands.contains(ENTITY_QUERY),
-                server.executedCommands.toString());
+        assertFalse(server.executedCommands.contains(ENTITY_QUERY),
+                "显式 UUID 的分数读取只查询该持有者，不应再刷新全部实体："
+                        + server.executedCommands);
         assertTrue(server.chatExecutedCommands.contains(scoreQuery),
                 server.chatExecutedCommands.toString());
         assertTrue(server.sentCommands.contains(tellraw), server.sentCommands.toString());

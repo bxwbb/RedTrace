@@ -317,6 +317,17 @@ public final class TargetSelector {
             return variable;
         }
 
+        /** 该选择器的 scores 过滤器会读取的记分项名称（按出现顺序去重）。 */
+        public List<String> scoreboardObjectives() {
+            List<String> objectives = new ArrayList<>();
+            for (ScoreFilter filter : scoreFilters) {
+                if (!objectives.contains(filter.objective())) {
+                    objectives.add(filter.objective());
+                }
+            }
+            return List.copyOf(objectives);
+        }
+
         /** 该选择器最多允许选中的实体数量；记分板等只接受单个持有者的参数用它判断。 */
         public int maxResults() {
             return limit != null ? limit

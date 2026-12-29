@@ -34,6 +34,7 @@ import io.github.bxwbb.simulate.GameRules;
 import io.github.bxwbb.simulate.FunctionLinks;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.Scoreboard;
+import io.github.bxwbb.simulate.ScoreboardSyncPlan;
 import io.github.bxwbb.simulate.CommandInvocationPredictor;
 import io.github.bxwbb.debug.StorageMutation;
 import io.github.bxwbb.debug.TerminationInfo;
@@ -1744,6 +1745,12 @@ public final class EmacsSession {
             }
 
             @Override
+            public void syncBeforeCommand(MinecraftContext context, ScoreboardSyncPlan plan)
+                    throws IOException {
+                syncDebugContextBeforeCommand(context, plan);
+            }
+
+            @Override
             public void syncAtCommandBoundary(MinecraftContext context) throws IOException {
                 syncPlayerJoinUpdateOnSimulationThread(context);
             }
@@ -1870,6 +1877,91 @@ public final class EmacsSession {
         }
         applyServerScoreboardSnapshot(context,
                 fetchServerScoreboardSnapshot(lifecycle, trackedObjectives));
+    }
+
+    /**
+     * 按当前命令的读取计划同步分数：显式持有者只查询该持有者的目标记分项；
+     * 只有选择器/星号需要全持有者时才刷新服务端实体列表，且仍然只查询命令涉及的记分项。
+     */
+    private void syncDebugContextBeforeCommand(MinecraftContext context, ScoreboardSyncPlan plan)
+            throws IOException {
+        if (plan == null || plan.isEmpty()) {
+            return;
+        }
+        if (plan.allObjectives()) {
+            syncDebugContextBeforeCommand(context);
+            return;
+        }
+        Scoreboard board = context.scoreboard();
+        Map<String, Set<String>> requestedByHolder = new LinkedHashMap<>();
+        for (ScoreboardSyncPlan.Target target : plan.targets()) {
+            if (!isTrackedScoreObjective(board, target.objective())) {
+                continue;
+            }
+            requestedByHolder.computeIfAbsent(target.holder(), ignored -> new LinkedHashSet<>())
+                    .add(target.objective());
+        }
+        Set<String> allHolderObjectives = new LinkedHashSet<>();
+        for (String objective : plan.allHolderObjectives()) {
+            if (isTrackedScoreObjective(board, objective)) {
+                allHolderObjectives.add(objective);
+            }
+        }
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null) {
+            throw new IOException(EditorLocalization.t("Minecraft server is not running"));
+        }
+        if (!allHolderObjectives.isEmpty()) {
+            List<NbtCompound> entities = fetchServerEntities(lifecycle);
+            context.entities(entities);
+            for (NbtCompound entity : entities) {
+                UUID uuid = uuidOfEntity(entity);
+                if (uuid != null) {
+                    requestedByHolder.computeIfAbsent(uuid.toString(), ignored -> new LinkedHashSet<>())
+                            .addAll(allHolderObjectives);
+                }
+            }
+        }
+        requestedByHolder.values().removeIf(Set::isEmpty);
+        if (requestedByHolder.isEmpty()) {
+            return;
+        }
+        List<String> holders = new ArrayList<>(requestedByHolder.keySet());
+        Set<String> unionObjectives = new LinkedHashSet<>();
+        for (Set<String> objectives : requestedByHolder.values()) {
+            unionObjectives.addAll(objectives);
+        }
+        List<String> commands = new ArrayList<>(holders.size());
+        for (String holder : holders) {
+            commands.add("scoreboard players list " + holder);
+        }
+        long timeout = Math.max(MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS,
+                5_000L + holders.size() * 10L);
+        MinecraftServerCommandOutput output = lifecycle.executeWithChat(commands, timeout);
+        requireServerSyncCompleted(output);
+        Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
+        Set<String> clearKeys = new HashSet<>();
+        parseScoreboardListFeedback(output.lines(), holders, List.copyOf(unionObjectives),
+                scores, clearKeys);
+        for (Map.Entry<String, Set<String>> entry : requestedByHolder.entrySet()) {
+            String holder = entry.getKey();
+            Map<String, Integer> holderScores = scores.getOrDefault(holder, Map.of());
+            for (String objective : entry.getValue()) {
+                if (!board.hasObjective(objective)) {
+                    continue;
+                }
+                Integer score = holderScores.get(objective);
+                if (score != null) {
+                    board.set(holder, objective, score);
+                } else if (clearKeys.contains(holder + "\u0000" + objective)) {
+                    board.reset(holder, objective);
+                }
+            }
+        }
+    }
+
+    private static boolean isTrackedScoreObjective(Scoreboard board, String objective) {
+        return board.hasObjective(objective) && !"dummy".equals(board.criteria(objective));
     }
 
     private static List<String> trackedScoreObjectives(Scoreboard scoreboard) {

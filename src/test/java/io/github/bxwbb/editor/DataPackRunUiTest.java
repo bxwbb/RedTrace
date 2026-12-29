@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -195,6 +196,59 @@ class DataPackRunUiTest {
             session.tickDataPackRun();
             assertEquals(stoppedSent, server.sentCommands.stream()
                     .filter("tick step 1"::equals).count(), "停止后不应继续发送 tick step 1");
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void runCommandOnlyQueriesTheExplicitScoreReadByTheTickCommand() throws Exception {
+        Path main = write("pack/data/demo/function/main.mcfunction", "say main\n");
+        write("pack/data/minecraft/tags/function/load.json",
+                "{\"values\":[\"demo:score_load\"]}\n");
+        write("pack/data/minecraft/tags/function/tick.json",
+                "{\"values\":[\"demo:score_tick\"]}\n");
+        write("pack/data/demo/function/score_load.mcfunction",
+                "scoreboard objectives add points minecraft.mined:minecraft.stone\n");
+        write("pack/data/demo/function/score_tick.mcfunction",
+                "scoreboard players get Alice points\n");
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put("scoreboard players list Alice",
+                List.of("Alice has 2 score(s):", "[points]: 10", "[other]: 99"));
+        EmacsSession session = new EmacsSession(EditorBuffer.open(main));
+        GameContext initial = GameContext.blank();
+        initial.scoreboard().addObjective("other", "minecraft.mined:minecraft.stone");
+        initial.scoreboard().set("Alice", "other", 5);
+        session.loadGameContext(initial);
+        session.setMinecraftServerLifecycle(server);
+        session.resize(24, 100);
+        try {
+            invokeExtended(session, "run");
+            pumpUntil(session, () -> session.dataPackRun() != null
+                            && session.dataPackRun().ticks() >= 2,
+                    "targeted score sync ticks");
+            session.tickDataPackRun();
+
+            assertTrue(server.chatExecutedCommands.stream()
+                            .anyMatch("scoreboard players list Alice"::equals),
+                    "应直接读取 Alice 的分数：" + server.chatExecutedCommands);
+            assertTrue(server.chatExecutedCommands.stream()
+                            .allMatch("scoreboard players list Alice"::equals),
+                    "不应查询其他持有者：" + server.chatExecutedCommands);
+            assertTrue(server.executedCommands.isEmpty(),
+                    "显式持有者读取不应触发服务端实体列表查询：" + server.executedCommands);
+            assertEquals(Integer.valueOf(10),
+                    session.gameContextSnapshot().scoreboard().get("Alice", "points"),
+                    "本次命令读取的 points 应更新为服务端值");
+            assertEquals(Integer.valueOf(5),
+                    session.gameContextSnapshot().scoreboard().get("Alice", "other"),
+                    "未被本命令读取的 other 不应被服务端值覆盖");
+
+            press(session, 'c', 'q');
+            pumpUntil(session, () -> !session.dataPackRunActive()
+                            && session.message().startsWith("Datapack run stopped"),
+                    "stopping targeted score sync run");
         } finally {
             session.close();
         }

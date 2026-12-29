@@ -359,7 +359,12 @@ public final class FunctionSimulator {
                     syncExternalStateBeforeCommand();
                     if (ScoreboardReadDetector.readsNonDummyScoreboard(
                             line.command(), context.scoreboard(), this::resolvePredicate)) {
-                        syncScoreboardBeforeCommand();
+                        ScoreboardSyncPlan plan = buildScoreboardSyncPlan(line.command());
+                        if (plan == null || plan.isEmpty()) {
+                            // 文本组件、谓词、数值 provider 等无法拆分时保持整表刷新。
+                            plan = ScoreboardSyncPlan.full();
+                        }
+                        syncScoreboardBeforeCommand(plan);
                     }
                     result = executeCommand(line.command(), call);
                 } catch (ReturnSignal signal) {
@@ -393,12 +398,219 @@ public final class FunctionSimulator {
         return CommandResult.voidResult();
     }
 
-    private void syncScoreboardBeforeCommand() {
+    private void syncScoreboardBeforeCommand(ScoreboardSyncPlan plan) {
         try {
-            serverCommandMirror.syncBeforeCommand(context);
+            serverCommandMirror.syncBeforeCommand(context, plan);
         } catch (IOException exception) {
             throw new CommandExecutionException(EditorLocalization.t(
                     "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+        }
+    }
+
+    /**
+     * 从已解析命令中提取本次执行真正会读取的分数。返回 null 表示该命令形态不适合精确拆分，
+     * 调用方应回退到整表同步；返回空计划表示只有 dummy/不读计分板的内容（调用方通常不会走到这里）。
+     */
+    private ScoreboardSyncPlan buildScoreboardSyncPlan(McFunctionParser.CommandContext command) {
+        SyncPlanBuilder builder = new SyncPlanBuilder();
+        if (!collectScoreboardSyncPlan(command, builder, false)) {
+            return null;
+        }
+        return builder.build();
+    }
+
+    private boolean collectScoreboardSyncPlan(McFunctionParser.CommandContext command,
+                                              SyncPlanBuilder builder, boolean insideExecute) {
+        if (command == null) {
+            return true;
+        }
+        if (command.com_execute() != null) {
+            return collectExecuteSyncPlan(command.com_execute(), builder);
+        }
+        if (command.com_return() != null) {
+            return command.com_return().command() == null
+                    || collectScoreboardSyncPlan(command.com_return().command(), builder, insideExecute);
+        }
+        if (command.com_scoreboard() != null) {
+            return collectScoreboardCommandSyncPlan(command.com_scoreboard(), builder);
+        }
+        // 文本组件、谓词、数值 provider 及其他命令保持保守的整表回退。
+        return false;
+    }
+
+    private boolean collectExecuteSyncPlan(McFunctionParser.Com_executeContext execute,
+                                           SyncPlanBuilder builder) {
+        for (McFunctionParser.ExecPartContext part : execute.execPart()) {
+            if (part.targetSelector() != null) {
+                collectSelectorObjectives(builder, part.targetSelector().getText());
+            }
+            if (part.condition() != null) {
+                if (part.condition().terminalCondition() != null) {
+                    collectTerminalSyncPlan(part.condition().terminalCondition(), builder);
+                }
+            }
+            if (part.KW_STORE() != null && part.KW_SCORE() != null
+                    && part.scoreHolder() != null && part.scoreObjective() != null) {
+                String holder = part.scoreHolder().getText();
+                String objective = part.scoreObjective().getText();
+                if (TargetSelector.isSelector(holder)) {
+                    collectSelectorObjectives(builder, holder);
+                }
+                if ("*".equals(holder) && isNonDummyObjective(objective)) {
+                    builder.allHolderObjectives.add(objective);
+                }
+            }
+        }
+        if (execute.finalCondition() != null) {
+            collectTerminalSyncPlan(execute.finalCondition().terminalCondition(), builder);
+        }
+        return execute.command() == null
+                || collectScoreboardSyncPlan(execute.command(), builder, true);
+    }
+
+    private void collectTerminalSyncPlan(McFunctionParser.TerminalConditionContext condition,
+                                         SyncPlanBuilder builder) {
+        if (condition == null) {
+            return;
+        }
+        if (condition.KW_SCORE() != null) {
+            List<McFunctionParser.ScoreHolderContext> holders = condition.scoreHolder();
+            List<McFunctionParser.ScoreObjectiveContext> objectives = condition.scoreObjective();
+            int pairs = Math.min(holders.size(), objectives.size());
+            for (int i = 0; i < pairs; i++) {
+                addScoreReadTarget(builder, holders.get(i).getText(), objectives.get(i).getText(), true);
+            }
+            return;
+        }
+        if (condition.KW_ENTITY() != null && condition.targetSelector() != null) {
+            collectSelectorObjectives(builder, condition.targetSelector().getText());
+            return;
+        }
+        if (condition.KW_PREDICATE() != null && predicateReadsScoreboard(condition)) {
+            builder.allObjectives = true;
+        }
+    }
+
+    private boolean predicateReadsScoreboard(McFunctionParser.TerminalConditionContext condition) {
+        try {
+            NbtTag predicate;
+            if (condition.predicateId() != null) {
+                predicate = resolvePredicate(condition.predicateId().getText());
+            } else if (condition.snbt() != null) {
+                predicate = SnbtParser.parse(condition.snbt().getText());
+            } else {
+                return false;
+            }
+            return predicate != null && PredicateEvaluator.usesScoreboard(predicate);
+        } catch (RuntimeException exception) {
+            // 无法确定的谓词按可能读取计分板处理，交给实际执行报告真正的解析错误。
+            return true;
+        }
+    }
+
+    private boolean collectScoreboardCommandSyncPlan(McFunctionParser.Com_scoreboardContext context,
+                                                    SyncPlanBuilder builder) {
+        if (context.KW_PLAYERS() == null) {
+            return true;
+        }
+        List<String> args = new ArrayList<>();
+        for (McFunctionParser.ScoreArgContext arg : context.scoreArg()) {
+            String text = arg.getText();
+            args.add(text);
+            if (TargetSelector.isSelector(text)) {
+                collectSelectorObjectives(builder, text);
+            }
+        }
+        if (args.isEmpty()) {
+            return true;
+        }
+        String action = args.getFirst();
+        if (action.equals("operation")) {
+            if (args.size() < 6) {
+                return false;
+            }
+            String targetObjective = args.get(2);
+            String sourceObjective = args.get(5);
+            if (isNonDummyObjective(targetObjective)) {
+                addScoreReadTarget(builder, args.get(1), targetObjective, false);
+            }
+            if (isNonDummyObjective(sourceObjective)) {
+                addScoreReadTarget(builder, args.get(4), sourceObjective, false);
+            }
+            return true;
+        }
+        if (action.equals("get") || action.equals("add") || action.equals("remove")) {
+            if (args.size() < 3) {
+                return false;
+            }
+            String objective = args.get(2);
+            if (isNonDummyObjective(objective)) {
+                addScoreReadTarget(builder, args.get(1), objective, false);
+            }
+            return true;
+        }
+        if (action.equals("set") || action.equals("reset")) {
+            if (args.size() >= 3 && "*".equals(args.get(1))
+                    && isNonDummyObjective(args.get(2))) {
+                builder.allHolderObjectives.add(args.get(2));
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void addScoreReadTarget(SyncPlanBuilder builder, String holderRaw, String objective,
+                                    boolean insideExecute) {
+        if (!isNonDummyObjective(objective)) {
+            return;
+        }
+        if ("*".equals(holderRaw)) {
+            builder.allHolderObjectives.add(objective);
+            return;
+        }
+        if (!TargetSelector.isSelector(holderRaw)) {
+            builder.targets.add(new ScoreboardSyncPlan.Target(holderRaw, objective));
+            return;
+        }
+        collectSelectorObjectives(builder, holderRaw);
+        if (!insideExecute && holderRaw.equals("@s")) {
+            String holder = currentExecutorHolderKey();
+            if (holder != null && !holder.startsWith("@e[")) {
+                builder.targets.add(new ScoreboardSyncPlan.Target(holder, objective));
+                return;
+            }
+        }
+        builder.allHolderObjectives.add(objective);
+    }
+
+    private void collectSelectorObjectives(SyncPlanBuilder builder, String selector) {
+        if (!TargetSelector.isSelector(selector) || !TargetSelector.usesScoreboard(selector)) {
+            return;
+        }
+        try {
+            for (String objective : TargetSelector.parse(selector).scoreboardObjectives()) {
+                if (isNonDummyObjective(objective)) {
+                    builder.allHolderObjectives.add(objective);
+                }
+            }
+        } catch (RuntimeException exception) {
+            // 选择器语法错误交给命令本身报告；保守回退整表刷新。
+            builder.allObjectives = true;
+        }
+    }
+
+    private boolean isNonDummyObjective(String objective) {
+        return context.scoreboard().hasObjective(objective)
+                && !"dummy".equals(context.scoreboard().criteria(objective));
+    }
+
+    private static final class SyncPlanBuilder {
+        final Set<ScoreboardSyncPlan.Target> targets = new LinkedHashSet<>();
+        final Set<String> allHolderObjectives = new LinkedHashSet<>();
+        boolean allObjectives;
+
+        ScoreboardSyncPlan build() {
+            return new ScoreboardSyncPlan(targets, allHolderObjectives, allObjectives);
         }
     }
 
