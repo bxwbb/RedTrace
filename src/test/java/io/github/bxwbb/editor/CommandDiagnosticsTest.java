@@ -60,14 +60,14 @@ class CommandDiagnosticsTest {
     @Test
     void unknownCommandAfterExecuteRunUsesItsPreciseColumnAndUnsupportedLabel() throws IOException {
         EditorDiagnostic diagnostic = CommandDiagnostics.parse(
-                buffer("execute as @a run teleport @s ~ ~ ~\n")).getFirst();
+                buffer("execute as @a run give @s stone 1\n")).getFirst();
 
         assertEquals(EditorDiagnostic.Kind.UNSUPPORTED, diagnostic.kind());
         assertEquals(1, diagnostic.line());
         assertEquals(19, diagnostic.column());
         assertEquals(EditorLocalization.t(
-                "RedTrace does not support the command \"%s\" yet", "teleport"), diagnostic.message());
-        assertFalse(diagnostic.hint().contains("teleport"),
+                "RedTrace does not support the command \"%s\" yet", "give"), diagnostic.message());
+        assertFalse(diagnostic.hint().contains("give"),
                 "提示列出的是当前支持的顶层命令：" + diagnostic.hint());
     }
 
@@ -212,6 +212,22 @@ class CommandDiagnosticsTest {
                 data remove block ~ 70 ~-2 Items[0].count
                 data remove entity @s data.items[1]
                 data remove storage demo:data root.list[0]
+                """));
+        assertTrue(diagnostics.isEmpty(), diagnostics.toString());
+    }
+
+    @Test
+    void teleportCommandFormsProduceNoParseDiagnostic() throws IOException {
+        List<EditorDiagnostic> diagnostics = CommandDiagnostics.parse(buffer("""
+                teleport @s
+                tp @s @e[type=pig,limit=1]
+                teleport ~1 64 ~-2
+                teleport 123 456 789
+                tp @e[type=pig] 10 70 -3
+                teleport @s 11 65 -21 90 -30
+                tp @s 12 66 -22 facing 13 67 -23
+                teleport @e[type=pig] 14 68 -24 facing entity @e[type=cow,limit=1] eyes
+                tp @s 15 69 -25 facing entity Steve feet
                 """));
         assertTrue(diagnostics.isEmpty(), diagnostics.toString());
     }

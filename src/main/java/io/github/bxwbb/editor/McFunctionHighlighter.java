@@ -28,14 +28,14 @@ final class McFunctionHighlighter {
     static final int SELECTOR_VALUE = 17;
 
     private static final Set<String> COMMANDS = Set.of("say", "tellraw", "title", "data", "function", "execute", "return", "random",
-            "scoreboard", "gamerule", "tag", "team", "effect", "kill", "summon");
+            "scoreboard", "gamerule", "tag", "team", "effect", "kill", "summon", "tp", "teleport");
     private static final Set<String> KEYWORDS = Set.of(
             "modify", "remove", "get", "storage", "append", "prepend", "insert", "set", "merge",
             "from", "value", "compute", "run", "if", "unless", "predicate", "with", "store",
             "result", "success", "add", "sub", "mul", "div", "mod", "fail", "roll", "reset",
             "score", "objectives", "players", "matches", "operation", "display", "string", "default", "integer",
             "byte", "short", "int", "long", "float", "double", "true", "false",
-            "as", "at", "positioned", "entity", "block", "items");
+            "as", "at", "positioned", "entity", "block", "items", "facing", "eyes", "feet");
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile(
             "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[bBsSlLfFdD]?");
@@ -229,6 +229,13 @@ final class McFunctionHighlighter {
                     atCommandStart = false;
                     firstCommand = false;
                     index = highlightEffectArguments(line, styles, index);
+                    continue;
+                }
+                if (atCommandStart && (word.equals("tp") || word.equals("teleport"))) {
+                    Arrays.fill(styles, start, index, COMMAND);
+                    atCommandStart = false;
+                    firstCommand = false;
+                    index = highlightTeleportArguments(line, styles, index);
                     continue;
                 }
                 if (atCommandStart && word.equals("scoreboard")
@@ -627,6 +634,87 @@ final class McFunctionHighlighter {
             }
         }
         return cursor;
+    }
+
+    /** `tp|teleport <destination|targets|location>` 以及 rotation、facing 参数。 */
+    private static int highlightTeleportArguments(String line, int[] styles, int afterCommand) {
+        int firstStart = skipSpaces(line, afterCommand);
+        if (firstStart >= line.length()) return afterCommand;
+        if (looksLikePosition(line, firstStart)) {
+            int locationEnd = highlightCoordinates(line, styles, firstStart);
+            return locationEnd > firstStart ? locationEnd : afterCommand;
+        }
+        int firstEnd = highlightTeleportEntityTarget(line, styles, firstStart);
+        if (firstEnd <= firstStart) return afterCommand;
+        int next = skipSpaces(line, firstEnd);
+        if (next >= line.length()) return firstEnd;
+        if (looksLikePosition(line, next)) {
+            int locationEnd = highlightCoordinates(line, styles, next);
+            if (locationEnd <= next) return firstEnd;
+            return highlightTeleportTail(line, styles, locationEnd);
+        }
+        int destinationEnd = highlightTeleportEntityTarget(line, styles, next);
+        return destinationEnd > next ? destinationEnd : firstEnd;
+    }
+
+    /** 命令专属高亮会跳过通用扫描，因此选择器目标需要在这里完成选择器配色。 */
+    private static int highlightTeleportEntityTarget(String line, int[] styles, int start) {
+        int targetStart = skipSpaces(line, start);
+        if (targetStart < line.length() && isSelectorStart(line, targetStart)) {
+            int targetEnd = scanSelector(line, targetStart);
+            highlightSelector(line, styles, targetStart, targetEnd);
+            return targetEnd;
+        }
+        return highlightDataEntityTarget(line, styles, start);
+    }
+
+    /** 连续三个坐标 token 才按 location 处理，避免把 UUID/数字名称误当成坐标。 */
+    private static boolean looksLikePosition(String line, int start) {
+        int cursor = start;
+        for (int coordinate = 0; coordinate < 3; coordinate++) {
+            cursor = skipSpaces(line, cursor);
+            int end = scanCoordinate(line, cursor);
+            if (end == cursor) return false;
+            cursor = end;
+        }
+        return true;
+    }
+
+    private static int highlightTeleportTail(String line, int[] styles, int afterLocation) {
+        int cursor = skipSpaces(line, afterLocation);
+        if (cursor >= line.length()) return afterLocation;
+        int wordEnd = scanDataWord(line, cursor);
+        if (wordEnd > cursor && line.substring(cursor, wordEnd).equals("facing")) {
+            Arrays.fill(styles, cursor, wordEnd, KEYWORD);
+            int next = skipSpaces(line, wordEnd);
+            int nextEnd = scanDataWord(line, next);
+            if (nextEnd > next && line.substring(next, nextEnd).equals("entity")) {
+                Arrays.fill(styles, next, nextEnd, KEYWORD);
+                int targetStart = skipSpaces(line, nextEnd);
+                int targetEnd = highlightTeleportEntityTarget(line, styles, targetStart);
+                int anchorStart = skipSpaces(line, targetEnd);
+                int anchorEnd = scanDataWord(line, anchorStart);
+                if (anchorEnd > anchorStart) {
+                    String anchor = line.substring(anchorStart, anchorEnd);
+                    if (anchor.equals("eyes") || anchor.equals("feet")) {
+                        Arrays.fill(styles, anchorStart, anchorEnd, KEYWORD);
+                        return anchorEnd;
+                    }
+                }
+                return targetEnd;
+            }
+            int facingEnd = highlightCoordinates(line, styles, next);
+            return facingEnd > next ? facingEnd : wordEnd;
+        }
+        int rotationEnd = highlightTeleportRotation(line, styles, cursor);
+        return rotationEnd > cursor ? rotationEnd : afterLocation;
+    }
+
+    private static int highlightTeleportRotation(String line, int[] styles, int start) {
+        int first = highlightDataNumber(line, styles, start);
+        if (first == start) return start;
+        int second = highlightDataNumber(line, styles, first);
+        return second > first ? second : first;
     }
 
     /** `effect give|clear <targets> ...` 的子命令、目标、效果 ID、持续时间和放大器。 */

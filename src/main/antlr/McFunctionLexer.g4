@@ -111,6 +111,8 @@ COM_TEAM      : 'team' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_EFFECT    : 'effect' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_KILL      : 'kill' {startsMessageCommand()}? -> pushMode(MESSAGE_MODE) ;
 COM_SUMMON    : 'summon' ;
+COM_TP        : 'tp' ;
+COM_TELEPORT  : 'teleport' ;
 CH_MODIFY     : 'modify' ;
 CH_REMOVE     : 'remove' ;
 CH_GET        : 'get' ;
@@ -147,6 +149,9 @@ KW_POSITIONED : 'positioned' ;
 KW_ENTITY     : 'entity' ;
 KW_BLOCK      : 'block' ;
 KW_ITEMS      : 'items' ;
+KW_FACING     : 'facing' ;
+KW_EYES       : 'eyes' ;
+KW_FEET       : 'feet' ;
 TILDE         : '~' ;
 
 // ---- 字面量 ----

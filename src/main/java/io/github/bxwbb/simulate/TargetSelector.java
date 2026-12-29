@@ -30,25 +30,38 @@ public final class TargetSelector {
         ALL_ENTITIES, ALL_PLAYERS, NEAREST_PLAYER, RANDOM_PLAYER, EXECUTOR
     }
 
-    public record Source(String dimension, double x, double y, double z, int executorIndex) {
+    public record Source(String dimension, double x, double y, double z, int executorIndex,
+                         double yaw, double pitch) {
         public static final Source ORIGIN = new Source(
                 ReferencedBlock.DEFAULT_DIMENSION, 0, 0, 0, -1);
 
         public Source(double x, double y, double z, int executorIndex) {
-            this(ReferencedBlock.DEFAULT_DIMENSION, x, y, z, executorIndex);
+            this(ReferencedBlock.DEFAULT_DIMENSION, x, y, z, executorIndex, 0, 0);
+        }
+
+        public Source(double x, double y, double z, int executorIndex, double yaw, double pitch) {
+            this(ReferencedBlock.DEFAULT_DIMENSION, x, y, z, executorIndex, yaw, pitch);
+        }
+
+        public Source(String dimension, double x, double y, double z, int executorIndex) {
+            this(dimension, x, y, z, executorIndex, 0, 0);
         }
 
         public Source withExecutor(int index) {
-            return new Source(dimension, x, y, z, index);
+            return new Source(dimension, x, y, z, index, yaw, pitch);
         }
 
         public Source withPosition(double newX, double newY, double newZ) {
-            return new Source(dimension, newX, newY, newZ, executorIndex);
+            return new Source(dimension, newX, newY, newZ, executorIndex, yaw, pitch);
         }
 
         public Source withDimension(String newDimension) {
             return new Source(ReferencedBlock.normalizeDimension(newDimension),
-                    x, y, z, executorIndex);
+                    x, y, z, executorIndex, yaw, pitch);
+        }
+
+        public Source withRotation(double newYaw, double newPitch) {
+            return new Source(dimension, x, y, z, executorIndex, newYaw, newPitch);
         }
     }
 
@@ -627,6 +640,16 @@ public final class TargetSelector {
             return new double[]{x.asDouble(), y.asDouble(), z.asDouble()};
         }
         return new double[]{0, 0, 0};
+    }
+
+    /** 实体 NBT 的 Rotation（yaw、pitch）；缺失时按 0、0 处理。 */
+    public static double[] rotation(NbtCompound entity) {
+        if (entity.get("Rotation") instanceof NbtList rotation && rotation.size() >= 2
+                && rotation.get(0) instanceof NbtScalar yaw
+                && rotation.get(1) instanceof NbtScalar pitch) {
+            return new double[]{yaw.asDouble(), pitch.asDouble()};
+        }
+        return new double[]{0, 0};
     }
 
     private static double distance(NbtCompound entity, double x, double y, double z) {

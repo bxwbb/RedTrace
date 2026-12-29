@@ -178,6 +178,70 @@ class McFunctionHighlighterTest {
     }
 
     @Test
+    void highlightsTeleportFormsAndAliases() {
+        String toEntity = "teleport @s @e[type=pig,limit=1]";
+        int[] toEntityStyles = McFunctionHighlighter.highlight(toEntity);
+        assertStyle(toEntityStyles, toEntity, "teleport", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(toEntityStyles, toEntity, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(toEntityStyles, toEntity, "@e", toEntity.indexOf(" @e") + 1,
+                McFunctionHighlighter.SELECTOR);
+        assertStyle(toEntityStyles, toEntity, "type", 0, McFunctionHighlighter.SELECTOR_KEY);
+        assertStyle(toEntityStyles, toEntity, "pig", 0, McFunctionHighlighter.SELECTOR_VALUE);
+
+        String toLocation = "teleport ~1 64 ~-2";
+        int[] toLocationStyles = McFunctionHighlighter.highlight(toLocation);
+        assertStyle(toLocationStyles, toLocation, "~1", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(toLocationStyles, toLocation, "64", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(toLocationStyles, toLocation, "~-2", 0, McFunctionHighlighter.NUMBER);
+
+        String targetsLocation = "tp @e[type=pig] 10 70 -3";
+        int[] targetsLocationStyles = McFunctionHighlighter.highlight(targetsLocation);
+        assertStyle(targetsLocationStyles, targetsLocation, "tp", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(targetsLocationStyles, targetsLocation, "@e", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(targetsLocationStyles, targetsLocation, "10", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(targetsLocationStyles, targetsLocation, "70", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(targetsLocationStyles, targetsLocation, "-3", 0, McFunctionHighlighter.NUMBER);
+
+        String rotation = "teleport @s 11 65 -21 90 -30";
+        int[] rotationStyles = McFunctionHighlighter.highlight(rotation);
+        assertStyle(rotationStyles, rotation, "11", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(rotationStyles, rotation, "65", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(rotationStyles, rotation, "-21", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(rotationStyles, rotation, "90", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(rotationStyles, rotation, "-30", 0, McFunctionHighlighter.NUMBER);
+
+        String facingLocation = "tp @s 12 66 -22 facing 13 67 -23";
+        int[] facingLocationStyles = McFunctionHighlighter.highlight(facingLocation);
+        assertStyle(facingLocationStyles, facingLocation, "facing", 0,
+                McFunctionHighlighter.KEYWORD);
+        assertStyle(facingLocationStyles, facingLocation, "13", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(facingLocationStyles, facingLocation, "67", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(facingLocationStyles, facingLocation, "-23", 0, McFunctionHighlighter.NUMBER);
+
+        String facingEntity = "teleport @e[type=pig] 14 68 -24 facing entity @e[type=cow,limit=1] eyes";
+        int[] facingEntityStyles = McFunctionHighlighter.highlight(facingEntity);
+        assertStyle(facingEntityStyles, facingEntity, "facing", 0,
+                McFunctionHighlighter.KEYWORD);
+        assertStyle(facingEntityStyles, facingEntity, "entity", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(facingEntityStyles, facingEntity, "@e", facingEntity.indexOf("entity @e") + 7,
+                McFunctionHighlighter.SELECTOR);
+        assertStyle(facingEntityStyles, facingEntity, "cow", 0, McFunctionHighlighter.SELECTOR_VALUE);
+        assertStyle(facingEntityStyles, facingEntity, "eyes", 0, McFunctionHighlighter.KEYWORD);
+
+        String nested = "execute as @s run tp @s 15 69 -25 facing 16 70 -26";
+        int[] nestedStyles = McFunctionHighlighter.highlight(nested);
+        assertStyle(nestedStyles, nested, "tp", 0, McFunctionHighlighter.COMMAND);
+        assertStyle(nestedStyles, nested, "@s", 0, McFunctionHighlighter.SELECTOR);
+        assertStyle(nestedStyles, nested, "15", 0, McFunctionHighlighter.NUMBER);
+        assertStyle(nestedStyles, nested, "facing", 0, McFunctionHighlighter.KEYWORD);
+        assertStyle(nestedStyles, nested, "-26", 0, McFunctionHighlighter.NUMBER);
+
+        String name = "tp Steve";
+        assertStyle(McFunctionHighlighter.highlight(name), name, "Steve", 0,
+                McFunctionHighlighter.SELECTOR);
+    }
+
+    @Test
     void highlightsEffectCommandTargetsIdsDurationsAndInfinite() {
         String give = "effect give @e[type=pig,limit=1] speed 60 1 true";
         int[] giveStyles = McFunctionHighlighter.highlight(give);

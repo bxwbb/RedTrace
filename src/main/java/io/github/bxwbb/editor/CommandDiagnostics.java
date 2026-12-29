@@ -25,7 +25,7 @@ final class CommandDiagnostics {
     /** RedTrace 当前真正实现的顶层命令；用于拼写建议和“当前支持”提示。 */
     static final List<String> SUPPORTED_COMMANDS = List.of(
             "compute", "data", "effect", "execute", "function", "gamerule", "kill", "random",
-            "return", "say", "scoreboard", "summon", "tag", "team", "tellraw", "title");
+            "return", "say", "scoreboard", "summon", "tag", "team", "teleport", "tellraw", "title", "tp");
 
     /**
      * 原版命令名，仅用于区分“拼写错误”与“当前版本的语法暂不支持”。

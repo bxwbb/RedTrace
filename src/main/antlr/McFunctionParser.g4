@@ -51,6 +51,7 @@ command
     | com_effect
     | com_kill
     | com_summon
+    | com_tp
     | com_gamerule
     | com_function
     | com_execute
@@ -126,6 +127,38 @@ functionArguments
 // summon <entity> [<pos>] [<nbt>]
 com_summon
     : COM_SUMMON entityType position? snbt?
+    ;
+
+// ==================== tp / teleport ====================
+// tp|teleport <destination>
+// tp|teleport <targets> <destination>
+// tp|teleport <location>
+// tp|teleport <targets> <location>
+// tp|teleport <targets> <location> <rotation>
+// tp|teleport <targets> <location> facing <facingLocation>
+// tp|teleport <targets> <location> facing entity <facingEntity> [<facingAnchor>]
+com_tp
+    : (COM_TP | COM_TELEPORT) tpArguments
+    ;
+
+tpArguments
+    : entityTarget                                                      # tpDestination
+    | entityTarget entityTarget                                         # tpTargetsDestination
+    | position                                                          # tpLocation
+    | entityTarget position                                             # tpTargetsLocation
+    | entityTarget position rotation                                    # tpTargetsLocationRotation
+    | entityTarget position KW_FACING position                          # tpTargetsLocationFacingLocation
+    | entityTarget position KW_FACING KW_ENTITY entityTarget facingAnchor?
+                                                                        # tpTargetsLocationFacingEntity
+    ;
+
+rotation
+    : NUMBER NUMBER
+    ;
+
+facingAnchor
+    : KW_EYES
+    | KW_FEET
     ;
 
 // 实体 ID 允许省略命名空间，例如 acacia_boat 与 minecraft:acacia_boat 等价。
@@ -399,7 +432,7 @@ name
     | KW_RETURN | KW_RANDOM | KW_ROLL | KW_RESET | KW_FAIL | KW_DEFAULT
     | KW_OBJECTIVES | KW_PLAYERS | KW_SCORE | KW_MATCHES
     | KW_AS | KW_AT | KW_IN | KW_POSITIONED | KW_ENTITY | KW_BLOCK | COM_TAG | COM_TEAM | COM_EFFECT | COM_KILL | COM_SUMMON | HASH_HOLDER
-    | KW_ITEMS
+    | KW_ITEMS | COM_TP | COM_TELEPORT | KW_FACING | KW_EYES | KW_FEET
     ;
 
 // ==================== 资源位置 ====================

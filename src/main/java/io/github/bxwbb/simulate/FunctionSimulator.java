@@ -80,6 +80,28 @@ public final class FunctionSimulator {
     private record EffectOutcome(CommandResult result, List<UUID> refreshTargets) {
     }
 
+    private record TeleportLocation(double x, double y, double z) {
+    }
+
+    /**
+     * teleport 的 eyes 锚点需要的实体眼部高度。上下文只保存实体 NBT，
+     * 不含实体类型尺寸；这里为常用实体提供与原版一致的高度，未知类型按脚部处理。
+     */
+    private static final Map<String, Double> TELEPORT_EYE_HEIGHTS = Map.ofEntries(
+            Map.entry("minecraft:player", 1.62),
+            Map.entry("minecraft:armor_stand", 1.7775),
+            Map.entry("minecraft:pig", 0.765),
+            Map.entry("minecraft:cow", 1.3),
+            Map.entry("minecraft:sheep", 1.235),
+            Map.entry("minecraft:chicken", 0.644),
+            Map.entry("minecraft:zombie", 1.74),
+            Map.entry("minecraft:skeleton", 1.74),
+            Map.entry("minecraft:creeper", 1.62),
+            Map.entry("minecraft:spider", 0.65),
+            Map.entry("minecraft:enderman", 2.55),
+            Map.entry("minecraft:villager", 1.62),
+            Map.entry("minecraft:iron_golem", 2.7));
+
     private record TypeTagDefinition(List<TypeTagEntry> entries, boolean replace) {
     }
 
@@ -754,8 +776,10 @@ public final class FunctionSimulator {
                 && !isCommandContainer(command) && command.com_summon() == null) {
             // summon 在本地已经通过 execute summon + data 命令在服务端生成并回读实体，不能再次发送原始命令。
             try {
-                serverCommandMirror.mirror(
-                        mirroredServerCommand(originalCommandText(call.command(), command)));
+                String serverCommand = originalCommandText(call.command(), command);
+                serverCommandMirror.mirror(command.com_tp() != null
+                        ? mirroredTeleportServerCommand(serverCommand)
+                        : mirroredServerCommand(serverCommand));
             } catch (IOException exception) {
                 return CommandResult.failure(EditorLocalization.t(
                         "Failed to sync command to Minecraft server: %s", messageOf(exception)));
@@ -858,6 +882,9 @@ public final class FunctionSimulator {
     }
 
     private CommandResult dispatchCommand(McFunctionParser.CommandContext command, CommandCall call) {
+        if (command.com_tp() != null) {
+            return executeTeleport(command.com_tp(), call);
+        }
         if (command.com_summon() != null) {
             return executeSummon(command.com_summon());
         }
@@ -1361,7 +1388,9 @@ public final class FunctionSimulator {
             if (entity.get("id") instanceof NbtString id
                     && (id.value().equals("minecraft:player") || id.value().equals("player"))) {
                 double[] position = TargetSelector.position(entity);
-                return new TargetSelector.Source(position[0], position[1], position[2], i);
+                double[] rotation = TargetSelector.rotation(entity);
+                return new TargetSelector.Source(position[0], position[1], position[2], i,
+                        rotation[0], rotation[1]);
             }
         }
         return TargetSelector.Source.ORIGIN;
@@ -2686,6 +2715,212 @@ public final class FunctionSimulator {
         entity.put("Rotation", rotation);
         entity.put("UUID", uuidIntArray(UUID.randomUUID()));
         return entity;
+    }
+
+    /** tp/teleport 的全部参数形式；成功结果是实际传送的实体数量。 */
+    private CommandResult executeTeleport(McFunctionParser.Com_tpContext command, CommandCall call) {
+        McFunctionParser.TpArgumentsContext arguments = command.tpArguments();
+        if (arguments instanceof McFunctionParser.TpDestinationContext form) {
+            TargetSelector.Target target = teleportExecutorTarget("teleport");
+            NbtCompound destination = resolveSingleEntityTarget(
+                    form.entityTarget(), "teleport", call);
+            teleportToEntity(target.entity(), destination);
+            return CommandResult.success(1);
+        }
+        if (arguments instanceof McFunctionParser.TpTargetsDestinationContext form) {
+            List<TargetSelector.Target> targets = resolveTeleportTargets(form.entityTarget(0), call);
+            NbtCompound destination = resolveSingleEntityTarget(
+                    form.entityTarget(1), "teleport", call);
+            for (TargetSelector.Target target : targets) {
+                teleportToEntity(target.entity(), destination);
+            }
+            return CommandResult.success(targets.size());
+        }
+        if (arguments instanceof McFunctionParser.TpLocationContext form) {
+            TargetSelector.Target target = teleportExecutorTarget("teleport");
+            TeleportLocation location = resolveTeleportLocation(form.position());
+            teleportEntity(target.entity(), location, (float) source.yaw(), (float) source.pitch());
+            return CommandResult.success(1);
+        }
+        if (arguments instanceof McFunctionParser.TpTargetsLocationContext form) {
+            List<TargetSelector.Target> targets = resolveTeleportTargets(form.entityTarget(), call);
+            TeleportLocation location = resolveTeleportLocation(form.position());
+            for (TargetSelector.Target target : targets) {
+                setTeleportPosition(target.entity(), location.x(), location.y(), location.z());
+            }
+            return CommandResult.success(targets.size());
+        }
+        if (arguments instanceof McFunctionParser.TpTargetsLocationRotationContext form) {
+            List<TargetSelector.Target> targets = resolveTeleportTargets(form.entityTarget(), call);
+            TeleportLocation location = resolveTeleportLocation(form.position());
+            float yaw = teleportRotation(form.rotation().NUMBER(0).getText(), "yaw");
+            float pitch = teleportRotation(form.rotation().NUMBER(1).getText(), "pitch");
+            for (TargetSelector.Target target : targets) {
+                teleportEntity(target.entity(), location, yaw, pitch);
+            }
+            return CommandResult.success(targets.size());
+        }
+        if (arguments instanceof McFunctionParser.TpTargetsLocationFacingLocationContext form) {
+            List<TargetSelector.Target> targets = resolveTeleportTargets(form.entityTarget(), call);
+            TeleportLocation location = resolveTeleportLocation(form.position(0));
+            TeleportLocation facing = resolveTeleportLocation(form.position(1));
+            float[] rotation = facingRotation(location.x(), location.y(), location.z(),
+                    facing.x(), facing.y(), facing.z());
+            for (TargetSelector.Target target : targets) {
+                teleportEntity(target.entity(), location, rotation[0], rotation[1]);
+            }
+            return CommandResult.success(targets.size());
+        }
+        if (arguments instanceof McFunctionParser.TpTargetsLocationFacingEntityContext form) {
+            List<TargetSelector.Target> targets = resolveTeleportTargets(form.entityTarget(0), call);
+            TeleportLocation location = resolveTeleportLocation(form.position());
+            NbtCompound facingEntity = resolveSingleEntityTarget(
+                    form.entityTarget(1), "teleport", call);
+            boolean eyes = form.facingAnchor() != null && form.facingAnchor().KW_EYES() != null;
+            for (TargetSelector.Target target : targets) {
+                setTeleportPosition(target.entity(), location.x(), location.y(), location.z());
+                double[] facing = facingEntityPosition(facingEntity, eyes);
+                float[] rotation = facingRotation(location.x(), location.y(), location.z(),
+                        facing[0], facing[1], facing[2]);
+                setTeleportRotation(target.entity(), rotation[0], rotation[1]);
+            }
+            return CommandResult.success(targets.size());
+        }
+        throw new CommandExecutionException("不支持的 teleport 参数形式");
+    }
+
+    /** 单参数 teleport 目标只能是当前执行者实体。 */
+    private TargetSelector.Target teleportExecutorTarget(String command) {
+        List<NbtCompound> entities = context.entityData();
+        int index = source.executorIndex();
+        if (index < 0 || index >= entities.size()) {
+            throw new CommandExecutionException(command + " 需要执行实体");
+        }
+        return new TargetSelector.Target(index, entities.get(index), 0);
+    }
+
+    /** tp 的 targets 参数：选择器可多选，名称/UUID 等按单个实体解析。 */
+    private List<TargetSelector.Target> resolveTeleportTargets(
+            McFunctionParser.EntityTargetContext target, CommandCall call) {
+        String raw = target.getText();
+        if (TargetSelector.isSelector(raw)) {
+            return requireTargets(raw, call);
+        }
+        NbtCompound entity = resolveSingleEntityTarget(target, "teleport", call);
+        List<NbtCompound> entities = context.entityData();
+        for (int index = 0; index < entities.size(); index++) {
+            if (entities.get(index) == entity) {
+                return List.of(new TargetSelector.Target(index, entity, 0));
+            }
+        }
+        UUID uuid = entityUuid(entity);
+        int index = uuid == null ? -1 : findEntityIndexByUuid(entities, uuid);
+        if (index >= 0) {
+            return List.of(new TargetSelector.Target(index, entities.get(index), 0));
+        }
+        throw new CommandExecutionException("teleport 无法定位目标实体：" + raw);
+    }
+
+    private TeleportLocation resolveTeleportLocation(McFunctionParser.PositionContext position) {
+        List<McFunctionParser.CoordinateContext> coordinates = position.coordinate();
+        return new TeleportLocation(
+                resolveCoordinate(coordinates.get(0), source.x()),
+                resolveCoordinate(coordinates.get(1), source.y()),
+                resolveCoordinate(coordinates.get(2), source.z()));
+    }
+
+    private static void teleportToEntity(NbtCompound target, NbtCompound destination) {
+        double[] position = TargetSelector.position(destination);
+        double[] rotation = TargetSelector.rotation(destination);
+        teleportEntity(target, new TeleportLocation(position[0], position[1], position[2]),
+                (float) rotation[0], (float) rotation[1]);
+    }
+
+    private static void teleportEntity(NbtCompound entity, TeleportLocation location,
+                                       float yaw, float pitch) {
+        setTeleportPosition(entity, location.x(), location.y(), location.z());
+        setTeleportRotation(entity, yaw, pitch);
+    }
+
+    private static void setTeleportPosition(NbtCompound entity, double x, double y, double z) {
+        NbtList position = new NbtList();
+        position.addLast(new NbtDouble(x));
+        position.addLast(new NbtDouble(y));
+        position.addLast(new NbtDouble(z));
+        entity.put("Pos", position);
+    }
+
+    private static void setTeleportRotation(NbtCompound entity, float yaw, float pitch) {
+        NbtList rotation = new NbtList();
+        rotation.addLast(new NbtFloat(wrapTeleportDegrees(yaw)));
+        rotation.addLast(new NbtFloat(wrapTeleportDegrees(pitch)));
+        entity.put("Rotation", rotation);
+    }
+
+    private static float teleportRotation(String raw, String label) {
+        try {
+            return (float) Double.parseDouble(raw);
+        } catch (NumberFormatException exception) {
+            throw new CommandExecutionException("teleport 的旋转 " + label + " 无效：" + raw);
+        }
+    }
+
+    private static float wrapTeleportDegrees(float value) {
+        float wrapped = value % 360.0f;
+        if (wrapped >= 180.0f) wrapped -= 360.0f;
+        if (wrapped < -180.0f) wrapped += 360.0f;
+        return wrapped;
+    }
+
+    /** facing 计算：以传送后实体脚部为起点，目标点为 facing 坐标或实体锚点。 */
+    private static float[] facingRotation(double originX, double originY, double originZ,
+                                          double targetX, double targetY, double targetZ) {
+        double dx = targetX - originX;
+        double dy = targetY - originY;
+        double dz = targetZ - originZ;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        float pitch = wrapTeleportDegrees(
+                (float) (-(Math.atan2(dy, horizontal) * 180.0 / Math.PI)));
+        float yaw = wrapTeleportDegrees(
+                (float) (Math.atan2(dz, dx) * 180.0 / Math.PI - 90.0));
+        return new float[]{yaw, pitch};
+    }
+
+    private static double[] facingEntityPosition(NbtCompound entity, boolean eyes) {
+        double[] position = TargetSelector.position(entity);
+        if (!eyes) {
+            return position;
+        }
+        double eyeHeight = 0.0;
+        if (entity.get("id") instanceof NbtString id) {
+            String type = id.value().indexOf(':') < 0
+                    ? "minecraft:" + id.value() : id.value();
+            eyeHeight = TELEPORT_EYE_HEIGHTS.getOrDefault(type, 0.0);
+        }
+        return new double[]{position[0], position[1] + eyeHeight, position[2]};
+    }
+
+    /**
+     * tp/teleport 的服务端镜像：显式重建本地执行来源的位置、旋转与维度。
+     * 这样相对坐标、面向和 teleport 单参数形式不依赖服务端控制台的默认上下文。
+     */
+    private String mirroredTeleportServerCommand(String command) {
+        List<NbtCompound> entities = context.entityData();
+        String executor = entityTarget(source.executorIndex(), entities);
+        StringBuilder prefix = new StringBuilder("execute");
+        if (executor != null) {
+            prefix.append(" as ").append(executor);
+        }
+        String dimension = ReferencedBlock.normalizeDimension(source.dimension());
+        if (!ReferencedBlock.DEFAULT_DIMENSION.equals(dimension)) {
+            prefix.append(" in ").append(dimension);
+        }
+        prefix.append(" positioned ").append(coordinateText(source.x()))
+                .append(' ').append(coordinateText(source.y()))
+                .append(' ').append(coordinateText(source.z()))
+                .append(" rotated ").append(coordinateText(source.yaw()))
+                .append(' ').append(coordinateText(source.pitch()));
+        return prefix.append(" run ").append(command).toString();
     }
 
     private static NbtIntArray uuidIntArray(UUID uuid) {
@@ -4036,7 +4271,9 @@ public final class FunctionSimulator {
                         for (TargetSelector.Target target : targets) {
                             consumeCommandFork();
                             double[] position = TargetSelector.position(target.entity());
-                            source = previousSource.withPosition(position[0], position[1], position[2]);
+                            double[] rotation = TargetSelector.rotation(target.entity());
+                            source = previousSource.withPosition(position[0], position[1], position[2])
+                                    .withRotation(rotation[0], rotation[1]);
                             executeAtEntityIndex = target.index();
                             executePositionOverridden = false;
                             planExecute(execute, i + 1, new ArrayList<>(stores), plans, call, deferredAs);

@@ -674,6 +674,186 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void teleportBetweenEntitiesCopiesPositionAndRotation() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,64.0d,0.0d],Rotation:[10.0f,20.0f],"
+                        + "UUID:[I;1,2,3,4],data:{keep:1}}"),
+                entity("{id:\"minecraft:cow\",Pos:[5.0d,70.0d,-3.0d],Rotation:[90.0f,-45.0f],"
+                        + "UUID:[I;2,3,4,5]}"),
+                entity("{id:\"minecraft:pig\",Pos:[1.0d,64.0d,1.0d],Rotation:[5.0f,6.0f],"
+                        + "UUID:[I;3,4,5,6],Tags:[\"moved\"]}"),
+                entity("{id:\"minecraft:pig\",Pos:[2.0d,64.0d,2.0d],Rotation:[7.0f,8.0f],"
+                        + "UUID:[I;4,5,6,7]}")));
+
+        Run run = runWithContext(context, """
+                tp @s @e[type=cow,limit=1]
+                teleport @e[type=pig,limit=1] @e[type=cow,limit=1]
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        List<NbtCompound> entities = context.entities();
+        assertEntityTransform(entities.get(0), 5, 70, -3, 90, -45);
+        assertEntityTransform(entities.get(1), 5, 70, -3, 90, -45);
+        assertEntityTransform(entities.get(2), 5, 70, -3, 90, -45);
+        assertEntityTransform(entities.get(3), 2, 64, 2, 7, 8);
+        assertEquals("{keep:1}", entities.get(0).require("data").toSnbt());
+        assertEquals("\"minecraft:pig\"", entities.get(2).require("id").toSnbt());
+        assertEquals("[I;3,4,5,6]", entities.get(2).require("UUID").toSnbt());
+        assertEquals("[\"moved\"]", entities.get(2).require("Tags").toSnbt());
+    }
+
+    @Test
+    void teleportLocationFormsUseSourceRotationOnlyForExecutorForm() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,64.0d,0.0d],Rotation:[10.0f,20.0f],"
+                        + "UUID:[I;1,2,3,4]}"),
+                entity("{id:\"minecraft:cow\",Pos:[5.0d,70.0d,-3.0d],Rotation:[90.0f,-45.0f],"
+                        + "UUID:[I;2,3,4,5]}"),
+                entity("{id:\"minecraft:pig\",Pos:[1.0d,64.0d,1.0d],Rotation:[5.0f,6.0f],"
+                        + "UUID:[I;3,4,5,6]}"),
+                entity("{id:\"minecraft:pig\",Pos:[2.0d,64.0d,2.0d],Rotation:[7.0f,8.0f],"
+                        + "UUID:[I;4,5,6,7]}")));
+
+        Run run = runWithContext(context, """
+                execute at @e[type=cow,limit=1] run teleport ~ ~1 ~
+                tp @e[type=pig] 3 65 4
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        List<NbtCompound> entities = context.entities();
+        assertEntityTransform(entities.get(0), 5, 71, -3, 90, -45);
+        assertEntityTransform(entities.get(2), 3, 65, 4, 5, 6);
+        assertEntityTransform(entities.get(3), 3, 65, 4, 7, 8);
+    }
+
+    @Test
+    void teleportRotationFacingLocationAndEntityAnchor() throws IOException {
+        Run explicit = runWithContext(teleportFacingContext(),
+                "teleport @e[type=pig,limit=1] 20 65 -4 450 -100\n");
+        assertEquals(0, explicit.simulator().getFailedCommandCount(),
+                explicit.recorder().errors.toString());
+        assertEntityTransform(explicit.context().entities().get(1), 20, 65, -4, 90, -100);
+
+        Run facingLocation = runWithContext(teleportFacingContext(),
+                "tp @e[type=pig,limit=1] 0 64 0 facing 0 64 10\n");
+        assertEquals(0, facingLocation.simulator().getFailedCommandCount(),
+                facingLocation.recorder().errors.toString());
+        assertEntityTransform(facingLocation.context().entities().get(1), 0, 64, 0, 0, 0);
+
+        Run facingFeet = runWithContext(teleportFacingContext(),
+                "teleport @e[type=pig,limit=1] 0 64 0 facing entity @p\n");
+        assertEquals(0, facingFeet.simulator().getFailedCommandCount(),
+                facingFeet.recorder().errors.toString());
+        assertEntityTransform(facingFeet.context().entities().get(1), 0, 64, 0, -90, 0);
+
+        Run explicitFeet = runWithContext(teleportFacingContext(),
+                "tp @e[type=pig,limit=1] 0 64 0 facing entity @p feet\n");
+        assertEquals(0, explicitFeet.simulator().getFailedCommandCount(),
+                explicitFeet.recorder().errors.toString());
+        assertEntityTransform(explicitFeet.context().entities().get(1), 0, 64, 0, -90, 0);
+
+        Run facingEyes = runWithContext(teleportFacingContext(),
+                "tp @e[type=pig,limit=1] 0 64 0 facing entity @p eyes\n");
+        assertEquals(0, facingEyes.simulator().getFailedCommandCount(),
+                facingEyes.recorder().errors.toString());
+        double eyePitch = -Math.toDegrees(Math.atan2(1.62, 10.0));
+        assertEntityTransform(facingEyes.context().entities().get(1),
+                0, 64, 0, -90, eyePitch);
+    }
+
+    @Test
+    void teleportResultIsTargetCountAndKeepsOtherNbt() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,64.0d,0.0d],Rotation:[10.0f,20.0f],"
+                        + "UUID:[I;1,2,3,4]}"),
+                entity("{id:\"minecraft:pig\",Pos:[1.0d,64.0d,1.0d],Rotation:[5.0f,6.0f],"
+                        + "UUID:[I;3,4,5,6],Tags:[\"kept\"]}"),
+                entity("{id:\"minecraft:pig\",Pos:[2.0d,64.0d,2.0d],Rotation:[7.0f,8.0f],"
+                        + "UUID:[I;4,5,6,7]}")));
+
+        Run run = runWithContext(context, """
+                execute store result storage t:o count int 1 run tp @e[type=pig] 1 2 3
+                execute store success storage t:o success byte 1 run teleport @e[type=pig] 1 2 3
+                """);
+
+        assertEquals(0, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertEquals("2", root(run, "t:o").require("count").toSnbt(),
+                "teleport 的 result 应是实际传送的实体数量");
+        assertEquals("1b", root(run, "t:o").require("success").toSnbt());
+        List<NbtCompound> entities = context.entities();
+        assertEntityTransform(entities.get(1), 1, 2, 3, 5, 6);
+        assertEntityTransform(entities.get(2), 1, 2, 3, 7, 8);
+        assertEquals("\"minecraft:pig\"", entities.get(1).require("id").toSnbt());
+        assertEquals("[I;3,4,5,6]", entities.get(1).require("UUID").toSnbt());
+        assertEquals("[\"kept\"]", entities.get(1).require("Tags").toSnbt());
+    }
+
+    @Test
+    void teleportRejectsAmbiguousDestinationAndMissingExecutor() throws IOException {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[0.0d,64.0d,0.0d],Rotation:[10.0f,20.0f],"
+                        + "UUID:[I;1,2,3,4]}"),
+                entity("{id:\"minecraft:cow\",Pos:[1.0d,64.0d,0.0d],UUID:[I;2,3,4,5]}"),
+                entity("{id:\"minecraft:cow\",Pos:[2.0d,64.0d,0.0d],UUID:[I;3,4,5,6]}")));
+
+        Run ambiguous = runWithContext(context, """
+                tp @s @e[type=cow]
+                say after
+                """);
+        assertEquals(1, ambiguous.simulator().getFailedCommandCount(),
+                ambiguous.recorder().errors.toString());
+        assertTrue(ambiguous.recorder().errors.getFirst().contains("需要恰好一个实体"),
+                ambiguous.recorder().errors.getFirst());
+        assertEquals(List.of("after"), ambiguous.recorder().says);
+        assertEntityTransform(context.entities().getFirst(), 0, 64, 0, 10, 20);
+
+        MinecraftContext noExecutor = new MinecraftContext();
+        noExecutor.entities(List.of(entity(
+                "{id:\"minecraft:cow\",Pos:[0.0d,64.0d,0.0d],UUID:[I;2,3,4,5]}")));
+        Run missing = runWithContext(noExecutor, "teleport ~ ~ ~\n");
+        assertEquals(1, missing.simulator().getFailedCommandCount());
+        assertTrue(missing.recorder().errors.getFirst().contains("需要执行实体"),
+                missing.recorder().errors.getFirst());
+
+        Run unmatched = runWithContext(teleportFacingContext(),
+                "tp @e[type=ghost] 1 2 3\nsay after\n");
+        assertEquals(0, unmatched.simulator().getFailedCommandCount(),
+                unmatched.recorder().errors.toString());
+        assertTrue(unmatched.recorder().warnings.stream()
+                        .anyMatch(warning -> warning.contains("没有找到匹配目标选择器的实体")),
+                unmatched.recorder().warnings.toString());
+        assertEquals(List.of("after"), unmatched.recorder().says);
+    }
+
+    @Test
+    void teleportMirrorsExplicitSourcePositionAndRotation() throws IOException {
+        Path directory = Files.createTempDirectory(tempDir, "tp-mirror-");
+        Path file = directory.resolve("main.mcfunction");
+        Files.writeString(file, "teleport ~ ~1 ~\n", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(entity(
+                "{id:\"minecraft:player\",Pos:[0.0d,64.0d,0.0d],Rotation:[10.0f,20.0f],"
+                        + "UUID:[I;1,2,3,4]}")));
+        List<String> mirrored = new ArrayList<>();
+        FunctionSimulator simulator = new FunctionSimulator(context, file, null, new Recorder(),
+                SimulationOptions.defaults(), mirrored::add);
+
+        simulator.run();
+
+        assertEquals(0, simulator.getFailedCommandCount(), mirrored.toString());
+        assertEquals(1, mirrored.size(), mirrored.toString());
+        assertTrue(mirrored.getFirst().startsWith("execute as "), mirrored.getFirst());
+        assertTrue(mirrored.getFirst().contains(
+                        " positioned 0 64 0 rotated 10 20 run teleport ~ ~1 ~"),
+                mirrored.getFirst());
+        assertEntityTransform(context.entities().getFirst(), 0, 65, 0, 10, 20);
+    }
+
+    @Test
     void dataMergeSupportsBlockEntityAndStorageTargets() throws IOException {
         Path pack = tempDir.resolve("data-merge-targets");
         Path main = writeFunction(pack, "demo:main", """
@@ -3421,6 +3601,27 @@ class FunctionSimulatorTest {
         assertEquals("demo:void_type", ((NbtString) custom.definition().get("type")).value());
         assertEquals(4, run.context().dimensions().size());
         assertNotNull(run.context().dimension("minecraft:overworld"));
+    }
+
+    private static MinecraftContext teleportFacingContext() {
+        MinecraftContext context = new MinecraftContext();
+        context.entities(List.of(
+                entity("{id:\"minecraft:player\",Pos:[10.0d,64.0d,0.0d],Rotation:[10.0f,20.0f],"
+                        + "UUID:[I;1,2,3,4]}"),
+                entity("{id:\"minecraft:pig\",Pos:[0.0d,64.0d,0.0d],Rotation:[5.0f,6.0f],"
+                        + "UUID:[I;2,3,4,5]}")));
+        return context;
+    }
+
+    private static void assertEntityTransform(NbtCompound entity, double x, double y, double z,
+                                              double yaw, double pitch) {
+        double[] position = TargetSelector.position(entity);
+        assertEquals(x, position[0], 1e-6);
+        assertEquals(y, position[1], 1e-6);
+        assertEquals(z, position[2], 1e-6);
+        double[] rotation = TargetSelector.rotation(entity);
+        assertEquals(yaw, rotation[0], 1e-4);
+        assertEquals(pitch, rotation[1], 1e-4);
     }
 
     private static NbtCompound entity(String snbt) {

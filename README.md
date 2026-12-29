@@ -19,7 +19,7 @@ RedTrace 与真实 Minecraft 服务器采用以下硬性分工：
 - **RedTrace 负责模拟**：所有纯数据组件（`storage`、`scoreboard` 等）以及所有纯客户端输出组件（`say`、`tellraw`、`title` 等）。
 - **真实 Minecraft 服务器负责模拟**：实体、方块等依赖真实世界状态的组件。
 
-RedTrace 不在本地重建实体、方块或世界存档；需要真实世界状态的命令应由真实服务器执行。当前版本在服务端路径中（调试模式，或普通模式已注入/检测到可用服务端时）通过 Minecraft 服务端控制台命令接口接通真实服务端：就绪后冻结游戏、把当前游戏上下文的全部 gamerule 规则同步到服务端、把当前已加载实体的 NBT 读回游戏上下文，并通过命令镜像与服务端优先适配器执行命令（普通命令成功后按执行顺序发送，`tellraw` 先发送再输出本地格式化文本，`tag remove`/计分板目标删除先发送再同步本地，非 dummy 计分板在读取前按需刷新）；`execute`、`function`、`return` 只在本地调度，不重复发送，但 `execute ... run` 中实际执行的叶子命令会补回最终执行上下文，按 `execute as <执行者UUID> [at <坐标实体UUID>] [positioned <x> <y> <z>] run <叶子命令>` 发送，每个最终到达 `run` 的实体分支各发一条，宏函数发送已经替换参数后的命令。当前仍由本地解释器决定执行顺序、条件和函数展开，其他需要真实世界状态的命令仍需先由本地解析器支持，现有本地支持范围仍以“支持的命令”为准。
+RedTrace 不在本地重建实体、方块或世界存档；需要真实世界状态的命令应由真实服务器执行。当前版本在服务端路径中（调试模式，或普通模式已注入/检测到可用服务端时）通过 Minecraft 服务端控制台命令接口接通真实服务端：就绪后冻结游戏、把当前游戏上下文的全部 gamerule 规则同步到服务端、把当前已加载实体的 NBT 读回游戏上下文，并通过命令镜像与服务端优先适配器执行命令（普通命令成功后按执行顺序发送，`tellraw` 先发送再输出本地格式化文本，`tag remove`/计分板目标删除先发送再同步本地，非 dummy 计分板在读取前按需刷新）；`execute`、`function`、`return` 只在本地调度，不重复发送，但 `execute ... run` 中实际执行的叶子命令会补回最终执行上下文，按 `execute as <执行者UUID> [at <坐标实体UUID>] [positioned <x> <y> <z>] run <叶子命令>` 发送（`tp`/`teleport` 另外显式补回 `rotated`，见对应小节），每个最终到达 `run` 的实体分支各发一条，宏函数发送已经替换参数后的命令。当前仍由本地解释器决定执行顺序、条件和函数展开，其他需要真实世界状态的命令仍需先由本地解析器支持，现有本地支持范围仍以“支持的命令”为准。
 
 ## 快速开始
 
@@ -770,6 +770,34 @@ Java 版语法 `summon <entity> [<pos>] [<nbt>]`：
 - 没有同步服务端执行通道（普通本地模拟）时，退化为生成最小实体 NBT（`id`、`Pos`、`Motion`、`Rotation`、随机 `UUID`），应用 NBT 后保存到游戏上下文
 - Minecraft 26.3 的 `/data merge entity` 不会改写已经生成实体的 `UUID`；若 `summon` 的 NBT 中写了 `UUID`，最终保存的是服务端实际 UUID（与直接用 `/summon` 指定 UUID 的行为不同）
 
+### `tp` / `teleport`
+
+`tp` 是 `teleport` 的别名，支持以下 Java 版语法：
+
+```mcfunction
+teleport <destination>
+teleport <targets> <destination>
+teleport <location>
+teleport <targets> <location>
+teleport <targets> <location> <rotation>
+teleport <targets> <location> facing <facingLocation>
+teleport <targets> <location> facing entity <facingEntity> [<facingAnchor>]
+
+<rotation> := <yaw> <pitch>
+<facingAnchor> := eyes | feet
+```
+
+- `<destination>`、`<targets>` 与 `<facingEntity>` 支持目标选择器、玩家名/UUID、离线玩家名和实体 `CustomName`/`name`。`<targets>` 选择器可以匹配多个实体；`<destination>` 和 `<facingEntity>` 必须恰好选中一个实体。目标选择器没有匹配实体时按既有规则输出警告并失败 0，不中止后续命令；目标不唯一、目标字符串无效等产生命令错误
+- `<location>` 与 `<facingLocation>` 是坐标参数，`~` 相对于当前执行来源的位置，而不是被传送实体的位置
+- `teleport <destination>` 把当前执行实体传送到 destination 实体的位置，并复制该实体的 `Rotation`（没有 `Rotation` 时按 `0 0`）；`teleport <targets> <destination>` 对每个目标执行同样的位置与旋转复制
+- `teleport <location>` 传送当前执行实体，并把旋转设置为当前**命令执行来源**的旋转（`execute at <entity>` 会把来源旋转设为该实体的旋转）；`teleport <targets> <location>` 只修改位置，保留每个目标原有的 `Rotation`
+- `teleport <targets> <location> <rotation>` 把 yaw、pitch 写入 `Rotation`；原版会把角度归一到 `[-180, 180)`
+- `facing <facingLocation>` 从**传送后**的位置朝向指定坐标；`facing entity <facingEntity>` 默认使用 `feet` 锚点，`eyes` 使用实体的眼部高度（内置玩家、盔甲架、猪、牛、羊、鸡、僵尸、骷髅、苦力怕、蜘蛛、末影人、村民、铁傀儡等常用实体；未收录的实体按脚部处理）。yaw/pitch 按原版公式计算并归一到 `[-180, 180)`
+- 传送只改写实体的 `Pos` 与 `Rotation`（需要保留旋转的形式不改写 `Rotation`），`UUID`、`id`、`Tags` 和其他 NBT 保持不变。成功时命令 result 是实际传送的实体数量，`execute store result` 保存该数量，`execute store success` 为 `1`
+- 单参数形式（`<destination>` 或 `<location>`）需要一个执行实体；没有执行实体时产生命令错误。`<targets> ...` 形式明确指定目标，不要求有执行实体
+- 调试/服务端模式下，`tp`/`teleport` 的镜像命令会始终显式补回本地执行来源：`execute as <执行者UUID> [in <维度>] positioned <来源坐标> rotated <来源yaw> <来源pitch> run <原命令>`，使服务端的相对坐标、朝向和单参数形式与本地模拟一致
+- 语法高亮：`tp`/`teleport` 命令名为蓝色，目标选择器及其参数、裸目标名称/UUID、坐标和旋转数字、`facing`/`entity`/`eyes`/`feet` 关键字分别使用对应语义配色
+
 ### `team`
 
 ```mcfunction
@@ -1192,6 +1220,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 实现 `tp`/`teleport` 命令的七种 Java 版语法：传送到实体、传送到坐标（不指定目标时使用执行者）、显式目标+坐标（保留目标旋转）、显式 rotation、facing 坐标和 facing entity（默认 `feet`，支持 `eyes`）。传送更新实体 NBT 的 `Pos`/`Rotation`（保留其余 NBT），成功 result 为实际传送实体数量。执行来源新增 yaw/pitch 追踪，`execute at` 会同步目标实体的旋转，供 `teleport <location>` 使用。`facing` 使用原版 atan2 公式与角度归一；内置常用实体眼部高度，未知实体按脚部处理。调试服务端镜像会为 `tp`/`teleport` 显式补回 `as`、`positioned`、`rotated` 与维度，保持本地/服务端上下文一致。新增词法/语法、解析诊断、命令执行、结果计数、错误、服务端镜像和高亮回归测试；`tp`/`teleport` 不再被诊断为未支持命令。
 - 修复 `execute if/unless block` 中方块标签未识别为自定义标签链接的问题：静态 `#namespace:path` 方块标签现在使用亮青下划线链接样式，`C-c g` 打开 `data/<namespace>/tags/block/<path>.json`（兼容旧 `blocks` 目录），并支持悬停预览、Find file 历史和每文件光标恢复；普通方块 ID 仍保持青绿配色。含宏占位符的 `#$(name)`（如宏行中的 `#$(match)`）在展开前无法静态解析，保持宏配色且不生成链接。新增用户给出的 `$execute unless block ~ ~ ~ #vm:excluded_blocks if block ~ ~ ~ #$(match) ...` 高亮测试，以及方块标签跳转和悬停预览回归测试。
 - 实现 `data remove (block <pos>|entity <target>|storage <storage-id>) <path>`：删除对应目标路径选中的所有标签，成功时结果为 `1`，路径不存在或没有选中任何标签时失败。`block` 缺少方块实体 NBT 时沿用调试服务端回读，删除后清除该方块的谓词缓存；`entity` 必须恰好选中一个实体，删除不会移除实体已有的 `UUID` 和实体类型 `id`；`storage` 保持原有行为。语法高亮现在与 `get`/`merge`/`modify` 一致地区分三种目标：`block` 坐标为数字色，`entity` 目标按选择器/实体目标配色，`storage` 资源位置及后续 NBT 路径分别着色。新增三类目标的删除、谓词缓存清理、身份字段保留、错误路径、解析诊断与高亮回归测试。
 - 修复 `tellraw` 语法高亮：目标选择器（如 `@s`）现在使用选择器/实体目标配色，后面的文本组件按 JSON/SNBT 语法分别着色键、字符串值、数字和布尔值，不再把目标和整个组件都当作绿色字符串。新增用户给出的 `tellraw @s {"text":"VeinMiner enabled for you.","color":"green"}` 以及 `execute run tellraw ...` 的高亮回归测试。
