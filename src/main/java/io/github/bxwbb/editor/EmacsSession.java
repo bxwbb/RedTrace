@@ -137,9 +137,18 @@ public final class EmacsSession {
     private int findFileHistoryIndex = -1;
     private String findFileHistoryDraft = "";
     static final long HOVER_PREVIEW_DELAY_MILLIS = 650;
+    static final long DIAGNOSTIC_CARD_DELAY_MILLIS = 300;
     private String hoverPendingKey;
     private long hoverPendingSinceMillis;
     private HoverPreview hoverPreview;
+    private String diagnosticPendingKey;
+    private long diagnosticPendingSinceMillis;
+    private String diagnosticDismissedKey;
+    private EditorDiagnostic diagnosticCard;
+    private EditorBuffer diagnosticCacheBuffer;
+    private long diagnosticCacheVersion = -1;
+    private List<EditorDiagnostic> diagnosticCache = List.of();
+    private final List<RuntimeFailure> runtimeFailures = new ArrayList<>();
     private final List<String> killRing = new ArrayList<>();
     private final Deque<String> startMenuHistory = new ArrayDeque<>();
     private final List<String> extendedCommandHistory = new ArrayList<>();
@@ -242,6 +251,8 @@ public final class EmacsSession {
     }
 
     record HoverPreview(String token, Path target, List<String> lines) {
+    }
+    private record RuntimeFailure(Path source, String sourceContent, int line, String message) {
     }
     private MinibufferAction minibufferAction = MinibufferAction.FIND_FILE;
     private Path pendingOverwritePath;
@@ -646,7 +657,12 @@ public final class EmacsSession {
 
     public void handleKey(KeyEvent key) {
         Objects.requireNonNull(key, "key");
+        boolean diagnosticWasShown = diagnosticCard != null;
         clearHoverPreview();
+        clearDiagnosticCard();
+        if (diagnosticWasShown && key.kind() == KeyEvent.Kind.ESCAPE) {
+            diagnosticDismissedKey = diagnosticLineKey();
+        }
         if (key.kind() == KeyEvent.Kind.EOF) {
             terminateActiveDebugSession(false);
             quitRequested = true;
@@ -3110,6 +3126,8 @@ public final class EmacsSession {
             beginContextSave();
         } else if (isPlainCharacter(key, 'g')) {
             followFunctionLink();
+        } else if (isPlainCharacter(key, '!')) {
+            showDiagnosticAtPoint();
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
             message = EditorLocalization.t("Quit");
         } else {
@@ -3195,6 +3213,7 @@ public final class EmacsSession {
                 new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
                 new ExtendedCommand("redtrace-continue", this::debugContinueCommand),
                 new ExtendedCommand("redtrace-toggle-breakpoint", this::toggleBreakpointAtCurrentLine),
+                new ExtendedCommand("show-diagnostic", this::showDiagnosticAtPoint),
                 new ExtendedCommand("mts", this::showMinecraftTestServerUsage),
                 new ExtendedCommand("minecraft_test_server", this::showMinecraftTestServerUsage));
     }
@@ -3447,6 +3466,7 @@ public final class EmacsSession {
 
     private void presentSimulationResult(OutputTarget outputTarget, SimulationRunner.Result result,
                                          String serverNotice) {
+        replaceRuntimeFailures(result.diagnostics());
         EditorBuffer reportBuffer = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
                 result.bufferText(), result.styledLines());
         installOutputBuffer(outputTarget, reportBuffer);
@@ -3601,6 +3621,7 @@ public final class EmacsSession {
         debugOriginGoalColumn = selected.goalColumn;
         debugOutputLines.clear();
         debugFormattedOutputLines.clear();
+        runtimeFailures.clear();
         pendingDebugOutputs.clear();
         debugLineSummaries.clear();
         debugLineMutations.clear();
@@ -3757,6 +3778,10 @@ public final class EmacsSession {
                 case DebugEvent.Error error -> {
                     addDebugOutputLine(FormattedText.plain("[错误] " + error.message())
                             .withTimestamp(debugClock.current(), SimulationOutputLevel.ERROR));
+                    if (error.location() != null) {
+                        addRuntimeFailure(error.location().source(), error.location().line(),
+                                error.message());
+                    }
                     debugReportDirty = true;
                 }
                 case DebugEvent.Command command -> {
@@ -4908,8 +4933,15 @@ public final class EmacsSession {
         return line.substring(index + 1, end).equals("predicate");
     }
 
-    /** 主循环定时调用：光标在可解析超链接上持续停留达到阈值后生成代码预览数据。 */
+    /**
+     * 主循环定时调用：光标在出错行停留后显示诊断卡片；没有诊断时继续原有的函数链接预览逻辑。
+     * 诊断优先于函数链接预览，避免两张卡片同时覆盖代码。
+     */
     public void tickHover(long nowMillis) {
+        if (updateDiagnosticHover(nowMillis)) {
+            clearHoverPreview();
+            return;
+        }
         if (mode != InputMode.NORMAL || debugSessionActive() || !selected.buffer.isMcFunction()) {
             clearHoverPreview();
             return;
@@ -4937,6 +4969,207 @@ public final class EmacsSession {
         } catch (IOException | RuntimeException exception) {
             clearHoverPreview();
         }
+    }
+
+    /** @return 当前行是否有诊断（包括等待停留、按 Esc 抑制或卡片已显示），用于阻止函数预览抢占。 */
+    private boolean updateDiagnosticHover(long nowMillis) {
+        if (mode != InputMode.NORMAL || !selected.buffer.isMcFunction()) {
+            clearDiagnosticCard();
+            return false;
+        }
+        String context = diagnosticContextKey();
+        String lineKey = diagnosticLineKey();
+        if (diagnosticDismissedKey != null && !diagnosticDismissedKey.equals(lineKey)) {
+            diagnosticDismissedKey = null;
+        }
+        if (diagnosticCard != null) {
+            return true;
+        }
+        if (lineKey.equals(diagnosticDismissedKey)) {
+            return true;
+        }
+        if (!context.equals(diagnosticPendingKey)) {
+            diagnosticPendingKey = context;
+            diagnosticPendingSinceMillis = nowMillis;
+            return false;
+        }
+        if (nowMillis - diagnosticPendingSinceMillis < DIAGNOSTIC_CARD_DELAY_MILLIS) {
+            return false;
+        }
+        List<EditorDiagnostic> diagnostics = diagnosticsOnCurrentLine();
+        if (diagnostics.isEmpty()) {
+            return false;
+        }
+        diagnosticCard = chooseDiagnostic(diagnostics, selected.buffer.line(selected.lineIndex),
+                selected.charOffset);
+        return true;
+    }
+
+    /** C-c ! 或 M-x show-diagnostic：在当前出错行打开悬浮诊断卡片。 */
+    private void showDiagnosticAtPoint() {
+        clearHoverPreview();
+        clearDiagnosticCard();
+        if (!selected.buffer.isMcFunction()) {
+            message = EditorLocalization.t("Diagnostics are only supported in .mcfunction files");
+            return;
+        }
+        List<EditorDiagnostic> diagnostics = diagnosticsOnCurrentLine();
+        if (diagnostics.isEmpty()) {
+            message = EditorLocalization.t("No diagnostic on this line");
+            return;
+        }
+        diagnosticCard = chooseDiagnostic(diagnostics, selected.buffer.line(selected.lineIndex),
+                selected.charOffset);
+        diagnosticDismissedKey = null;
+        message = "";
+    }
+
+    EditorDiagnostic diagnosticCard() {
+        return diagnosticCard;
+    }
+
+    private List<EditorDiagnostic> diagnosticsOnCurrentLine() {
+        List<EditorDiagnostic> diagnostics = diagnosticsFor(selected.buffer);
+        int lineNumber = selected.lineIndex + 1;
+        if (diagnostics.isEmpty()) {
+            return List.of();
+        }
+        List<EditorDiagnostic> onLine = new ArrayList<>();
+        for (EditorDiagnostic diagnostic : diagnostics) {
+            if (diagnostic.line() == lineNumber) {
+                onLine.add(diagnostic);
+            }
+        }
+        return onLine;
+    }
+
+    private EditorDiagnostic chooseDiagnostic(List<EditorDiagnostic> diagnostics, String sourceLine,
+                                              int cursorCharOffset) {
+        EditorDiagnostic best = diagnostics.getFirst();
+        int bestDistance = Integer.MAX_VALUE;
+        for (EditorDiagnostic diagnostic : diagnostics) {
+            int errorOffset = charOffsetForDiagnosticColumn(sourceLine, diagnostic.column());
+            int distance = Math.abs(errorOffset - cursorCharOffset);
+            if (distance < bestDistance) {
+                best = diagnostic;
+                bestDistance = distance;
+            }
+        }
+        return best;
+    }
+
+    private static int charOffsetForDiagnosticColumn(String line, int column) {
+        if (column <= 0) {
+            return 0;
+        }
+        int target = column - 1;
+        int index = 0;
+        int seen = 0;
+        while (index < line.length() && seen < target) {
+            index += Character.charCount(line.codePointAt(index));
+            seen++;
+        }
+        return index;
+    }
+
+    private String diagnosticContextKey() {
+        EditorBuffer buffer = selected.buffer;
+        return System.identityHashCode(selected) + ":" + System.identityHashCode(buffer)
+                + ":" + buffer.contentVersion() + ":" + selected.lineIndex + ":" + selected.charOffset;
+    }
+
+    /** Esc 抑制自动重开时按“窗口 + 缓冲区内容 + 行”判断，同一行内移动光标不会解除抑制。 */
+    private String diagnosticLineKey() {
+        EditorBuffer buffer = selected.buffer;
+        return System.identityHashCode(selected) + ":" + System.identityHashCode(buffer)
+                + ":" + buffer.contentVersion() + ":" + selected.lineIndex;
+    }
+
+    private List<EditorDiagnostic> diagnosticsFor(EditorBuffer buffer) {
+        if (!buffer.isMcFunction()) {
+            return List.of();
+        }
+        if (diagnosticCacheBuffer != buffer || diagnosticCacheVersion != buffer.contentVersion()) {
+            diagnosticCache = CommandDiagnostics.parse(buffer);
+            diagnosticCacheBuffer = buffer;
+            diagnosticCacheVersion = buffer.contentVersion();
+        }
+        if (runtimeFailures.isEmpty() || buffer.path().isEmpty()) {
+            return diagnosticCache;
+        }
+        Path source = buffer.path().orElseThrow().toAbsolutePath().normalize();
+        String content = buffer.content();
+        List<EditorDiagnostic> result = new ArrayList<>(diagnosticCache);
+        for (RuntimeFailure failure : runtimeFailures) {
+            if (!failure.source().equals(source)
+                    || !failure.sourceContent().equals(content)
+                    || failure.line() < 1 || failure.line() > buffer.lineCount()) {
+                continue;
+            }
+            result.add(CommandDiagnostics.runtime(buffer.line(failure.line() - 1),
+                    failure.line(), failure.message()));
+        }
+        result.sort((left, right) -> left.line() != right.line()
+                ? Integer.compare(left.line(), right.line())
+                : Integer.compare(left.column(), right.column()));
+        return List.copyOf(result);
+    }
+
+    /** 用最近一次普通模拟的运行期错误替换旧快照；解析错误由当前缓冲区实时解析。 */
+    private void replaceRuntimeFailures(List<SimulationRunner.SimulationError> errors) {
+        runtimeFailures.clear();
+        Map<Path, String> sourceContents = new HashMap<>();
+        for (SimulationRunner.SimulationError error : errors) {
+            Path source;
+            try {
+                source = Path.of(error.source()).toAbsolutePath().normalize();
+            } catch (InvalidPathException exception) {
+                continue;
+            }
+            String content = sourceContents.computeIfAbsent(source, this::sourceTextFor);
+            if (content != null) {
+                runtimeFailures.add(new RuntimeFailure(source, content,
+                        error.line(), error.message()));
+            }
+        }
+    }
+
+    /** 记录一个运行期错误的失败文件快照；缓冲区内容改动后旧诊断自动失效。 */
+    private void addRuntimeFailure(String source, int line, String message) {
+        Path path;
+        try {
+            path = Path.of(source).toAbsolutePath().normalize();
+        } catch (InvalidPathException exception) {
+            return;
+        }
+        String content = sourceTextFor(path);
+        if (content == null) {
+            return;
+        }
+        runtimeFailures.add(new RuntimeFailure(path, content, line, message));
+    }
+
+    private String sourceTextFor(Path normalized) {
+        for (EditorWindow window : windows()) {
+            if (window.buffer.path().filter(normalized::equals).isPresent()) {
+                return window.buffer.content();
+            }
+        }
+        try {
+            String text = Files.readString(normalized, java.nio.charset.StandardCharsets.UTF_8);
+            if (text.startsWith("\uFEFF")) {
+                text = text.substring(1);
+            }
+            return text.replace("\r\n", "\n").replace('\r', '\n');
+        } catch (IOException | RuntimeException exception) {
+            return null;
+        }
+    }
+
+    private void clearDiagnosticCard() {
+        diagnosticPendingKey = null;
+        diagnosticPendingSinceMillis = 0;
+        diagnosticCard = null;
     }
 
     HoverPreview hoverPreview() {

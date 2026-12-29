@@ -25,8 +25,13 @@ final class SimulationRunner {
 
     static final String OUTPUT_BUFFER_NAME = "*RedTrace Output*";
 
+    /** 一次模拟中带源码位置的运行期错误，供悬浮诊断卡片使用。 */
+    record SimulationError(String source, int line, String command, String message) {
+    }
+
     record Result(String bufferText, boolean success, long executedCommands, long failedCommands,
-                  String fatalMessage, List<FormattedText> styledLines) {
+                  String fatalMessage, List<FormattedText> styledLines,
+                  List<SimulationError> diagnostics) {
     }
 
     private SimulationRunner() {
@@ -48,6 +53,7 @@ final class SimulationRunner {
                       ServerCommandMirror serverCommandMirror) {
         List<String> outputLines = new ArrayList<>();
         List<FormattedText> styledOutputLines = new ArrayList<>();
+        List<SimulationError> diagnostics = new ArrayList<>();
         FunctionSimulator simulator = new FunctionSimulator(
                 context, mainFile, null,
                 new SimulationListener() {
@@ -57,6 +63,9 @@ final class SimulationRunner {
                             String line = "[错误] " + call.location() + " | " + result.error();
                             outputLines.add(line);
                             styledOutputLines.add(timestamped(context, line, SimulationOutputLevel.ERROR));
+                            diagnostics.add(new SimulationError(
+                                    call.location().source(), call.location().line(),
+                                    call.command(), result.error()));
                         }
                     }
 
@@ -132,7 +141,8 @@ final class SimulationRunner {
         }
         StringBuilder text = new StringBuilder();
         for (FormattedText line : reportLines) text.append(line.plain()).append('\n');
-        return new Result(text.toString(), success, executed, failed, fatalMessage, List.copyOf(reportLines));
+        return new Result(text.toString(), success, executed, failed, fatalMessage,
+                List.copyOf(reportLines), List.copyOf(diagnostics));
     }
 
     private static String detailOf(Throwable exception) {

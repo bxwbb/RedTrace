@@ -76,6 +76,17 @@ public final class EmacsRenderer {
     private static final String HOVER_POPUP_BG_STYLE = "\u001b[48;2;30;30;46m";
     private static final String HOVER_POPUP_TEXT_STYLE =
             HOVER_POPUP_BG_STYLE + "\u001b[38;2;205;214;244m";
+    /** 出错行的悬浮诊断卡片；与函数预览共用深色底，但用红色边框和错误强调色区分。 */
+    private static final String DIAGNOSTIC_POPUP_BORDER_STYLE =
+            "\u001b[1;48;2;30;30;46m\u001b[38;2;243;139;168m";
+    private static final String DIAGNOSTIC_POPUP_MESSAGE_STYLE =
+            HOVER_POPUP_BG_STYLE + "\u001b[1;38;2;243;139;168m";
+    private static final String DIAGNOSTIC_POPUP_SUGGESTION_STYLE =
+            HOVER_POPUP_BG_STYLE + "\u001b[38;2;166;227;161m";
+    private static final String DIAGNOSTIC_POPUP_HINT_STYLE =
+            HOVER_POPUP_BG_STYLE + "\u001b[38;2;166;173;200m";
+    private static final String DIAGNOSTIC_POPUP_CARET_STYLE =
+            HOVER_POPUP_BG_STYLE + "\u001b[1;38;2;243;139;168m";
     private static final String WHITE_TEXT = "\u001b[38;2;255;255;255m";
     static final String REGION_SELECTION_BG = "\u001b[48;2;88;91;112m";
     private static final String REGION_RESET_BG = "\u001b[49m";
@@ -216,6 +227,7 @@ public final class EmacsRenderer {
             applyRegionHighlight(session, lines, selectedPlacement, gutterWidth, contentRows,
                     selectedTextColumns, rows, columns);
             applyHoverPreview(session, lines, cursorRow, cursorColumn, rows, columns);
+            applyDiagnosticCard(session, lines, cursorRow, cursorColumn, rows, columns);
         }
 
         return new Screen(lines, cursorRow, cursorColumn);
@@ -431,6 +443,142 @@ public final class EmacsRenderer {
         if (fileName.endsWith(".mcfunction")) return McFunctionHighlighter.highlight(text);
         if (EditorBuffer.isTagJsonPath(target)) return JsonTagHighlighter.highlight(text);
         return null;
+    }
+
+    /** 在光标行附近覆盖绘制诊断卡片；卡片内容不占用缓冲区文本或光标列。 */
+    private static void applyDiagnosticCard(EmacsSession session, List<String> lines,
+                                             int cursorRow, int cursorColumn, int rows, int columns) {
+        EditorDiagnostic diagnostic = session.diagnosticCard();
+        if (diagnostic == null || columns < 4 || rows < 4) return;
+        String title = diagnosticTitle(diagnostic);
+        String footer = EditorLocalization.t("Esc close");
+        int naturalWidth = diagnosticNaturalWidth(diagnostic, title, footer);
+        int width = Math.min(columns, Math.min(100, Math.max(24, naturalWidth)));
+        if (width < 4) return;
+        int contentWidth = width - 4;
+        List<String> body = buildDiagnosticBody(diagnostic, contentWidth);
+        int bodyRows = rows - 1;
+        int maxContentRows = Math.max(1, bodyRows - 2);
+        if (body.size() > maxContentRows) {
+            body = new ArrayList<>(body.subList(0, maxContentRows));
+            body.set(body.size() - 1,
+                    DIAGNOSTIC_POPUP_HINT_STYLE + DisplayWidth.fitWidth("...", contentWidth));
+        }
+        int height = body.size() + 2;
+        if (height > bodyRows) return;
+        int top = cursorRow + 1;
+        if (top + height > bodyRows) {
+            int above = cursorRow - height;
+            top = above >= 0 ? above : Math.max(0, bodyRows - height);
+        }
+        top = Math.max(0, Math.min(top, bodyRows - height));
+        List<String> popup = buildDiagnosticPopup(title, body, footer, width);
+        int left = Math.max(0, Math.min(cursorColumn, columns - width));
+        for (int row = 0; row < popup.size(); row++) {
+            int screenRow = top + row;
+            if (screenRow < 0 || screenRow >= bodyRows) break;
+            lines.set(screenRow, overlayRow(lines.get(screenRow), left, popup.get(row), width));
+        }
+    }
+
+    private static int diagnosticNaturalWidth(EditorDiagnostic diagnostic, String title, String footer) {
+        int width = Math.max(DisplayWidth.widthOf(title) + 5, DisplayWidth.widthOf(footer) + 5);
+        width = Math.max(width, DisplayWidth.widthOf(diagnostic.command()) + 4);
+        for (String text : Arrays.asList(diagnostic.message(), diagnostic.suggestion(), diagnostic.hint())) {
+            if (text != null) {
+                width = Math.max(width,
+                        DisplayWidth.widthOf(DisplayWidth.sanitizeSingleLine(text)) + 4);
+            }
+        }
+        return width;
+    }
+
+    private static List<String> buildDiagnosticBody(EditorDiagnostic diagnostic, int contentWidth) {
+        List<String> rows = new ArrayList<>();
+        String command = diagnostic.command();
+        List<WrapSegment> segments = wrapSegments(command, contentWidth);
+        int[] styles = McFunctionHighlighter.highlight(command);
+        int caretColumn = diagnostic.column() > 0
+                ? DisplayWidth.columnAt(command,
+                charOffsetForDiagnosticColumn(command, diagnostic.column())) : -1;
+        int caretSegment = -1;
+        if (caretColumn >= 0) {
+            for (int i = 0; i < segments.size(); i++) {
+                WrapSegment segment = segments.get(i);
+                int endColumn = DisplayWidth.columnAt(command, segment.end());
+                if (caretColumn < endColumn || i == segments.size() - 1) {
+                    caretSegment = i;
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < segments.size(); i++) {
+            WrapSegment segment = segments.get(i);
+            int startColumn = DisplayWidth.columnAt(command, segment.start());
+            String rendered = DisplayWidth.renderRange(command, startColumn, contentWidth, styles)
+                    .replace(RESET, RESET + HOVER_POPUP_BG_STYLE);
+            rows.add(HOVER_POPUP_TEXT_STYLE + rendered);
+            if (i == caretSegment) {
+                int offset = Math.max(0, Math.min(contentWidth - 1, caretColumn - startColumn));
+                rows.add(DIAGNOSTIC_POPUP_CARET_STYLE
+                        + DisplayWidth.fitWidth(" ".repeat(offset) + "^", contentWidth));
+            }
+        }
+        appendDiagnosticText(rows, diagnostic.message(), DIAGNOSTIC_POPUP_MESSAGE_STYLE, contentWidth);
+        appendDiagnosticText(rows, diagnostic.suggestion(), DIAGNOSTIC_POPUP_SUGGESTION_STYLE,
+                contentWidth);
+        appendDiagnosticText(rows, diagnostic.hint(), DIAGNOSTIC_POPUP_HINT_STYLE, contentWidth);
+        return rows;
+    }
+
+    private static void appendDiagnosticText(List<String> rows, String text, String style,
+                                             int contentWidth) {
+        if (text == null || text.isBlank()) return;
+        String safe = DisplayWidth.sanitizeSingleLine(text);
+        for (WrapSegment segment : wrapSegments(safe, contentWidth)) {
+            String piece = safe.substring(segment.start(), segment.end());
+            rows.add(style + DisplayWidth.renderRange(piece, 0, contentWidth));
+        }
+    }
+
+    private static int charOffsetForDiagnosticColumn(String line, int column) {
+        int target = Math.max(0, column - 1);
+        int index = 0;
+        int seen = 0;
+        while (index < line.length() && seen < target) {
+            index += Character.charCount(line.codePointAt(index));
+            seen++;
+        }
+        return index;
+    }
+
+    private static String diagnosticTitle(EditorDiagnostic diagnostic) {
+        String kind = switch (diagnostic.kind()) {
+            case PARSE_ERROR -> EditorLocalization.t("Parse error");
+            case UNSUPPORTED -> EditorLocalization.t("Not supported");
+            case RUNTIME_ERROR -> EditorLocalization.t("Runtime error");
+        };
+        return diagnostic.column() > 0
+                ? EditorLocalization.t("Line %d, column %d · %s",
+                diagnostic.line(), diagnostic.column(), kind)
+                : EditorLocalization.t("Line %d · %s", diagnostic.line(), kind);
+    }
+
+    private static List<String> buildDiagnosticPopup(String title, List<String> body, String footer,
+                                                      int width) {
+        List<String> popup = new ArrayList<>();
+        String fittedTitle = DisplayWidth.fitWidth(title, Math.max(0, width - 5)).stripTrailing();
+        String topBorder = "┌─ " + fittedTitle + " "
+                + "─".repeat(Math.max(0, width - 5 - DisplayWidth.widthOf(fittedTitle))) + "┐";
+        popup.add(DIAGNOSTIC_POPUP_BORDER_STYLE + topBorder + RESET);
+        for (String row : body) {
+            popup.add(HOVER_POPUP_TEXT_STYLE + "│ " + row + RESET + " │" + RESET);
+        }
+        String fittedFooter = DisplayWidth.fitWidth(footer, Math.max(0, width - 5)).stripTrailing();
+        String bottomBorder = "└─ " + fittedFooter + " "
+                + "─".repeat(Math.max(0, width - 5 - DisplayWidth.widthOf(fittedFooter))) + "┘";
+        popup.add(DIAGNOSTIC_POPUP_BORDER_STYLE + bottomBorder + RESET);
+        return popup;
     }
 
     private static String overlayRow(String originalAnsi, int left, String overlayAnsi, int width) {

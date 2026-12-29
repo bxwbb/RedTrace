@@ -33,6 +33,7 @@ public final class EditorBuffer {
     private final boolean welcome;
     private ChoiceMenu menu;
     private boolean modified;
+    private long contentVersion;
     private List<FormattedText> formattedLines = List.of();
 
     private static final Comparator<Entry> ENTRY_ORDER = Comparator
@@ -211,6 +212,16 @@ public final class EditorBuffer {
         return lines.get(index);
     }
 
+    /** 当前缓冲区的完整文本，使用归一化后的 LF 换行。用于解析诊断，不改变保存格式。 */
+    String content() {
+        return String.join("\n", lines);
+    }
+
+    /** 每次文本修改递增；诊断缓存与运行期错误快照据此判断是否过期。 */
+    long contentVersion() {
+        return contentVersion;
+    }
+
     public boolean isDirectoryListing() {
         return directoryListing;
     }
@@ -285,18 +296,21 @@ public final class EditorBuffer {
         requireEditable();
         lines.set(lineIndex, content);
         modified = true;
+        contentVersion++;
     }
 
     void insertLine(int lineIndex, String content) {
         requireEditable();
         lines.add(lineIndex, content);
         modified = true;
+        contentVersion++;
     }
 
     void removeLine(int lineIndex) {
         requireEditable();
         lines.remove(lineIndex);
         modified = true;
+        contentVersion++;
     }
 
     void insertInLine(int lineIndex, int charOffset, String text) {
@@ -304,6 +318,7 @@ public final class EditorBuffer {
         String line = lines.get(lineIndex);
         lines.set(lineIndex, line.substring(0, charOffset) + text + line.substring(charOffset));
         modified = true;
+        contentVersion++;
     }
 
     void splitLine(int lineIndex, int charOffset) {
@@ -312,6 +327,7 @@ public final class EditorBuffer {
         lines.set(lineIndex, line.substring(0, charOffset));
         lines.add(lineIndex + 1, line.substring(charOffset));
         modified = true;
+        contentVersion++;
     }
 
     /** 用 replacement 替换从 (startLine,startOffset) 到 (endLine,endOffset) 的区域。 */
@@ -343,6 +359,7 @@ public final class EditorBuffer {
         lines.subList(startLine, endLine + 1).clear();
         lines.addAll(startLine, replacementLines);
         modified = true;
+        contentVersion++;
     }
 
     private void requireEditable() {

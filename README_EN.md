@@ -93,6 +93,7 @@ Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a t
 | `C-c i` | Step into while paused |
 | `C-c C-n` / `C-c n` | Continue to the next breakpoint or completion |
 | `C-c C-f` | While paused, release or lock the source-file cursor: arrows, `C-n`/`C-p` and other movement keys can move the cursor and scroll the viewport; press again to return to the paused line and its inline tree |
+| `C-c !` | Show the diagnostic card at the current `.mcfunction` line, with source text, error column, reason, suggestion and hint; stopping the cursor on an error line opens it automatically. `Esc` closes it and suppresses automatic reopening until the cursor leaves that line |
 | `C-c C-d` | Enter debug mode (`-- DEBUG --`) |
 | `C-c C-q` | Leave debug mode, cancel the active debug session, then stop and clean up the Minecraft server |
 | `C-f` / `C-b` | Move forward / backward one character |
@@ -244,6 +245,18 @@ An Emacs **window** here is a viewport inside the terminal, not an operating-sys
 - Directories use a simplified Dired: `../` appears first, directories sort before files, `Enter` opens a file/enters a directory, and `^` goes to the parent. Marking, renaming, deleting and searching are not implemented.
 
 The main editor currently has no undo/redo, incremental search or configurable window-layout persistence; region selection, clipboard operations, soft wrapping and persistent breakpoints are implemented.
+
+### Diagnostic cards (`C-c !`)
+
+- In a `.mcfunction` buffer, put the cursor on an error line and press `C-c !` (or `M-x show-diagnostic`) to show a floating card. Leaving the cursor on the same line for 300ms also opens it automatically, while diagnostic rows take priority over function-link previews. The card overlays only part of the screen and never changes buffer text, the cursor or saved content.
+- The title shows the line number, the column for parse errors, and the kind: **Parse error**, **Not supported** or **Runtime error**. The body shows the original command with syntax highlighting, a `^` caret under the error column, the reason, and optional repair suggestions and hints. The bottom border shows `Esc close`.
+- Parse errors are collected from the current buffer text, including unsaved edits:
+  - An unknown or misspelled command shows `Unknown command "exectue"`; when it is close enough to an implemented command, the card adds `Did you mean "execute"?`.
+  - A known vanilla command such as `give` or `teleport`, or a command/syntax not implemented yet, is labelled **Not supported** and lists the top-level commands supported by this version.
+  - Other syntax errors are translated to explanations such as “Command is incomplete.” or “Unexpected … here.” while keeping the line and column. Enabling “Skip unparsable lines” does not suppress parse-error cards.
+- Runtime errors: failures in normal simulations and debug runs also produce cards while the corresponding buffer content is unchanged. The reason is the same command-error text used in `*RedTrace Output*`. A column and caret are shown only when the offending token can be located in an “unsupported …” message; otherwise the card shows just the line number and original command instead of inventing a column.
+- `Esc`, cursor movement or any other key closes the card. After `Esc`, automatic hover stays suppressed until the cursor leaves the error line and returns. With no diagnostic on the line, `C-c !` explains that in the echo area; non-`.mcfunction` buffers report that only those files are supported.
+- Cards wrap to the window width (up to 100 columns), including long commands and hints. If the terminal is too short, the title and leading content are preserved and the last visible row ends with `...`.
 
 ### Terminal and exit codes
 
@@ -975,6 +988,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added floating diagnostic cards: press `C-c !` on a `.mcfunction` error line or wait 300ms for the cursor to open one, showing the syntax-highlighted original command, line/column with a `^` caret for parse errors, the reason, spelling suggestions and hints; `Esc` closes it without reopening while the cursor remains on that line. Cards distinguish **Parse error**, **Not supported** and **Runtime error**, cover unsaved parse errors and runtime failures from normal simulations and debug runs, suggest close implemented commands for typos (for example `exectue` → `execute`), list supported commands for recognised vanilla commands that are not implemented, and only show a runtime column when one can be located. Cards wrap to the window width, take priority over function-link previews and never modify the buffer or cursor. Added regression tests for diagnostic classification, spelling suggestions, cache invalidation, interaction, rendering and runtime cards.
 - Manually started Minecraft servers now execute `/tick freeze` as soon as they become ready. Debug and ordinary simulations that reuse such a server leave it frozen afterward; ending, cancelling or completing them no longer unfreezes it (the `tick query`/`tick unfreeze` restoration step was removed). Automatically started temporary servers are still stopped and cleaned when debug/ordinary simulation ends.
 
 ### v1.3.0
