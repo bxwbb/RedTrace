@@ -18,6 +18,7 @@ import io.github.bxwbb.server.ProxyConfig;
 
 import io.github.bxwbb.debug.Breakpoint;
 import io.github.bxwbb.debug.DebugEvent;
+import io.github.bxwbb.debug.ContextMutation;
 import io.github.bxwbb.debug.DebugSession;
 import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.debug.StopInfo;
@@ -273,9 +274,9 @@ public final class EmacsSession {
     private final List<FormattedText> debugFormattedOutputLines = new ArrayList<>();
     private final List<String> pendingDebugOutputs = new ArrayList<>();
     private final Map<SourceLineKey, List<String>> debugLineSummaries = new HashMap<>();
-    private final Map<SourceLineKey, List<StorageMutation>> debugLineStorageMutations = new HashMap<>();
+    private final Map<SourceLineKey, List<DebugTreeChange>> debugLineMutations = new HashMap<>();
     private final Map<SourceLineKey, List<ExecuteTrace>> debugLineExecuteTraces = new HashMap<>();
-    private final Map<String, StorageMutation> debugTreeMutations = new HashMap<>();
+    private final Map<String, DebugTreeChange> debugTreeMutations = new HashMap<>();
     private final Set<Path> debugTraceFiles = new HashSet<>();
     private DebugStorageTree debugStorageTree = DebugStorageTree.empty();
     private final Set<String> debugTreeExpanded = new HashSet<>();
@@ -3678,7 +3679,7 @@ public final class EmacsSession {
         debugFormattedOutputLines.clear();
         pendingDebugOutputs.clear();
         debugLineSummaries.clear();
-        debugLineStorageMutations.clear();
+        debugLineMutations.clear();
         debugLineExecuteTraces.clear();
         debugTreeMutations.clear();
         debugTraceFiles.clear();
@@ -3836,7 +3837,8 @@ public final class EmacsSession {
                 }
                 case DebugEvent.Command command -> {
             recordDebugCommandTrace(command.call(), command.result(), command.storageChanges(),
-                    command.storageMutations(), command.traces());
+                    command.storageMutations(), command.contextChanges(),
+                    command.contextMutations(), command.traces());
                 }
                 case DebugEvent.BreakpointUpdated updated -> {
                 }
@@ -3850,7 +3852,10 @@ public final class EmacsSession {
 
     /** 把一条已执行命令归结成显示在该源代码行下方的内联摘要。 */
     private void recordDebugCommandTrace(CommandCall call, CommandResult result, List<String> storageChanges,
-                                         List<StorageMutation> storageMutations, List<ExecuteTrace> traces) {
+                                         List<StorageMutation> storageMutations,
+                                         List<String> contextChanges,
+                                         List<ContextMutation> contextMutations,
+                                         List<ExecuteTrace> traces) {
         List<String> summary = new ArrayList<>();
         if (!pendingDebugOutputs.isEmpty()) {
             summary.addAll(pendingDebugOutputs);
@@ -3889,6 +3894,7 @@ public final class EmacsSession {
         } else if (command.startsWith("data modify") || command.startsWith("data remove")) {
             if (!storageChanges.isEmpty()) {
                 summary.addAll(storageChanges);
+                summary.addAll(contextChanges);
             } else if (result.error() == null) {
                 summary.add(result.success() ? EditorLocalization.t("No data changes")
                         : EditorLocalization.t("Condition not met; not executed"));
@@ -3897,6 +3903,7 @@ public final class EmacsSession {
             if (!storageChanges.isEmpty()) {
                 summary.addAll(storageChanges);
             }
+            summary.addAll(contextChanges);
             if (result.error() == null && !result.success() && summary.isEmpty()) {
                 summary.add(result.conditionFalseResult()
                         ? EditorLocalization.t("Condition not met; not executed")
@@ -3910,6 +3917,7 @@ public final class EmacsSession {
             if (!storageChanges.isEmpty()) {
                 summary.addAll(storageChanges);
             }
+            summary.addAll(contextChanges);
             if (result.error() == null && summary.isEmpty()) {
                 if (result.conditionFalseResult()) {
                     summary.add(EditorLocalization.t("Condition not met; not executed"));
@@ -3935,13 +3943,40 @@ public final class EmacsSession {
             } else {
                 debugLineExecuteTraces.put(key, List.copyOf(traces));
             }
-            if (storageMutations.isEmpty()) {
-                debugLineStorageMutations.remove(key);
+            List<DebugTreeChange> treeMutations = debugTreeChanges(storageMutations, contextMutations);
+            if (treeMutations.isEmpty()) {
+                debugLineMutations.remove(key);
             } else {
-                debugLineStorageMutations.put(key, List.copyOf(storageMutations));
+                debugLineMutations.put(key, treeMutations);
             }
             debugTraceFiles.add(source);
         }
+    }
+
+    private static List<DebugTreeChange> debugTreeChanges(List<StorageMutation> storageMutations,
+                                                           List<ContextMutation> contextMutations) {
+        List<DebugTreeChange> changes = new ArrayList<>();
+        for (StorageMutation mutation : storageMutations) {
+            String path = mutation.path().startsWith("$/")
+                    ? DebugStorageTree.STORAGE_PATH + mutation.path().substring(1)
+                    : mutation.path();
+            changes.add(new DebugTreeChange(path,
+                    mutation.oldValue() == null ? null : mutation.oldValue().toSnbt(),
+                    mutation.newValue() == null ? null : mutation.newValue().toSnbt()));
+        }
+        for (ContextMutation mutation : contextMutations) {
+            String root = switch (mutation.domain()) {
+                case ContextMutation.SCOREBOARD -> DebugStorageTree.SCOREBOARD_PATH;
+                case ContextMutation.GAME_RULE -> DebugStorageTree.GAME_RULES_PATH;
+                default -> null;
+            };
+            if (root == null) {
+                continue;
+            }
+            String path = mutation.path().isEmpty() ? root : root + "/" + mutation.path();
+            changes.add(new DebugTreeChange(path, mutation.oldValue(), mutation.newValue()));
+        }
+        return List.copyOf(changes);
     }
 
     private void handleDebugStopped(StopInfo info) {
@@ -3987,7 +4022,7 @@ public final class EmacsSession {
         SourceLineKey key = new SourceLineKey(sourceFile, lineIndex);
         // 分支暂停发生在 execute 命令完成之前，旧的摘要和变更属于之前同行的命令，不能沿用。
         debugLineSummaries.remove(key);
-        debugLineStorageMutations.remove(key);
+        debugLineMutations.remove(key);
         debugLineExecuteTraces.put(key, traces);
         debugTraceFiles.add(sourceFile);
     }
@@ -4012,17 +4047,17 @@ public final class EmacsSession {
     private void retainOnlyDebugSummary(SourceLocation location) {
         Path source = resolveDebugSource(location.source());
         List<String> current = null;
-        List<StorageMutation> currentMutations = null;
+        List<DebugTreeChange> currentMutations = null;
         List<ExecuteTrace> currentTraces = null;
         SourceLineKey currentKey = null;
         if (source != null && location.line() > 0) {
             currentKey = new SourceLineKey(source, location.line() - 1);
             current = debugLineSummaries.get(currentKey);
-            currentMutations = debugLineStorageMutations.get(currentKey);
+            currentMutations = debugLineMutations.get(currentKey);
             currentTraces = debugLineExecuteTraces.get(currentKey);
         }
         debugLineSummaries.clear();
-        debugLineStorageMutations.clear();
+        debugLineMutations.clear();
         debugLineExecuteTraces.clear();
         debugTraceFiles.clear();
         debugTreeMutations.clear();
@@ -4031,7 +4066,7 @@ public final class EmacsSession {
             debugLineSummaries.put(currentKey, current);
             debugTraceFiles.add(source);
             if (currentMutations != null) {
-                debugLineStorageMutations.put(currentKey, currentMutations);
+                debugLineMutations.put(currentKey, currentMutations);
             }
             if (currentTraces != null) {
                 debugLineExecuteTraces.put(currentKey, currentTraces);
@@ -4056,12 +4091,10 @@ public final class EmacsSession {
         if (debugHighlightWindow != null && debugHighlightWindow.buffer.path().isPresent()) {
             SourceLineKey key = new SourceLineKey(debugHighlightWindow.buffer.path().orElseThrow(),
                     debugHighlightLine);
-            for (StorageMutation mutation : debugLineStorageMutations.getOrDefault(key, List.of())) {
-                String treeMutationPath = mutation.path().startsWith("$/")
-                        ? DebugStorageTree.STORAGE_PATH + mutation.path().substring(1) : mutation.path();
-                List<String> path = debugStorageTree.pathFromRoot(treeMutationPath);
+            for (DebugTreeChange mutation : debugLineMutations.getOrDefault(key, List.of())) {
+                List<String> path = debugStorageTree.pathFromRoot(mutation.path());
                 if (!path.isEmpty()) {
-                    debugTreeMutations.put(treeMutationPath, mutation);
+                    debugTreeMutations.put(mutation.path(), mutation);
                     // 默认展开变化节点及其全部祖先（目标若是容器，也展开它以展示子标签）。
                     debugTreeExpanded.addAll(path);
                 }
@@ -4153,7 +4186,7 @@ public final class EmacsSession {
         return debugTreeSelectedPath;
     }
 
-    StorageMutation debugStorageTreeMutation(String path) {
+    DebugTreeChange debugTreeMutation(String path) {
         return debugTreeMutations.get(path);
     }
 
@@ -4744,7 +4777,7 @@ public final class EmacsSession {
 
     private void clearDebugSummaries() {
         debugLineSummaries.clear();
-        debugLineStorageMutations.clear();
+        debugLineMutations.clear();
         debugLineExecuteTraces.clear();
         debugTreeMutations.clear();
         debugTraceFiles.clear();

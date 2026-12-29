@@ -7,6 +7,8 @@ import io.github.bxwbb.simulate.ExecuteBranchCall;
 import io.github.bxwbb.simulate.ExecuteTrace;
 import io.github.bxwbb.simulate.FormattedText;
 import io.github.bxwbb.simulate.GameContext;
+import io.github.bxwbb.simulate.GameRuleValue;
+import io.github.bxwbb.simulate.GameRules;
 import io.github.bxwbb.simulate.FunctionSimulator;
 import io.github.bxwbb.simulate.MinecraftContext;
 import io.github.bxwbb.simulate.PredicateEvaluator;
@@ -27,7 +29,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
@@ -58,6 +62,8 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
     private final Object lock = new Object();
     private final Deque<MutableFrame> frames = new ArrayDeque<>();
     private final Deque<NbtStorage> traceBeforeStorage = new ArrayDeque<>();
+    private final Deque<Scoreboard> traceBeforeScoreboard = new ArrayDeque<>();
+    private final Deque<Map<String, GameRuleValue>> traceBeforeGameRules = new ArrayDeque<>();
     private final List<MutableBreakpoint> breakpoints = new ArrayList<>();
 
     private DebugState state = DebugState.NEW;
@@ -836,6 +842,8 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
             }
             if (config.traceCommands()) {
                 traceBeforeStorage.push(context.storage().copy());
+                traceBeforeScoreboard.push(context.scoreboard().copy());
+                traceBeforeGameRules.push(gameRuleSnapshot(context));
             }
             updateFramesLocked(call);
             EnumSet<StopReason> reasons = EnumSet.noneOf(StopReason.class);
@@ -945,6 +953,14 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
         }
     }
 
+    private static Map<String, GameRuleValue> gameRuleSnapshot(MinecraftContext context) {
+        Map<String, GameRuleValue> values = new LinkedHashMap<>();
+        for (GameRules.Definition definition : GameRules.definitions()) {
+            values.put(definition.name(), context.gameRule(definition.name()));
+        }
+        return values;
+    }
+
     @Override
     public void afterCommand(CommandCall call, CommandResult result) {
         afterCommand(call, result, List.of());
@@ -967,11 +983,28 @@ public final class DebugSession implements AutoCloseable, SimulationListener {
             }
             if (config.traceCommands()) {
                 NbtStorage beforeStorage = traceBeforeStorage.isEmpty() ? null : traceBeforeStorage.pop();
+                Scoreboard beforeScoreboard = beforeStorage == null
+                        ? null : traceBeforeScoreboard.pop();
+                Map<String, GameRuleValue> beforeGameRules = beforeStorage == null
+                        ? null : traceBeforeGameRules.pop();
                 List<String> changes = beforeStorage == null ? List.of()
                         : StorageChangeFormatter.summarize(beforeStorage, context.storage());
                 List<StorageMutation> mutations = beforeStorage == null ? List.of()
                         : StorageChangeFormatter.mutations(beforeStorage, context.storage());
-                publishLocked(new DebugEvent.Command(this, call, result, changes, mutations, traces));
+                List<String> contextChanges = new ArrayList<>();
+                List<ContextMutation> contextMutations = new ArrayList<>();
+                if (beforeStorage != null) {
+                    ScoreboardChangeFormatter.Diff scoreboard =
+                            ScoreboardChangeFormatter.diff(beforeScoreboard, context.scoreboard());
+                    GameRuleChangeFormatter.Diff gameRules =
+                            GameRuleChangeFormatter.diff(beforeGameRules, gameRuleSnapshot(context));
+                    contextChanges.addAll(scoreboard.summary());
+                    contextChanges.addAll(gameRules.summary());
+                    contextMutations.addAll(scoreboard.mutations());
+                    contextMutations.addAll(gameRules.mutations());
+                }
+                publishLocked(new DebugEvent.Command(this, call, result, changes, mutations,
+                        contextChanges, contextMutations, traces));
             }
             if (result.error() != null) {
                 publishLocked(new DebugEvent.Error(this, result.error(), call.location()));

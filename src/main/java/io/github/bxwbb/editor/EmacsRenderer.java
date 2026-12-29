@@ -3,7 +3,6 @@ package io.github.bxwbb.editor;
 import io.github.bxwbb.i18n.EditorLocalization;
 import io.github.bxwbb.server.MinecraftServerStatus;
 
-import io.github.bxwbb.debug.StorageMutation;
 import org.jline.utils.AttributedCharSequence;
 import org.jline.utils.AttributedString;
 
@@ -658,7 +657,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
                 for (DebugStorageTree.Row row : treeRows) {
                     if (rows.size() >= contentRows) break;
                     rows.add(renderTreeNodeRow(row, row.path().equals(selectedPath),
-                            session.debugStorageTreeMutation(row.path()), gutterWidth, textColumns));
+                            session.debugTreeMutation(row.path()), gutterWidth, textColumns));
                 }
             }
             bufferLine++;
@@ -757,7 +756,7 @@ private static int lineNumberFieldWidth(EditorWindow window) {
     }
 
     private static String renderTreeNodeRow(DebugStorageTree.Row row, boolean selected,
-                                            StorageMutation mutation, int gutterWidth, int textColumns) {
+                                            DebugTreeChange mutation, int gutterWidth, int textColumns) {
         boolean changed = mutation != null;
         String rowStyle = changed
                 ? (selected ? DEBUG_TREE_CHANGED_SELECTED_STYLE : DEBUG_TREE_CHANGED_STYLE)
@@ -822,14 +821,14 @@ private static int lineNumberFieldWidth(EditorWindow window) {
     }
 
     /** 变化行始终显示旧值 → 新值（新增为“(不存在) → 新值”）；普通行显示标签当前值。 */
-    private static String treeRowValueText(DebugStorageTree.Row row, StorageMutation mutation) {
+    private static String treeRowValueText(DebugStorageTree.Row row, DebugTreeChange mutation) {
         if (mutation == null) {
             return row.valueText();
         }
             String oldText = mutation.oldValue() == null ? EditorLocalization.t("(missing)")
-                    : mutation.oldValue().toSnbt();
+                    : mutation.oldValue();
             String newText = mutation.newValue() == null ? EditorLocalization.t("(deleted)")
-                    : mutation.newValue().toSnbt();
+                    : mutation.newValue();
         return oldText + " → " + newText;
     }
 
@@ -837,11 +836,11 @@ private static int lineNumberFieldWidth(EditorWindow window) {
         return DisplayWidth.fitWidth(truncateForTree(text, width), width);
     }
 
-    private static String fitTreeChangeText(StorageMutation mutation, int width) {
+    private static String fitTreeChangeText(DebugTreeChange mutation, int width) {
             String oldText = mutation.oldValue() == null ? EditorLocalization.t("(missing)")
-                    : mutation.oldValue().toSnbt();
+                    : mutation.oldValue();
             String newText = mutation.newValue() == null ? EditorLocalization.t("(deleted)")
-                    : mutation.newValue().toSnbt();
+                    : mutation.newValue();
         String full = oldText + " → " + newText;
         if (DisplayWidth.widthOf(full) <= width) {
             return DisplayWidth.fitWidth(full, width);

@@ -189,6 +189,26 @@ class DebugRunUiTest {
         return plain.substring(gutter);
     }
 
+    private static int changedTreeRow(Screen screen, String label) {
+        for (int row = 0; row < screen.lines().size(); row++) {
+            if (screen.lines().get(row).contains(EmacsRenderer.DEBUG_TREE_CHANGED_STYLE)
+                    && treeCellText(screen, row).contains(label)) {
+                return row;
+            }
+        }
+        fail("没有找到标红且包含 " + label + " 的树节点");
+        return -1;
+    }
+
+    private static boolean leftTextContains(Screen screen, String text) {
+        for (int row = 0; row < screen.lines().size(); row++) {
+            if (leftText(screen, row).contains(text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 左侧来源窗口的纯文本，止于两窗口之间的分隔线。 */
     private static String leftText(Screen screen, int row) {
         String line = screen.plainLine(row);
@@ -1604,6 +1624,75 @@ class DebugRunUiTest {
             Screen finished = EmacsRenderer.render(session, 24, 80);
             assertFalse(finished.lines().stream().anyMatch(line -> line.contains(EmacsRenderer.DEBUG_TREE_CHANGED_STYLE)
                     || line.contains(EmacsRenderer.DEBUG_TREE_CHANGED_SELECTED_STYLE)));
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+        }
+    }
+
+    @Test
+    void scoreboardChangeUsesRedTreeRowAndInlineSummary() throws Exception {
+        Path file = write("pack/data/demo/function/scoreboard-tree-changed.mcfunction", """
+                scoreboard objectives add pts dummy
+                scoreboard players set Alice pts 1
+                say ready
+                """);
+        EmacsSession session = session(file);
+        press(session, 'c', 'd');
+        press(session, 'n');
+        ctrlXSpace(session);
+        try {
+            press(session, 'c', 'r');
+            pumpForPauseAt(session, 1);
+            Screen changed = EmacsRenderer.render(session, 24, LAYOUT_COLUMNS);
+            int row = changedTreeRow(changed, "Alice");
+            assertTrue(changed.lines().get(row).contains(EmacsRenderer.DEBUG_TREE_CHANGED_STYLE));
+            assertTrue(treeCellText(changed, row).contains("→ 1"),
+                    "新增分数应显示旧值缺失 → 新值：" + treeCellText(changed, row));
+            assertTrue(leftTextContains(changed, "scoreboard pts Alice: 新增 1"),
+                    changed.plainLine(row));
+
+            press(session, 'c', 'n');
+            pumpForFinish(session);
+            Screen finished = EmacsRenderer.render(session, 24, 80);
+            assertFalse(finished.lines().stream().anyMatch(line ->
+                    line.contains(EmacsRenderer.DEBUG_TREE_CHANGED_STYLE)
+                            || line.contains(EmacsRenderer.DEBUG_TREE_CHANGED_SELECTED_STYLE)));
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+        }
+    }
+
+    @Test
+    void gameRuleChangeUsesRedTreeRowAndInlineSummary() throws Exception {
+        Path file = write("pack/data/demo/function/gamerule-tree-changed.mcfunction", """
+                gamerule keep_inventory true
+                say ready
+                """);
+        EmacsSession session = session(file);
+        session.resize(90, 80);
+        press(session, 'c', 'd');
+        ctrlXSpace(session);
+        try {
+            press(session, 'c', 'r');
+            pumpForPauseAt(session, 0);
+            Screen changed = EmacsRenderer.render(session, 90, LAYOUT_COLUMNS);
+            int row = changedTreeRow(changed, "keep_inventory");
+            assertTrue(changed.lines().get(row).contains(EmacsRenderer.DEBUG_TREE_CHANGED_STYLE));
+            assertTrue(treeCellText(changed, row).contains("false → true"),
+                    treeCellText(changed, row));
+            assertTrue(leftTextContains(changed, "gamerule keep_inventory: false → true"),
+                    changed.plainLine(row));
+
+            press(session, 'c', 'n');
+            pumpForFinish(session);
+            Screen finished = EmacsRenderer.render(session, 90, 80);
+            assertFalse(finished.lines().stream().anyMatch(line ->
+                    line.contains(EmacsRenderer.DEBUG_TREE_CHANGED_STYLE)
+                            || line.contains(EmacsRenderer.DEBUG_TREE_CHANGED_SELECTED_STYLE)));
         } finally {
             if (session.debugSession() != null) {
                 session.debugSession().close();

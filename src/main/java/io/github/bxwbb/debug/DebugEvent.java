@@ -48,16 +48,30 @@ public sealed interface DebugEvent permits DebugEvent.Started, DebugEvent.Resume
 
     /**
      * 仅当 DebugSession.Builder.traceCommands(true) 时产生。
-     * storageChanges 是该命令执行前后 storage 的可读变化摘要（同一条命令可能有多项变化）。
+     * storageChanges/contextChanges 是该命令执行前后 storage 与其他受支持上下文状态的可读变化摘要；
+     * storageMutations/contextMutations 是对应的结构化变化节点。
      */
     record Command(DebugSession session, CommandCall call, CommandResult result,
                    java.util.List<String> storageChanges,
                    java.util.List<StorageMutation> storageMutations,
+                   java.util.List<String> contextChanges,
+                   java.util.List<ContextMutation> contextMutations,
                    java.util.List<ExecuteTrace> traces) implements DebugEvent {
         public Command {
             storageChanges = java.util.List.copyOf(storageChanges);
             storageMutations = java.util.List.copyOf(storageMutations);
+            contextChanges = java.util.List.copyOf(contextChanges);
+            contextMutations = java.util.List.copyOf(contextMutations);
             traces = java.util.List.copyOf(traces);
+        }
+
+        /** 兼容旧调用：不带记分板/游戏规则等其他上下文的差异。 */
+        public Command(DebugSession session, CommandCall call, CommandResult result,
+                       java.util.List<String> storageChanges,
+                       java.util.List<StorageMutation> storageMutations,
+                       java.util.List<ExecuteTrace> traces) {
+            this(session, call, result, storageChanges, storageMutations,
+                    java.util.List.of(), java.util.List.of(), traces);
         }
     }
 
