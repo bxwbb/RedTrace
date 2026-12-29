@@ -1267,7 +1267,6 @@ public final class EmacsSession {
         }
         Path applicationDir = EditorLocalization.applicationDirectory();
         try {
-            closeAllMinecraftClients();
             clearMinecraftPlayerEvents();
             inferredServerEntityTypes.clear();
             lifecycle.setReadyCommands(List.of());
@@ -1309,7 +1308,6 @@ public final class EmacsSession {
         Path applicationDir = EditorLocalization.applicationDirectory();
         MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
-            closeAllMinecraftClients();
             clearMinecraftPlayerEvents();
             inferredServerEntityTypes.clear();
             if (canReuseManualMinecraftServer(lifecycle)) {
@@ -2641,8 +2639,6 @@ public final class EmacsSession {
             manualServerFrozenForUse = false;
             manualServerFrozenBeforeUse = false;
         }
-        closeAllMinecraftClients();
-        clearMinecraftPlayerEvents();
         if (lifecycle == null) {
             return "";
         }
@@ -2666,6 +2662,10 @@ public final class EmacsSession {
             }
         }
         if (owner == MinecraftServerOwner.MANUAL) {
+            if (lifecycle.status() == MinecraftServerStatus.STOPPED) {
+                closeAllMinecraftClients();
+                clearMinecraftPlayerEvents();
+            }
             if (restoreManualTick && lifecycle.status() == MinecraftServerStatus.RUNNING) {
                 try {
                     lifecycle.send(manualFrozenBeforeUse
@@ -2694,6 +2694,8 @@ public final class EmacsSession {
     private String stopMinecraftServerProcess(MinecraftServerLifecycle lifecycle) {
         try {
             lifecycle.stop();
+            closeAllMinecraftClients();
+            clearMinecraftPlayerEvents();
             return "";
         } catch (IOException | RuntimeException exception) {
             return EditorLocalization.t("Minecraft server failed to stop: %s",
@@ -2776,7 +2778,7 @@ public final class EmacsSession {
             handleMinecraftPlayerEvent(playerEvent);
         }
         if (!minecraftClientLaunches.isEmpty()
-                && (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING)) {
+                && (lifecycle == null || lifecycle.status() == MinecraftServerStatus.STOPPED)) {
             closeAllMinecraftClients();
         }
         if (minecraftPlayerJoinUpdatePending.get()

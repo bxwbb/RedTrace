@@ -1238,6 +1238,52 @@ class MinecraftServerCommandUiTest {
                 closed.stream().map(MinecraftClientLaunch::playerName).toList());
     }
 
+    @Test
+    void manualServerClientsSurviveDebugAndNormalRunsUntilServerStops() throws Exception {
+        FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+        server.readyOnStart = true;
+        server.executeOutputLinesByCommand.put(ENTITY_QUERY,
+                List.of(entityLine("Pig", PIG_ENTITY)));
+        session = session(write("manual-client-lifecycle.mcfunction", "say run\n"), server);
+        List<MinecraftClientLaunch> closed =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        session.setMinecraftClientLauncher(new MinecraftClientLauncher() {
+            @Override
+            public MinecraftClientLaunch launch(String playerName, MinecraftServerSettings settings,
+                                                String language) {
+                return new MinecraftClientLaunch(playerName, 4242L,
+                        "127.0.0.1:25565", tempDir.resolve(playerName + ".log"));
+            }
+
+            @Override
+            public void close(MinecraftClientLaunch launch) {
+                closed.add(launch);
+            }
+        });
+
+        invokeExtendedCommand("mts -s");
+        invokeExtendedCommand("mts -j \"BXWBB\"");
+        pumpUntil(() -> session.message().equals(
+                "Started Minecraft client BXWBB (pid=4242), joining 127.0.0.1:25565"));
+
+        press(session, 'c', 'd');
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.message().startsWith("Debug simulation finished"));
+        assertTrue(closed.isEmpty(), "复用手动服务端时开始和结束调试不应关闭客户端");
+
+        press(session, 'c', 'q');
+        assertTrue(closed.isEmpty(), "退出调试模式不应关闭手动服务端的客户端");
+        press(session, 'c', 'r');
+        pumpUntil(() -> session.message().startsWith("Simulation finished"));
+        assertTrue(closed.isEmpty(), "复用手动服务端的普通模拟不应关闭客户端");
+        assertEquals(1, server.startCalls, "调试和普通模拟都应复用同一个手动服务端");
+
+        server.setStatus(MinecraftServerStatus.STOPPED);
+        session.tickMinecraftServer();
+        assertEquals(1, closed.size(), "服务端进程关闭后才应关闭 RedTrace 启动的客户端");
+        assertEquals("BXWBB", closed.getFirst().playerName());
+    }
+
     private void startDebugAndPauseAtFirstBreakpoint() throws InterruptedException {
         press(session, 'c', 'd');
         session.handleKey(KeyEvent.ctrl('x'));
