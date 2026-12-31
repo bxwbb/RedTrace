@@ -228,17 +228,21 @@ class TutorialUiTest {
             EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
             session.resize(30, 120);
             choose(session, "tutorial:basics-windows");
-            assertStep(session, "Step 1/4");
+            assertStep(session, "Step 1/5");
 
             press(session, 'x');
             type(session, "2");
-            assertStep(session, "Step 2/4");
+            assertStep(session, "Step 2/5");
             press(session, 'x');
             type(session, "o");
-            assertStep(session, "Step 3/4");
+            assertStep(session, "Step 3/5");
+            assertTrue(session.message().contains("focused window's mode line is lit up"),
+                    session.message());
+            enter(session);
+            assertStep(session, "Step 4/5");
             press(session, 'x');
             type(session, "1");
-            assertStep(session, "Step 4/4");
+            assertStep(session, "Step 5/5");
 
             Path runFile = TutorialRepository.entryFile("run");
             assertTrue(session.openFile(runFile.toString()));

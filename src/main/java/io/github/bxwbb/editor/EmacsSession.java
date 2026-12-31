@@ -1194,6 +1194,7 @@ public final class EmacsSession {
                 + EditorLocalization.t("Right: this tutorial panel; shows only the current step.") + "\n"
                 + EditorLocalization.t("File window mode line: %s editable; -:**- unsaved changes.",
                 EditorLocalization.t("-- NORMAL --")) + "\n"
+                + EditorLocalization.t("The focused window's mode line is lit up; C-x o moves the lit mode line with the focus.") + "\n"
                 + EditorLocalization.t("Very bottom: echo area for status and command prompts.") + "\n";
     }
 
@@ -1303,7 +1304,7 @@ public final class EmacsSession {
                     tutorialInfoStep("Tutorial tour: this is the tutorial panel. It always shows the current step. Press Enter to continue.",
                             TutorialSpotlight.TUTORIAL_PANEL),
                     tutorialInfoStep(EditorLocalization.t(
-                                    "Tutorial tour: this is the mode line. It shows %s and whether the file is saved. Press Enter to continue.",
+                                    "Tutorial tour: this is the mode line of the focused window. It is lit up and shows %s and whether the file is saved. Press Enter to continue.",
                                     EditorLocalization.t("-- NORMAL --")),
                             TutorialSpotlight.MODE_LINE),
                     tutorialInfoStep("Tutorial tour: this is the echo area. It shows status messages and command prompts. Press Enter to continue.",
@@ -1333,6 +1334,8 @@ public final class EmacsSession {
                     tutorialStep("Tutorial step: press C-x o to switch to the other window",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.selectedWindow() != before.selectedWindow()),
+                    tutorialInfoStep("Tutorial tour: the focused window's mode line is lit up. When you switch windows with C-x o, the lit mode line follows the focus. Press Enter to continue.",
+                            TutorialSpotlight.MODE_LINE),
                     tutorialStep("Tutorial step: press C-x 1 to keep only the current window",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.windowCount() < before.windowCount()),
