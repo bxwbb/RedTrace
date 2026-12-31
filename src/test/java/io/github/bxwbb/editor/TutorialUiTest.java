@@ -88,6 +88,11 @@ class TutorialUiTest {
                 .orElse(null);
     }
 
+    private static boolean hasOutputWindow(EmacsSession session) {
+        return session.windows().stream()
+                .anyMatch(window -> window.buffer.displayName().equals("*RedTrace Output*"));
+    }
+
     private static String text(EditorBuffer buffer) {
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < buffer.lineCount(); i++) {
@@ -177,6 +182,7 @@ class TutorialUiTest {
             press(session, 'x');
             type(session, "o");
             assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
+            assertFalse(hasOutputWindow(session), "教程完成后应自动关闭运行输出窗口");
             assertTrue(Files.readString(tempDir.resolve("tutorial/progress"), StandardCharsets.UTF_8)
                     .contains("basics-edit"));
 
@@ -342,6 +348,29 @@ class TutorialUiTest {
             press(session, 'c', 't');
             assertTrue(session.buffer().isMcFunction());
             assertTrue(session.message().startsWith("Unsaved changes"), session.message());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void tutorialModeLineTextFollowsCurrentLanguage() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            Files.writeString(tempDir.resolve("RedTrace.ini"), "language=zh_cn\n", StandardCharsets.UTF_8);
+            EditorLocalization.initialize(tempDir, Locale.SIMPLIFIED_CHINESE);
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 100);
+            choose(session, "tutorial:basics-edit");
+            String panelText = text(tutorialPanel(session));
+            assertTrue(panelText.contains("-- 普通模式 --"), panelText);
+            assertFalse(panelText.contains("-- NORMAL --"), panelText);
+
+            enter(session);
+            enter(session);
+            assertStep(session, "步骤 3/9");
+            assertTrue(session.message().contains("-- 普通模式 --"), session.message());
+            assertFalse(session.message().contains("-- NORMAL --"), session.message());
         } finally {
             EditorLocalization.restore(previous);
         }

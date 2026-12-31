@@ -1083,6 +1083,7 @@ public final class EmacsSession {
 
     private void completeTutorialFlow(TutorialFlow flow) {
         TutorialRepository.markCompleted(flow.lessonId);
+        closeTutorialOutputWindow();
         tutorialFlow = null;
         tutorialSourceWindow = null;
         String completion = EditorLocalization.t(
@@ -1091,6 +1092,37 @@ public final class EmacsSession {
         tutorialGuideMessage = completion;
         message = completion;
         displayTutorialGuide(completion);
+    }
+
+    /** 教程完成后清理本次运行打开的只读输出窗口，让用户回到干净的文件窗口。 */
+    private void closeTutorialOutputWindow() {
+        EditorWindow window = outputWindow;
+        outputWindow = null;
+        outputBuffer = null;
+        if (window == null || !WindowLayout.contains(windowTree, window)) {
+            return;
+        }
+        List<EditorWindow> all = windows();
+        if (all.size() <= 1) {
+            return;
+        }
+        if (selected == window) {
+            EditorWindow next = tutorialSourceWindow;
+            if (next == null || next == window || !WindowLayout.contains(windowTree, next)) {
+                next = null;
+                for (EditorWindow candidate : all) {
+                    if (candidate != window) {
+                        next = candidate;
+                        break;
+                    }
+                }
+            }
+            if (next != null) {
+                selected = next;
+            }
+        }
+        windowTree = WindowLayout.remove(windowTree, window);
+        applyWindowGeometry();
     }
 
     /** 当前教程步骤要高亮的屏幕区域；渲染器据此绘制聚光灯。 */
@@ -1160,7 +1192,8 @@ public final class EmacsSession {
                 + EditorLocalization.t("Interface") + "\n"
                 + EditorLocalization.t("Left: file window; edit and save here.") + "\n"
                 + EditorLocalization.t("Right: this tutorial panel; shows only the current step.") + "\n"
-                + EditorLocalization.t("File window mode line: -- NORMAL -- editable; -:**- unsaved changes.") + "\n"
+                + EditorLocalization.t("File window mode line: %s editable; -:**- unsaved changes.",
+                EditorLocalization.t("-- NORMAL --")) + "\n"
                 + EditorLocalization.t("Very bottom: echo area for status and command prompts.") + "\n";
     }
 
@@ -1269,7 +1302,9 @@ public final class EmacsSession {
                             TutorialSpotlight.FILE_WINDOW),
                     tutorialInfoStep("Tutorial tour: this is the tutorial panel. It always shows the current step. Press Enter to continue.",
                             TutorialSpotlight.TUTORIAL_PANEL),
-                    tutorialInfoStep("Tutorial tour: this is the mode line. It shows -- NORMAL -- and whether the file is saved. Press Enter to continue.",
+                    tutorialInfoStep(EditorLocalization.t(
+                                    "Tutorial tour: this is the mode line. It shows %s and whether the file is saved. Press Enter to continue.",
+                                    EditorLocalization.t("-- NORMAL --")),
                             TutorialSpotlight.MODE_LINE),
                     tutorialInfoStep("Tutorial tour: this is the echo area. It shows status messages and command prompts. Press Enter to continue.",
                             TutorialSpotlight.ECHO_AREA),
