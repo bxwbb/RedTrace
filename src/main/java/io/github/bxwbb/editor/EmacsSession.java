@@ -324,6 +324,8 @@ public final class EmacsSession {
     /** 当前正在进行的交互式教程；每一步只显示一条指令，完成动作后自动推进。 */
     private TutorialFlow tutorialFlow;
     private String tutorialGuideMessage = "";
+    private EditorWindow tutorialGuideWindow;
+    private EditorBuffer tutorialGuideBuffer;
     private long tutorialSaveCount;
     private long tutorialRunCount;
     private long tutorialDebugStopCount;
@@ -519,16 +521,26 @@ public final class EmacsSession {
 
     /** C-x o：循环选择下一个窗口。 */
     public boolean otherWindow() {
-        List<EditorWindow> all = windows();
-        if (all.size() < 2) {
-            message = EditorLocalization.t("Only one window");
+        List<EditorWindow> selectable = new ArrayList<>();
+        for (EditorWindow window : windows()) {
+            if (window != tutorialGuideWindow) {
+                selectable.add(window);
+            }
+        }
+        if (selectable.size() < 2) {
+            message = EditorLocalization.t(windows().size() > selectable.size()
+                    ? "Only one editor window; the tutorial panel is read-only"
+                    : "Only one window");
             return false;
         }
-        int index = all.indexOf(selected);
-        int next = (index + 1) % all.size();
-        selected = all.get(next);
+        int index = selectable.indexOf(selected);
+        if (index < 0) {
+            index = 0;
+        }
+        int next = (index + 1) % selectable.size();
+        selected = selectable.get(next);
         ensureCursorVisible(selected);
-        message = EditorLocalization.t("Window %d/%d", next + 1, all.size());
+        message = EditorLocalization.t("Window %d/%d", next + 1, selectable.size());
         return true;
     }
 
@@ -999,6 +1011,7 @@ public final class EmacsSession {
     private void endTutorialFlow() {
         tutorialFlow = null;
         tutorialGuideMessage = "";
+        closeTutorialGuide();
     }
 
     private void showTutorialStep() {
@@ -1014,6 +1027,7 @@ public final class EmacsSession {
                 EditorLocalization.t(step.instructionKey()));
         tutorialGuideMessage = message;
         this.message = message;
+        displayTutorialGuide(tutorialGuideText(flow));
     }
 
     /** 每次按键、模拟结束和调试事件后调用；一次最多推进一个步骤。 */
@@ -1034,6 +1048,7 @@ public final class EmacsSession {
             showTutorialStep();
             return;
         }
+        ensureTutorialGuide();
         // 教程引导像 IDEA 的交互式教程一样常驻底部；但不要覆盖 minibuffer 提示、
         // 调试分支选择提示，以及用户刚触发的重要操作反馈。
         if (mode == InputMode.NORMAL && !debugCallStepPromptActive && !debugBranchCallPromptActive
@@ -1050,12 +1065,13 @@ public final class EmacsSession {
                 TutorialRepository.title(flow.lessonId));
         tutorialGuideMessage = completion;
         message = completion;
+        displayTutorialGuide(completion);
     }
 
     private TutorialFacts tutorialFacts() {
         DebugSession session = debugSession;
         return new TutorialFacts(
-                windows().size(),
+                tutorialEditorWindowCount(),
                 selected,
                 selected.buffer.path().orElse(null),
                 selected.buffer.displayName(),
@@ -1069,6 +1085,107 @@ public final class EmacsSession {
                 session != null,
                 session != null && session.getState() == DebugState.PAUSED,
                 hasBreakpointAt(selected, selected.lineIndex));
+    }
+
+    private int tutorialEditorWindowCount() {
+        int count = 0;
+        for (EditorWindow window : windows()) {
+            if (window != tutorialGuideWindow) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private String tutorialGuideText(TutorialFlow flow) {
+        TutorialStep step = flow.steps.get(flow.index);
+        return EditorLocalization.t("Tutorial panel title") + "\n"
+                + EditorLocalization.t("Lesson %d/%d: %s",
+                TutorialRepository.lessonNumber(flow.lessonId),
+                TutorialRepository.lessons().size(),
+                TutorialRepository.title(flow.lessonId)) + "\n"
+                + EditorLocalization.t("Step %d/%d", flow.index + 1, flow.steps.size()) + "\n"
+                + "------------------------------\n"
+                + EditorLocalization.t("Current step") + "\n"
+                + EditorLocalization.t(step.instructionKey()) + "\n"
+                + EditorLocalization.t("Complete the action above; I will advance automatically.") + "\n"
+                + "\n"
+                + EditorLocalization.t("Interface") + "\n"
+                + EditorLocalization.t("Left: file window; edit and save here.") + "\n"
+                + EditorLocalization.t("Right: this tutorial panel; shows only the current step.") + "\n"
+                + EditorLocalization.t("File window mode line: -- NORMAL -- editable; -:**- unsaved changes.") + "\n"
+                + EditorLocalization.t("Very bottom: echo area for status and command prompts.") + "\n";
+    }
+
+    /** 打开或刷新右侧只读教程面板；它不参与 C-x o 的窗口循环，避免和编辑器窗口抢焦点。 */
+    private void displayTutorialGuide(String text) {
+        EditorBuffer guide = EditorBuffer.output("*Tutorial*", text);
+        if (tutorialGuideWindow != null && WindowLayout.contains(windowTree, tutorialGuideWindow)
+                && tutorialGuideWindow != selected) {
+            tutorialGuideWindow.buffer = guide;
+            tutorialGuideWindow.lineIndex = 0;
+            tutorialGuideWindow.charOffset = 0;
+            tutorialGuideWindow.topLine = 0;
+            tutorialGuideWindow.leftColumn = 0;
+            tutorialGuideBuffer = guide;
+            applyWindowGeometry();
+            return;
+        }
+        if (tutorialGuideWindow != null && !WindowLayout.contains(windowTree, tutorialGuideWindow)) {
+            tutorialGuideWindow = null;
+            tutorialGuideBuffer = null;
+        }
+        EditorWindow created = selected.copyForSplit();
+        WindowLayout.Node newTree = WindowLayout.insertSplit(windowTree, selected, created,
+                WindowLayout.Orientation.SIDE_BY_SIDE);
+        if (newTree == null
+                || WindowLayout.plan(newTree, Math.max(1, screenRows - 1), screenColumns) == null) {
+            return;
+        }
+        windowTree = newTree;
+        created.buffer = guide;
+        created.lineIndex = 0;
+        created.charOffset = 0;
+        created.topLine = 0;
+        created.leftColumn = 0;
+        created.goalColumn = -1;
+        tutorialGuideWindow = created;
+        tutorialGuideBuffer = guide;
+        applyWindowGeometry();
+    }
+
+    private void ensureTutorialGuide() {
+        if (tutorialFlow == null) {
+            return;
+        }
+        if (tutorialGuideWindow != null && WindowLayout.contains(windowTree, tutorialGuideWindow)
+                && tutorialGuideWindow.buffer == tutorialGuideBuffer) {
+            return;
+        }
+        displayTutorialGuide(tutorialGuideText(tutorialFlow));
+    }
+
+    private void closeTutorialGuide() {
+        EditorWindow guide = tutorialGuideWindow;
+        tutorialGuideWindow = null;
+        tutorialGuideBuffer = null;
+        if (guide == null || !WindowLayout.contains(windowTree, guide)) {
+            return;
+        }
+        List<EditorWindow> all = windows();
+        if (all.size() <= 1) {
+            return;
+        }
+        if (selected == guide) {
+            for (EditorWindow window : all) {
+                if (window != guide) {
+                    selected = window;
+                    break;
+                }
+            }
+        }
+        windowTree = WindowLayout.remove(windowTree, guide);
+        applyWindowGeometry();
     }
 
     private static int commentLineCount(EditorBuffer buffer) {

@@ -58,6 +58,22 @@ class TutorialUiTest {
         assertTrue(session.message().contains(step), session.message());
     }
 
+    private static EditorBuffer tutorialPanel(EmacsSession session) {
+        return session.windows().stream()
+                .map(window -> window.buffer)
+                .filter(buffer -> buffer.displayName().equals("*Tutorial*"))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static String text(EditorBuffer buffer) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < buffer.lineCount(); i++) {
+            text.append(buffer.line(i)).append('\n');
+        }
+        return text.toString();
+    }
+
     @Test
     void tutorialShowsOneStepAtATimeAndAdvancesAutomatically() throws IOException {
         EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
@@ -83,6 +99,14 @@ class TutorialUiTest {
             assertEquals("00-basics-edit.mcfunction", lesson.getFileName().toString());
             assertTrue(session.buffer().line(0).contains("Lesson 1 practice file"));
             assertStep(session, "Step 1/5");
+            EditorBuffer panel = tutorialPanel(session);
+            assertTrue(panel != null, "教程应打开右侧只读步骤面板");
+            assertTrue(panel.isReadOnly());
+            assertTrue(text(panel).contains("Current step"), text(panel));
+            assertTrue(text(panel).contains("Interface"), text(panel));
+            assertTrue(text(panel).contains("Left: file window"), text(panel));
+            assertTrue(text(panel).contains("Right: this tutorial panel"), text(panel));
+            assertTrue(text(panel).contains("Step 1/5"), text(panel));
 
             press(session, 'n');
             assertStep(session, "Step 2/5");
@@ -117,6 +141,7 @@ class TutorialUiTest {
             assertEquals(StartMenus.TUTORIAL, session.buffer().menu().id());
             assertEquals("1 of 6 lessons completed", session.buffer().menu().subtitle());
             assertTrue(session.buffer().menu().items().getFirst().label().endsWith("[done]"));
+            assertTrue(tutorialPanel(session) == null, "返回教程目录时关闭步骤面板");
         } finally {
             EditorLocalization.restore(previous);
         }
