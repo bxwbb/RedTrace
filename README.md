@@ -181,13 +181,14 @@ language=zh_cn
 
 想贡献新语言时，只需复制 `zh_cn.json` 或 `en_us.json` 为例如 `ja_jp.json`，翻译其中的 JSON 键值对，并把配置改成 `language=ja_jp`；无需重新构建 jar。JSON 的键是界面文案标识/英文原文，值是当前语言的实际显示文本。
 
-### 编辑器设置
+### 函数识别与解析错误
 
-启动菜单的 `设置...` 页（Emacs 设置）包含“跳过无法解析的行”开关，默认关闭：
+启动菜单的“设置...”页只保留语言和 Minecraft 服务器设置，不再提供跳过无法解析行的选项。函数识别始终严格：
 
-- **关**：保持原来的严格解析。主函数或调用函数中出现语法无法解析的命令行时，按原来的方式报告语法/解析错误。
-- **开**：跳过无法解析的命令行，其余可解析行继续执行；被跳过的行用空行保留原物理行号，因此后续行的高亮、断点和行号仍与原文件一致。主函数、被调函数和宏展开后的命令行都适用。
-- 该设置保存到 `RedTrace.ini` 的 `skip_unparsable_lines=true|false`，对下一次普通模拟（`C-c C-r`）和调试运行生效。解析成功但执行时返回错误的命令仍按普通执行错误处理；被跳过的行不会执行，也不会命中断点。
+- 只要函数文件（包括主函数、被调函数和宏展开后的函数）中存在无法解析的命令行，包括 RedTrace 尚未支持的命令，整个函数就不会被识别，也不会执行其中任何一行。
+- 错误会写入 `*RedTrace Output*`；被调用函数出错时错误归到调用它的那一行，调用者继续执行；入口标签中的无效目标函数会被跳过，同一标签的其他函数继续执行。
+- 解析成功但执行时返回错误的命令仍按普通命令错误处理，不回滚已经执行的数据修改。
+- 旧版 `RedTrace.ini` 中的 `skip_unparsable_lines` 会被忽略。
 
 ### Minecraft 服务器设置
 
@@ -303,11 +304,12 @@ System.out.println(output.text());   // The game is frozen
 - 在普通模式下打开一个已保存的 `.mcfunction` 文件，按 `M-x run` 启动当前数据包的持续运行；由该文件所在目录推断数据包根。`run` 是编辑器扩展命令，不是 `.mcfunction` 顶层指令，也不改变 `execute run` 语法。调试模式下会拒绝并提示先用 `C-c C-q` 退出调试。
 - 启动时先读取 `#minecraft:load` 并执行其内容一次；然后读取 `#minecraft:tick`，立即执行第一轮。之后每轮依次执行 `#minecraft:tick`、把内部 `gameTicks` 加 1、向可用服务端发送 `tick step 1`，本轮不足 50ms 时补足到 50ms，因此约 20 tick/秒。同一轮持续运行中的后续 tick 不会重新执行 load，只有停止后重新启动才会再次执行 load。
 - `#minecraft:load` 和 `#minecraft:tick` 使用现有函数标签解析（`data/minecraft/tags/function/load.json` / `tick.json`，兼容旧 `functions` 目录和嵌套标签、`required` 语义）；入口标签文件不存在时视为空列表，不阻止时钟继续推进。
+- 入口标签中的目标函数只要含有无法解析或不支持的命令行，就不会被识别：在输出窗口报错并跳过该函数，同一标签的其他目标继续执行，不再终止整轮运行。标签文件读取、必需函数缺失和循环引用等其他错误仍按函数标签语义处理。
 - 运行期间使用同一个模拟器实例，storage、记分板、团队、随机序列、函数文件缓存和解析结果跨 tick 保留；每轮重置本次命令计数并重新从当前上下文的默认执行者开始。非宏函数的解析结果按函数 ID + 原文复用，宏函数按函数内容 + 宏参数复用（最近 512 个参数组合），因此同一 tick 函数及其被调函数不会每个 tick 都重新执行 ANTLR 解析。
 - 数据包输出窗口默认自动滚动到最新一行；按 `C-c a` 开启或关闭该行为。关闭后仍继续接收输出和刷新报告，但保留当前光标行、滚动位置；已开启时每次刷新把光标移到输出末尾并显示最后几行。
 - `*RedTrace Output*` 右侧只读报告会持续刷新：`Status` 显示 `waiting for Minecraft server` / `running` / `stopped` / `failed: ...`，`Time` 显示 `时:分:秒#刻`，`Ticks`、`Commands`、`Failed` 显示累计值。游戏时钟加 1 后，后续 tick 的输出时间戳和 `Time` 立即使用新值；每秒 20 刻，之后按正常分钟/小时进位（由现有 `SimulationTimestamp` 计算）。为避免长时间运行耗尽内存，报告只保留最近 2000 行输出，标题和统计仍持续更新。
 - 服务端行为沿用普通模式：若已有手动服务端（运行中或启动中）则复用它并确保冻结；否则在已安装服务端时自动启动临时服务端，执行冻结、gamerule 同步和实体快照后开始运行。每轮通过控制台发送 `tick step 1`（发送后不等待回显）。`C-c C-q` 停止后，自动启动的服务端会停止并清理运行文件，手动服务端保持运行和冻结；没有可用服务端或自动启动失败时回退到本地数据包运行，不发送 `tick step`，并在最终状态中附带回退原因。
-- 按 `C-c C-q` 请求停止：后台线程在当前轮结束后退出，报告状态变为 `stopped`，echo area 显示 `Datapack run stopped: ticks=N`；发生解析/执行上限/服务端步进等致命错误时停止并显示 `Datapack run failed: ...`，普通命令错误仍按模拟器语义记录并继续后续 tick。运行期间会拒绝编辑源文件、再次启动普通/调试模拟、进入调试、手动 `mts` 命令以及加载/保存游戏上下文；源文件光标移动和查看输出仍可使用。
+- 按 `C-c C-q` 请求停止：后台线程在当前轮结束后退出，报告状态变为 `stopped`，echo area 显示 `Datapack run stopped: ticks=N`；入口标签中无法解析的目标函数会报错并跳过，不再终止整轮运行；执行上限、服务端步进等致命错误仍会停止并显示 `Datapack run failed: ...`，普通命令错误仍按模拟器语义记录并继续后续 tick。运行期间会拒绝编辑源文件、再次启动普通/调试模拟、进入调试、手动 `mts` 命令以及加载/保存游戏上下文；源文件光标移动和查看输出仍可使用。
 
 ### 错误诊断悬浮卡片（`C-c !`）
 
@@ -316,7 +318,7 @@ System.out.println(output.text());   // The game is frozen
 - 解析错误直接根据当前缓冲区内容解析，包括尚未保存的修改：
   - 未知或拼错的命令显示 `无法识别命令 "exectue"`，与已实现命令足够接近时追加 `是否想输入 "execute"？`。
   - 已知原版命令（例如 `give`、`teleport`）或尚未实现的命令/语法显示“尚未支持”，并列出当前版本支持的顶层命令。
-  - 其他语法错误转换为“命令不完整”“此处出现了意外内容”等说明，仍保留行号和列号；启用“跳过无法解析的行”时卡片仍会显示这些解析错误。
+  - 其他语法错误转换为“命令不完整”“此处出现了意外内容”等说明，仍保留行号和列号。
 - 参数错误：`gamerule` 命令在编辑阶段复用运行时的 58 条规则表和同样的值类型/范围校验，并继续区分大小写。例如 `gamerule keepInventory true` 会立即显示 `Unknown game rule: keepInventory` 和 `是否想输入 "keep_inventory"？`；布尔规则写入非 `true`/`false`、整数规则写入非 32 位整数也会在相应值的列报错。检查覆盖 `execute ... run gamerule`、`return run gamerule` 和嵌套 `execute`；宏展开行保留到运行时处理。同一行已有静态诊断时，不会再用泛化的运行期错误覆盖它。
 - 运行期错误：普通模拟与调试运行中失败的 `.mcfunction` 行，在该缓冲区内容尚未改变时也支持卡片。原因沿用 `*RedTrace Output*` 中的命令错误文本；只有能从“不支持…”错误文本中确定出错 token 时才显示列号和脱字符，否则只显示行号和原始命令，不伪造列号。
 - `Esc`、移动光标或其他按键会关闭卡片；`Esc` 关闭后只要光标不离开出错行就不自动重开，离开该行再回来才重新计时。没有诊断时按 `C-c !` 会在 echo area 说明；非 `.mcfunction` 缓冲区则提示只支持此类文件。
@@ -707,7 +709,7 @@ function #demo:lib/all
 - **调用形式**：`function <name>` 无参数；`function <name> <arguments>` 直接传入 SNBT 复合标签；`function <name> with storage <id> [<path>]` 从 storage 取参数；`function <name> with entity <target> [<path>]` 从单个实体的 NBT 路径取参数（例如 `with entity @s data`）。省略 path 时使用整个 storage 根或实体数据；带 path 时必须恰好选中一个复合标签，否则命令失败。`with block ...` 暂不支持。函数调用的语法高亮会区分函数名、`with`、`storage`/`entity`、资源位置/实体目标和参数路径。
 - **函数标签**：`<name>` 也可以写成 `#namespace:path`，读取 `<pack-root>/data/<namespace>/tags/function/<path>.json`（兼容旧版 `functions`）。`values` 的字符串或 `{"id":"...","required":false}` 对象按定义顺序执行；嵌套的 `#tag` 会展开，重复的同一函数 id 只执行首次出现，`required:false` 的缺失函数/标签跳过，必需项缺失或标签循环会报错。`function #tag` 直接调用会执行标签中的所有函数；所有非 Void 函数的返回值相加作为 `result`；标签内全是 Void 函数时结果为 Void。
 - **返回值传播**：没有执行过 `return` 就正常到达末尾的函数是 **Void**；单个函数执行 `return` 后立即结束，函数的 success/result 等于该 `return` 自身的输出。`return run function #tag` 会在首个非 Void 返回值处停止整个标签执行，并返回该值；`return run execute store ... run function #tag` 同样在写入 store 后传播第一个非 Void 返回值。`execute if/unless function #tag` 依次执行标签函数，跳过 Void，遇到首个非 Void 结果即据此判断（成功且非 0 为真）并停止后续标签函数。Void 函数用于 `execute store` 时不会写入；`return run function` 遇到 Void 函数时自身失败并输出 0。
-- **主文件/被调函数解析**：主文件在开始前整体解析，主文件语法错误会直接报错退出，不执行任何一行；被调用函数解析失败只会让调用它的那一行失败，调用者可以继续执行。
+- **主文件/被调函数解析**：函数始终整体严格识别。只要函数文件（主文件、被调函数或宏展开后的函数）含有无法解析的命令行，包括 RedTrace 尚未支持的命令，该函数就不会被识别，也不会执行其中任何一行，错误会报告到 `*RedTrace Output*`。主文件语法错误会直接报错退出；被调用函数解析失败只会让调用它的那一行失败，调用者可以继续执行。
 
 #### 宏函数
 
@@ -1188,7 +1190,7 @@ NbtTag parsed = SnbtParser.parse("{hello:\"world\",n:3}");
 - 同一个 `FunctionSimulator` 实例再次调用 `run()` 会重新从主文件执行并清零本次计数，但不会清空已有 `storage`；需要干净状态时创建新的 `MinecraftContext`。函数解析结果在同一实例内缓存：非宏函数按函数 ID + 原文复用；宏函数按函数 ID + 原文 + 宏参数复用（最多保留 512 个参数组合）；函数内容变化时会重新解析。
 - 需要以数据包入口方式执行 load/tick 标签时可调用 `runFunctionTag("minecraft:load")` / `runFunctionTag("minecraft:tick")`：标签内每个目标函数按顶层入口（深度 0）执行，缺失的根标签视为空，每次调用清零本次命令计数但保留同一实例中的 storage、随机序列与函数缓存；`MinecraftContext.advanceGameTicks(n)` 推进 `gameTicks`，动态输出时钟随即反映新的 `时:分:秒#刻`。
 - 默认上限：函数调用深度 64（主文件深度为 0），总命令行数 100000（包括所有被调函数中的行）。可用 `new SimulationOptions(maxFunctionDepth, maxCommands)` 调整。超限抛出 `SimulationLimitException`，中止整次运行。
-- `SimulationOptions.skipUnparsableLines` 默认 `false`；设为 `true`（例如 `SimulationOptions.defaults().withSkipUnparsableLines(true)`）时，主函数、被调函数和宏展开后无法解析的物理行会被跳过，其余行继续执行并保留原始行号。
+- `SimulationOptions.skipUnparsableLines` 仅为源码/二进制兼容保留，已经不再生效：函数始终整体严格解析，含有无法解析命令的函数不会被识别，也不会执行任何一行。
 - 入口文件语法错误抛出 `FunctionParseException`，其中 `getDiagnostics()` 给出源码名、行、列和消息；入口文件读取失败抛出 `UncheckedIOException`。
 - `NbtStorage.root(id)` 会创建或取得根，`findRoot(id)` 只查找不创建；`NbtStorage.copy()` 可复制全部 storage 用于快照。
 
@@ -1225,6 +1227,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 函数识别改为始终整体严格校验：只要函数文件（主函数、被调函数或宏展开后的函数）中含有无法解析的命令行，包括 RedTrace 尚未支持的命令，该函数就不会被识别，也不会执行其中任何一行；错误会在 `*RedTrace Output*` 中报告。被调用函数出错只让调用行失败，入口标签中的无效目标函数会被报错并跳过，同一标签的其他函数和后续 tick 继续执行。`M-x run` 与调试运行均采用这一规则；旧的“跳过无法解析的行”设置已移除，旧 `RedTrace.ini` 中的 `skip_unparsable_lines` 会被忽略。新增调用函数、入口标签、调试运行以及持续运行跳过坏函数的回归测试。
 - 为 `M-x run` 的数据包输出窗口增加自动滚动（默认开启）：每次刷新把视图移到最新输出；新增 `C-c a` 快捷键和 `M-x toggle-datapack-output-auto-scroll` 命令切换自动滚动，关闭后保留手动查看位置。新增输出滚动与快捷键回归测试。
 - 调整 `scoreboard players enable <targets> <objective>`：当所有目标都已启用时，不再产生 `[错误]`，而是输出 `[警告] 没有发生变化：记分项 <objective> 的触发器已经启用` 并返回失败 0，不计入错误数，也不中止后续命令；对象不存在、非 `trigger` 记分项和参数错误仍保持命令错误。新增相应回归测试。同步修复非 dummy 计分板读取的服务端同步判断：只按 `dummy` 计分项筛选的选择器，以及 `execute ... run function`/`run tag` 中不读取计分项的内部命令，不再被保守回退为整表同步；`execute ... if score`/选择器实际读取非 dummy 记分项时仍按涉及的记分项精确同步。新增检测和计划回归测试。
 - 修复 `execute store result|success entity <target> <path> <type> <scale>` 未实现导致的高亮错误：补齐该形式的解析与本地执行，按 scale 和目标类型写入实体 NBT，写入时保留实体已有的 `UUID` 和 `id`，目标实体在写入时必须仍存在；实体目标、路径 `data.frontier[-1].x` 中的 `data`/`frontier`/`x`、`int` 类型和 `scale` 现在分别正确着色，`run` 后的 `data get entity @s Pos[0]` 继续按自身规则着色。新增用户给出的 x/y/z 三条命令以及 `store success entity` 的解析、执行和高亮回归测试。`execute store ... block` 仍未支持。
@@ -1410,7 +1413,7 @@ RedTrace 的目标是**可预测地验证函数文件的数据逻辑**，因此�
 - `say` 只是原样输出文本，不解析 JSON 文本组件、选择器或 `@` 替换；`tellraw` 仅模拟纯文本组件子集（`text`/`translate`/`extra`），不处理颜色、点击/悬停事件和真实接收者。
 - `compute`、内联 `predicate` 以及 `data modify ... insert` 的 `index` 处理属于 RedTrace 自己明确规定的语义；版本更新后请以本 README 和测试为准，不要直接假设与原版完全一致。
 - 函数文件在每次调用时解析（宏函数会先展开再解析）；没有 Java 热重载、并发调度或持久化。一次普通命令失败后不会回滚已经完成的数据修改，这与逐个执行命令的直觉一致。
-- 默认严格解析：主函数中出现无法解析的命令行会报语法错误并中止本次运行。启用 Emacs 设置“跳过无法解析的行”后，主函数、被调函数和宏展开后的无法解析行会被跳过，其余行继续执行；解析成功但执行阶段返回错误的命令仍按普通错误处理。
+- 函数始终整体严格解析：主函数中出现无法解析的命令行会报语法错误并中止本次运行；被调函数或宏展开后的函数中出现无法解析的命令行时，整个函数都不会被识别和执行，调用行报错而调用者继续执行。入口标签中的无效目标函数会被报错并跳过。解析成功但执行阶段返回错误的命令仍按普通错误处理。
 - 这是解释器而不是 Minecraft 服务端；即使命令文本碰巧与某个版本的原版一致，也不代表所有原版边界行为都相同。
 
 ## 关于 AI 辅助

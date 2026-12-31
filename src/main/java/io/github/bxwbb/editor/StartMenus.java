@@ -46,15 +46,11 @@ public final class StartMenus {
 
     public static EditorBuffer settings() {
         String version = io.github.bxwbb.cli.ConsoleMain.VERSION;
-        EmacsSettings emacsSettings = EmacsSettings.load(EditorLocalization.applicationDirectory());
         return EditorBuffer.menu(new ChoiceMenu(
                 SETTINGS, List.of(), EditorLocalization.t("Settings"), "RedTrace " + version, hint(),
                 List.of(
                         new ChoiceMenu.Item("language",
                                 EditorLocalization.t("Language: %s", languageName(EditorLocalization.currentLanguage()))),
-                        new ChoiceMenu.Item("skip-unparsable",
-                                EditorLocalization.t("Skip unparsable lines: %s",
-                                        EditorLocalization.t(emacsSettings.skipUnparsableLines() ? "On" : "Off"))),
                         new ChoiceMenu.Item("minecraft-server", EditorLocalization.t("Minecraft server...")),
                         new ChoiceMenu.Item("back", EditorLocalization.t("< Back")))));
     }

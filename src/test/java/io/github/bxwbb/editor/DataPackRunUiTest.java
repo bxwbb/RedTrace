@@ -221,6 +221,76 @@ class DataPackRunUiTest {
     }
 
     @Test
+    void runReportsCalledFunctionWithUnsupportedCommandAndSkipsItsWholeBody() throws Exception {
+        write("badcall/data/minecraft/tags/function/load.json",
+                "{\"values\":[\"demo:load\"]}\n");
+        write("badcall/data/minecraft/tags/function/tick.json",
+                "{\"values\":[\"demo:tick\"]}\n");
+        write("badcall/data/demo/function/load.mcfunction", "say loaded\n");
+        write("badcall/data/demo/function/tick.mcfunction",
+                "function demo:bad\nsay after-tick\n");
+        write("badcall/data/demo/function/bad.mcfunction",
+                "say bad-before\nloot spawn ~ ~ ~ mine ~ ~ ~ mainhand\nsay bad-after\n");
+        Path main = write("badcall/data/demo/function/main.mcfunction", "say main\n");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(main));
+        session.resize(24, 100);
+        try {
+            invokeExtended(session, "run");
+            pumpUntil(session, () -> session.dataPackRun() != null
+                            && session.dataPackRun().ticks() >= 1,
+                    "bad function tick");
+            session.tickDataPackRun();
+
+            String report = report(session);
+            assertTrue(report.contains("[错误]"), report);
+            assertTrue(report.contains("无法解析"), report);
+            assertTrue(report.contains("loot"), report);
+            assertFalse(report.contains("bad-before"), "出错函数一行都不应执行：" + report);
+            assertFalse(report.contains("bad-after"), "出错函数一行都不应执行：" + report);
+            assertTrue(report.contains("after-tick"), "调用者后续命令应继续执行：" + report);
+            assertTrue(session.dataPackRunActive(), "单个函数出错不应停止持续运行");
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void runReportsInvalidEntryTargetAndContinuesOtherTargetsAndTicks() throws Exception {
+        write("badentry/data/minecraft/tags/function/load.json",
+                "{\"values\":[\"demo:load\"]}\n");
+        write("badentry/data/minecraft/tags/function/tick.json",
+                "{\"values\":[\"demo:good\",\"demo:bad\"]}\n");
+        write("badentry/data/demo/function/load.mcfunction", "say loaded\n");
+        write("badentry/data/demo/function/good.mcfunction", "say good-tick\n");
+        write("badentry/data/demo/function/bad.mcfunction",
+                "say bad-before\nsetblock ~ ~ ~ stone\nsay bad-after\n");
+        Path main = write("badentry/data/demo/function/main.mcfunction", "say main\n");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(main));
+        session.resize(24, 100);
+        try {
+            invokeExtended(session, "run");
+            pumpUntil(session, () -> session.dataPackRun() != null
+                            && session.dataPackRun().ticks() >= 1,
+                    "invalid entry target tick");
+            session.tickDataPackRun();
+
+            String report = report(session);
+            assertTrue(report.contains("[错误]"), report);
+            assertTrue(report.contains("无法解析"), report);
+            assertTrue(report.contains("setblock"), report);
+            assertFalse(report.contains("bad-before"), "出错函数一行都不应执行：" + report);
+            assertFalse(report.contains("bad-after"), "出错函数一行都不应执行：" + report);
+            assertTrue(report.contains("good-tick"), "同一标签中的其他目标应继续执行：" + report);
+            assertTrue(session.dataPackRunActive(), "无效入口目标不应终止整轮持续运行");
+            assertFalse(session.dataPackRun().finished(), "持续运行应继续 tick");
+            assertTrue(session.dataPackRun().failedCommands() >= 1,
+                    "无效目标应计为失败");
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
     void automaticServerReceivesOneTickStepPerTickAndIsStoppedAndCleaned() throws Exception {
         Path main = datapackMain();
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();

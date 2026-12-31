@@ -71,11 +71,12 @@ final class DataPackRun implements Runnable {
                 if (result.error() == null) {
                     return;
                 }
-                String line = "[错误] " + call.location() + " | " + result.error();
-                output.add(timestamped(line, SimulationOutputLevel.ERROR));
-                diagnostics.add(new SimulationRunner.SimulationError(
-                        call.location().source(), call.location().line(),
-                        call.command(), result.error()));
+                reportError(call.location(), call.command(), result.error());
+            }
+
+            @Override
+            public void onError(String message, SourceLocation location) {
+                reportError(location, "", message);
             }
 
             @Override
@@ -238,6 +239,13 @@ final class DataPackRun implements Runnable {
 
     private void addFatal(String line, SimulationOutputLevel level) {
         output.add(timestamped(line, level));
+    }
+
+    private void reportError(SourceLocation location, String command, String message) {
+        String line = "[错误] " + location + " | " + message;
+        output.add(timestamped(line, SimulationOutputLevel.ERROR));
+        diagnostics.add(new SimulationRunner.SimulationError(
+                location.source(), location.line(), command, message));
     }
 
     private FormattedText timestamped(String line, SimulationOutputLevel level) {

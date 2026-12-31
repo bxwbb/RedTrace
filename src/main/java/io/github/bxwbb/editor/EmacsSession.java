@@ -198,7 +198,6 @@ public final class EmacsSession {
     private final AtomicBoolean minecraftPlayerJoinUpdatePending = new AtomicBoolean();
     private final Object referencedBlockProbeLock = new Object();
     private ExecutorService minecraftServerCommandExecutor;
-    private boolean skipUnparsableLines;
     private EditorWindow markWindow;
     private EditorBuffer markBuffer;
     private int markLineIndex = -1;
@@ -357,8 +356,6 @@ public final class EmacsSession {
     private EmacsSession(EditorBuffer initialBuffer, FileNameCompleter fileNameCompleter, Path breakpointFile) {
         this.fileNameCompleter = Objects.requireNonNull(fileNameCompleter, "fileNameCompleter");
         this.breakpoints = new BreakpointRegistry(breakpointFile);
-        this.skipUnparsableLines = EmacsSettings.load(
-                EditorLocalization.applicationDirectory()).skipUnparsableLines();
         EditorWindow initial = new EditorWindow(Objects.requireNonNull(initialBuffer, "buffer"));
         this.selected = initial;
         this.windowTree = new WindowLayout.Leaf(initial);
@@ -890,7 +887,6 @@ public final class EmacsSession {
             case "scratch" -> startScratchBuffer();
             case "settings" -> openSubmenu(StartMenus.SETTINGS);
             case "language" -> openSubmenu(StartMenus.LANGUAGE);
-            case "skip-unparsable" -> toggleSkipUnparsableLines();
             case "minecraft-server" -> openSubmenu(StartMenus.SERVER);
             case "server-ip" -> beginServerSettingMinibuffer("server-ip");
             case "server-port" -> beginServerSettingMinibuffer("server-port");
@@ -937,21 +933,6 @@ public final class EmacsSession {
         // 语言页由设置页进入；切换后回到用新语言重建的设置页。
         if (!startMenuHistory.isEmpty()) startMenuHistory.removeLast();
         showStartMenu(StartMenus.SETTINGS);
-    }
-
-    private void toggleSkipUnparsableLines() {
-        boolean enabled = !skipUnparsableLines;
-        Path applicationDir = EditorLocalization.applicationDirectory();
-        try {
-            EmacsSettings.load(applicationDir).withSkipUnparsableLines(enabled).save(applicationDir);
-        } catch (IOException | RuntimeException exception) {
-            message = EditorLocalization.t("Failed to save Emacs settings: %s", detailOf(exception));
-            return;
-        }
-        skipUnparsableLines = enabled;
-        showStartMenu(StartMenus.SETTINGS, "skip-unparsable");
-        message = EditorLocalization.t("Skip unparsable lines: %s",
-                EditorLocalization.t(enabled ? "On" : "Off"));
     }
 
     private void showStartMenu(String screenId) {
@@ -5397,17 +5378,13 @@ public final class EmacsSession {
         return debugMode;
     }
 
-    boolean skipUnparsableLines() {
-        return skipUnparsableLines;
-    }
-
     /** 当前游戏上下文时钟；持续数据包运行期间由后台线程推进，读取必须可见。 */
     long gameTicks() {
         return gameContext.gameTicks();
     }
 
     private SimulationOptions simulationOptions() {
-        return SimulationOptions.defaults().withSkipUnparsableLines(skipUnparsableLines);
+        return SimulationOptions.defaults();
     }
 
     /** 供调试 UI 测试观察异步会话状态；正常关闭或完成后为 null。 */

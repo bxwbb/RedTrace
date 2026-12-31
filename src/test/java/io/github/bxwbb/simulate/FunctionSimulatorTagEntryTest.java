@@ -26,6 +26,45 @@ class FunctionSimulatorTagEntryTest {
     }
 
     @Test
+    void invalidEntryTargetIsReportedAndSkippedWhileOtherTargetsRun() throws IOException {
+        Path main = write("pack/data/demo/function/main.mcfunction", "say main\n");
+        write("pack/data/minecraft/tags/function/load.json",
+                "{\"values\":[\"demo:good\",\"demo:bad\"]}\n");
+        write("pack/data/demo/function/good.mcfunction", "say good\n");
+        write("pack/data/demo/function/bad.mcfunction",
+                "say bad-before\nsetblock ~ ~ ~ stone\nsay bad-after\n");
+        List<String> says = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        List<SourceLocation> locations = new ArrayList<>();
+        SimulationListener listener = new SimulationListener() {
+            @Override
+            public void onFormattedSay(FormattedText message, SourceLocation location) {
+                says.add(message.plain().replaceFirst("^\\[[^\\]]+\\] ", ""));
+            }
+
+            @Override
+            public void onError(String message, SourceLocation location) {
+                errors.add(message);
+                locations.add(location);
+            }
+        };
+        FunctionSimulator simulator = new FunctionSimulator(new MinecraftContext(), main, null,
+                listener, SimulationOptions.defaults());
+
+        simulator.runFunctionTag("minecraft:load");
+
+        assertEquals(List.of("[Unknow] good"), says, "坏函数不应执行，其他目标应继续");
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().contains("demo:bad"), errors.toString());
+        assertTrue(errors.getFirst().contains("无法解析"), errors.toString());
+        assertTrue(errors.getFirst().contains("setblock"), errors.toString());
+        assertEquals(1, simulator.getFailedCommandCount());
+        assertTrue(locations.getFirst().source().endsWith("bad.mcfunction"),
+                locations.getFirst().source());
+        assertEquals(2, locations.getFirst().line());
+    }
+
+    @Test
     void entryTagsRunAsTopLevelFunctionsAndMissingEntryTagIsEmpty() throws IOException {
         Path main = write("pack/data/demo/function/main.mcfunction", "say main\n");
         write("pack/data/minecraft/tags/function/load.json",

@@ -24,7 +24,8 @@ public final class FunctionParser {
      * 解析函数文本。
      *
      * @param skipUnparsableLines 为 true 时，无法解析的物理行会被移除，其余行保持原始行号继续解析；
-     *                            默认 false 保持严格解析并抛出 {@link FunctionParseException}
+     *                            默认 false 保持严格解析并抛出 {@link FunctionParseException}。
+     *                            模拟器和调试始终按 false 调用，含无法解析命令的函数不会被识别或执行。
      */
     public static ParsedFunction parse(String sourceName, String content, boolean skipUnparsableLines) {
         if (!skipUnparsableLines) {

@@ -343,24 +343,34 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
-    void debugRunSkipsUnparsableLinesWhenSettingIsEnabled() throws Exception {
+    void debugRunReportsUnrecognizedFunctionAndDoesNotExecuteAnyOfItsLines() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {
             EditorLocalization.initialize(tempDir, Locale.US);
-            new EmacsSettings(true).save(tempDir);
-            Path file = write("skip-debug.mcfunction",
-                    "say before\nsetblock ~ ~ ~ stone\nsay after\n");
+            Path functions = tempDir.resolve("data/demo/function");
+            Files.createDirectories(functions);
+            Files.writeString(functions.resolve("bad.mcfunction"),
+                    "say bad-before\nsetblock ~ ~ ~ stone\nsay bad-after\n",
+                    StandardCharsets.UTF_8);
+            Path file = functions.resolve("main.mcfunction");
+            Files.writeString(file, "function demo:bad\nsay after\n", StandardCharsets.UTF_8);
             FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
             server.readyOnStart = true;
             EmacsSession session = session(file, server);
-            assertTrue(session.skipUnparsableLines());
 
             press(session, 'c', 'd');
             press(session, 'c', 'r');
             pumpUntil(session, () -> session.debugSession() == null);
 
-            assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
-            assertTrue(session.message().contains("commands=2"), session.message());
+            assertTrue(session.message().startsWith("Debug simulation finished with 1 failed command(s);"),
+                    session.message());
+            String report = outputText(session);
+            assertTrue(report.contains("[错误]"), report);
+            assertTrue(report.contains("无法解析"), report);
+            assertTrue(report.contains("setblock"), report);
+            assertFalse(report.contains("bad-before"), "出错函数一行都不应执行：" + report);
+            assertFalse(report.contains("bad-after"), "出错函数一行都不应执行：" + report);
+            assertTrue(report.contains("after"), "调用者后续命令应继续执行：" + report);
         } finally {
             EditorLocalization.restore(snapshot);
         }
@@ -761,6 +771,23 @@ class MinecraftServerDebugLifecycleUiTest {
         session.setMinecraftServerLifecycle(server);
         session.resize(24, 80);
         return session;
+    }
+
+    private static String outputText(EmacsSession session) {
+        for (EditorWindow window : session.windows()) {
+            EditorBuffer buffer = window.buffer();
+            if (buffer.displayName().equals("*RedTrace Output*")) {
+                StringBuilder text = new StringBuilder();
+                for (int i = 0; i < buffer.lineCount(); i++) {
+                    if (i > 0) {
+                        text.append('\n');
+                    }
+                    text.append(buffer.line(i));
+                }
+                return text.toString();
+            }
+        }
+        return "";
     }
 
     private static void press(EmacsSession session, char... keys) {

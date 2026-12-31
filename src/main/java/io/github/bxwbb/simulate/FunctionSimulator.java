@@ -211,7 +211,12 @@ public final class FunctionSimulator {
         CommandCall entry = new CommandCall(new SourceLocation("#" + tagId, 0),
                 "#" + tagId, -1, false);
         for (String target : targets) {
-            invokeFunction(target, null, entry);
+            try {
+                invokeFunction(target, null, entry);
+            } catch (FunctionRecognitionException exception) {
+                failedCommands++;
+                listener.onError(exception.getMessage(), exception.location());
+            }
         }
         return CommandResult.voidResult();
     }
@@ -272,8 +277,8 @@ public final class FunctionSimulator {
             if (cached != null) {
                 return cached;
             }
-            ParsedFunction parsed = FunctionParser.parse(
-                    function.id(), content, options.skipUnparsableLines());
+            // 函数必须整体识别：任意一行无法解析时整个函数都不会执行，不能只跳过该行。
+            ParsedFunction parsed = FunctionParser.parse(function.id(), content);
             parsedFunctions.put(function, parsed);
             return parsed;
         }
@@ -295,8 +300,8 @@ public final class FunctionSimulator {
             String lineEnding = line.substring(end);
             expanded.append(expandMacroLine(function.id(), body, macroArguments)).append(lineEnding);
         }
-        ParsedFunction parsed = FunctionParser.parse(
-                function.id(), expanded.toString(), options.skipUnparsableLines());
+        // 宏替换后同样整体严格解析；任何一行无法解析都会让本次调用的整个函数不被识别。
+        ParsedFunction parsed = FunctionParser.parse(function.id(), expanded.toString());
         parsedMacroFunctions.put(cacheKey, parsed);
         return parsed;
     }
@@ -1232,6 +1237,20 @@ public final class FunctionSimulator {
     private static final class TargetSelectionWarning extends RuntimeException {
         private TargetSelectionWarning() {
             super(null, null, false, false);
+        }
+    }
+
+    /** 函数文件无法加载或含有无法解析的命令，因此整个函数都不会被识别和执行。 */
+    private static final class FunctionRecognitionException extends CommandExecutionException {
+        private final SourceLocation location;
+
+        private FunctionRecognitionException(String message, SourceLocation location) {
+            super(message);
+            this.location = location;
+        }
+
+        private SourceLocation location() {
+            return location;
         }
     }
 
@@ -3981,13 +4000,24 @@ public final class FunctionSimulator {
         boolean anyResult = false;
         int sum = 0;
         String lastError = null;
+        List<String> recognitionErrors = new ArrayList<>();
         for (String functionId : targets) {
             consumeCommandFork();
-            CommandResult result = invokeFunction(functionId, macroArguments, call);
+            CommandResult result;
+            try {
+                result = invokeFunction(functionId, macroArguments, call);
+            } catch (FunctionRecognitionException exception) {
+                // 标签中某个函数无法识别时只跳过该函数，其他目标仍按顺序执行。
+                recognitionErrors.add(exception.getMessage());
+                continue;
+            }
             if (!result.hasResult()) {
                 continue;
             }
             if (stopAtFirstResult) {
+                if (!recognitionErrors.isEmpty()) {
+                    return CommandResult.failure(String.join("\n", recognitionErrors));
+                }
                 return result;
             }
             anyResult = true;
@@ -3995,6 +4025,12 @@ public final class FunctionSimulator {
             if (result.error() != null) {
                 lastError = result.error();
             }
+        }
+        if (!recognitionErrors.isEmpty()) {
+            if (lastError != null) {
+                recognitionErrors.add(lastError);
+            }
+            return CommandResult.failure(String.join("\n", recognitionErrors));
         }
         if (!anyResult) {
             return CommandResult.voidResult();
@@ -4026,14 +4062,24 @@ public final class FunctionSimulator {
             definition = repository.loadFunction(functionId);
             definitionPath = repository.location(functionId);
         } catch (IOException exception) {
-            throw new CommandExecutionException("无法加载函数 " + functionId + "：" + messageOf(exception));
+            throw new FunctionRecognitionException(
+                    "无法加载函数 " + functionId + "：" + messageOf(exception),
+                    recognitionLocation(null, functionId, 1));
         }
 
         ParsedFunction parsed;
         try {
             parsed = prepare(definition, macroArguments);
         } catch (FunctionParseException exception) {
-            throw new CommandExecutionException("函数 " + functionId + " 无法解析：" + exception.getMessage());
+            int line = exception.getDiagnostics().isEmpty()
+                    ? 1 : exception.getDiagnostics().getFirst().line();
+            throw new FunctionRecognitionException(
+                    "函数 " + functionId + " 无法解析：" + exception.getMessage(),
+                    recognitionLocation(definitionPath, functionId, line));
+        } catch (CommandExecutionException exception) {
+            // 宏函数缺少参数等识别问题同样让整个函数不被执行。
+            throw new FunctionRecognitionException(exception.getMessage(),
+                    recognitionLocation(definitionPath, functionId, 1));
         }
         if (definitionPath != null) {
             if (macroArguments != null && hasMacroLines(definition.content())) {
@@ -4043,6 +4089,11 @@ public final class FunctionSimulator {
             }
         }
         return executeParsed(parsed, nextDepth);
+    }
+
+    private static SourceLocation recognitionLocation(Path definitionPath, String functionId, int line) {
+        return new SourceLocation(
+                definitionPath == null ? functionId : definitionPath.toString(), Math.max(1, line));
     }
 
     /**

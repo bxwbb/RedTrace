@@ -1,6 +1,11 @@
 package io.github.bxwbb.simulate;
 
-/** 模拟器安全上限与解析容错设置。 */
+/**
+ * 模拟器安全上限与解析设置。
+ *
+ * <p>{@code skipUnparsableLines} 仅为源码/二进制兼容保留，已经不再允许部分执行含错误命令的函数：
+ * 无论取值如何，函数都会整体严格解析，含有无法解析命令的函数不会被识别，也不会执行任何一行。</p>
+ */
 public record SimulationOptions(int maxFunctionDepth, int maxCommands, boolean skipUnparsableLines) {
 
     public static final int DEFAULT_MAX_FUNCTION_DEPTH = 64;
@@ -23,7 +28,9 @@ public record SimulationOptions(int maxFunctionDepth, int maxCommands, boolean s
         return new SimulationOptions(DEFAULT_MAX_FUNCTION_DEPTH, DEFAULT_MAX_COMMANDS, false);
     }
 
-    /** 打开后，语法无法解析的物理行会被跳过，其余行继续执行；默认关闭。 */
+    /**
+     * 已废弃：保留方法签名以兼容旧调用方，但不再改变执行语义；含无法解析命令的函数始终整体不执行。
+     */
     public SimulationOptions withSkipUnparsableLines(boolean value) {
         return value == skipUnparsableLines
                 ? this

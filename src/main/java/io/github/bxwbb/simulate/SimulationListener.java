@@ -65,4 +65,11 @@ public interface SimulationListener {
     /** 非命令错误的警告（例如目标选择器没有匹配实体）；默认不输出。 */
     default void onWarning(String message, SourceLocation location) {
     }
+
+    /**
+     * 一个函数因为文件无法加载或含有无法解析/不支持的命令而整体无法识别，因此一行都不会执行。
+     * 目前入口函数标签会通过此回调报告；被调用函数仍把错误归到调用它的那一行。
+     */
+    default void onError(String message, SourceLocation location) {
+    }
 }

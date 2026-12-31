@@ -61,6 +61,31 @@ class DebugRunUiTest {
     }
 
     @Test
+    void debugReportsMainFunctionParseErrorWithoutRunningAnyLine() throws Exception {
+        Path file = write("parse-error-pack/data/demo/function/main.mcfunction",
+                "say before\nsetblock ~ ~ ~ stone\nsay after\n");
+        EmacsSession session = session(file);
+        press(session, 'c', 'd');
+        try {
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> session.debugSession() == null,
+                    "debug main-function parse failure");
+
+            String report = text(session.windows().get(1).buffer());
+            assertTrue(report.contains("[错误] 调试模拟失败"), report);
+            assertTrue(report.contains("setblock"), report);
+            assertFalse(report.contains("[Unknow] before"), "主函数出错时一行都不应执行：" + report);
+            assertFalse(report.contains("[Unknow] after"), "主函数出错时一行都不应执行：" + report);
+            assertTrue(session.message().startsWith("Debug simulation failed:"), session.message());
+        } finally {
+            if (session.debugSession() != null) {
+                session.debugSession().close();
+            }
+            session.close();
+        }
+    }
+
+    @Test
     void debugEntityTreeMarksCurrentExecutor() throws Exception {
         Path file = write("pack/data/demo/function/executor-marker.mcfunction", "say hi\n");
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();

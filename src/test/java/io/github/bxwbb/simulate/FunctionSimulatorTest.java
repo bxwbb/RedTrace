@@ -2177,6 +2177,32 @@ class FunctionSimulatorTest {
     }
 
     @Test
+    void functionTagSkipsUnrecognizedTargetsAndRunsTheRest() throws IOException {
+        Path pack = tempDir.resolve("mixed-tag-pack");
+        writeTag(pack, "demo:mixed", """
+                {"values":["demo:good","demo:bad","demo:good2"]}
+                """);
+        writeFunction(pack, "demo:good", "say good\n");
+        writeFunction(pack, "demo:bad",
+                "say bad-before\nloot spawn ~ ~ ~ mine ~ ~ ~ mainhand\nsay bad-after\n");
+        writeFunction(pack, "demo:good2", "say good2\n");
+        writeFunction(pack, "demo:main", "function #demo:mixed\nsay after\n");
+
+        Run run = runPack(pack, "demo:main", SimulationOptions.defaults());
+
+        assertEquals(List.of("good", "good2", "after"), run.recorder().says,
+                "坏函数应整体跳过，标签中的其他目标与调用者后续命令继续执行");
+        assertEquals(1, run.simulator().getFailedCommandCount());
+        assertEquals(1, run.recorder().errors.size());
+        assertTrue(run.recorder().errors.getFirst().contains("demo:bad"),
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.getFirst().contains("无法解析"),
+                run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.getFirst().contains("loot"),
+                run.recorder().errors.toString());
+    }
+
+    @Test
     void computeCommandAndDataComputeProvidersMatchJava263InlineSyntax() throws IOException {
         Run run = run("""
                 data modify storage t:d n set value 4
@@ -3566,21 +3592,17 @@ class FunctionSimulatorTest {
     }
 
     @Test
-    void skipUnparsableLinesSkipsWholeInvalidLineAndPreservesPhysicalLineNumbers() throws IOException {
+    void skipUnparsableLinesOptionStillRejectsTheWholeMainFunction() throws IOException {
         String source = "say before\nsetblock ~ ~ ~ stone\nsay after\n";
 
-        Run skipped = run(source, SimulationOptions.defaults().withSkipUnparsableLines(true));
-
-        assertEquals(List.of("before", "after"), skipped.recorder().says);
-        assertEquals(List.of(1, 3),
-                skipped.recorder().calls.stream().map(call -> call.location().line()).toList());
-        assertEquals(2, skipped.simulator().getExecutedCommandCount());
-        assertEquals(0, skipped.simulator().getFailedCommandCount());
+        FunctionParseException exception = assertThrows(FunctionParseException.class,
+                () -> run(source, SimulationOptions.defaults().withSkipUnparsableLines(true)));
+        assertTrue(exception.getMessage().contains("setblock"), exception.getMessage());
         assertThrows(FunctionParseException.class, () -> run(source));
     }
 
     @Test
-    void skipUnparsableLinesAppliesToCalledFunctionsAndExpandedMacros() throws IOException {
+    void skipUnparsableLinesOptionStillRejectsBadCalleesAndExpandedMacros() throws IOException {
         Path pack = tempDir.resolve("skip-pack");
         writeFunction(pack, "demo:lib/helper",
                 "say helper-before\nsetblock ~ ~ ~ stone\nsay helper-after\n");
@@ -3594,8 +3616,13 @@ class FunctionSimulatorTest {
 
         Run run = runPack(pack, "demo:main", SimulationOptions.defaults().withSkipUnparsableLines(true));
 
-        assertEquals(List.of("helper-before", "helper-after", "macro-1", "main-after"), run.recorder().says);
-        assertEquals(0, run.simulator().getFailedCommandCount());
+        assertEquals(List.of("main-after"), run.recorder().says);
+        assertEquals(2, run.simulator().getFailedCommandCount());
+        assertEquals(2, run.recorder().errors.size());
+        assertTrue(run.recorder().errors.get(0).contains("demo:lib/helper"), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(0).contains("无法解析"), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(1).contains("demo:lib/macro"), run.recorder().errors.toString());
+        assertTrue(run.recorder().errors.get(1).contains("无法解析"), run.recorder().errors.toString());
     }
 
     @Test
