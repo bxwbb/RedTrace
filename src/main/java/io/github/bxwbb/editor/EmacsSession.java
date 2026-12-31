@@ -299,6 +299,7 @@ public final class EmacsSession {
     private String dataPackRunServerNotice = "";
     private final List<FormattedText> dataPackRunOutputLines = new ArrayList<>();
     private long dataPackRunRenderedTicks = -1;
+    private boolean dataPackOutputAutoScroll = true;
     private Path debugMainFile;
     private Path debugPackRoot;
     private EditorWindow debugSourceWindow;
@@ -3460,6 +3461,8 @@ public final class EmacsSession {
             beginContextSave();
         } else if (isPlainCharacter(key, 'g')) {
             followFunctionLink();
+        } else if (isPlainCharacter(key, 'a') || key.isCtrl('a')) {
+            toggleDataPackOutputAutoScroll();
         } else if (isPlainCharacter(key, '!')) {
             showDiagnosticAtPoint();
         } else if (key.isCtrl('g') || key.kind() == KeyEvent.Kind.ESCAPE) {
@@ -3544,6 +3547,8 @@ public final class EmacsSession {
                     else runSimulationCommand();
                 }),
                 new ExtendedCommand("run", this::startDataPackRunCommand),
+                new ExtendedCommand("toggle-datapack-output-auto-scroll",
+                        this::toggleDataPackOutputAutoScroll),
                 new ExtendedCommand("redtrace-step-over", this::debugStepNextCommand),
                 new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
                 new ExtendedCommand("redtrace-continue", this::debugContinueCommand),
@@ -4059,6 +4064,13 @@ public final class EmacsSession {
         }
     }
 
+    private void toggleDataPackOutputAutoScroll() {
+        dataPackOutputAutoScroll = !dataPackOutputAutoScroll;
+        message = EditorLocalization.t(dataPackOutputAutoScroll
+                ? "Datapack output auto-scroll enabled"
+                : "Datapack output auto-scroll disabled");
+    }
+
     private void finalizeDataPackRun(DataPackRun run) {
         appendDataPackOutput(run.drainOutput());
         for (SimulationRunner.SimulationError error : run.drainDiagnostics()) {
@@ -4151,11 +4163,17 @@ public final class EmacsSession {
         outputWindow.buffer = report;
         outputBuffer = report;
         int lastLine = Math.max(0, report.lineCount() - 1);
-        outputWindow.lineIndex = Math.min(outputWindow.lineIndex, lastLine);
-        outputWindow.charOffset = Math.min(outputWindow.charOffset,
-                report.line(outputWindow.lineIndex).length());
         int maxTop = Math.max(0, report.lineCount() - outputWindow.viewportRows);
-        outputWindow.topLine = Math.max(0, Math.min(outputWindow.topLine, maxTop));
+        if (dataPackOutputAutoScroll) {
+            outputWindow.lineIndex = lastLine;
+            outputWindow.charOffset = 0;
+            outputWindow.topLine = maxTop;
+        } else {
+            outputWindow.lineIndex = Math.min(outputWindow.lineIndex, lastLine);
+            outputWindow.charOffset = Math.min(outputWindow.charOffset,
+                    report.line(outputWindow.lineIndex).length());
+            outputWindow.topLine = Math.max(0, Math.min(outputWindow.topLine, maxTop));
+        }
         ensureCursorVisible(outputWindow);
     }
 

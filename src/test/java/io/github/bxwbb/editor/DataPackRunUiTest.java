@@ -159,6 +159,68 @@ class DataPackRunUiTest {
     }
 
     @Test
+    void datapackOutputAutoScrollFollowsTailAndCqToggleControlsIt() throws Exception {
+        StringBuilder load = new StringBuilder();
+        for (int i = 0; i < 60; i++) {
+            load.append("say load-").append(i).append('\n');
+        }
+        write("autoscroll-pack/data/minecraft/tags/function/load.json",
+                "{\"values\":[\"demo:load\"]}\n");
+        write("autoscroll-pack/data/minecraft/tags/function/tick.json",
+                "{\"values\":[\"demo:tick\"]}\n");
+        write("autoscroll-pack/data/demo/function/load.mcfunction", load.toString());
+        write("autoscroll-pack/data/demo/function/tick.mcfunction", "say tick\n");
+        Path main = write("autoscroll-pack/data/demo/function/main.mcfunction", "say main\n");
+        EmacsSession session = new EmacsSession(EditorBuffer.open(main));
+        session.resize(12, 80);
+        try {
+            invokeExtended(session, "run");
+            pumpUntil(session, () -> session.dataPackRun() != null
+                            && session.dataPackRun().ticks() >= 1,
+                    "autoscroll output");
+            session.tickDataPackRun();
+            EditorWindow output = session.windows().stream()
+                    .filter(window -> window.buffer.displayName()
+                            .equals(SimulationRunner.OUTPUT_BUFFER_NAME))
+                    .findFirst().orElseThrow();
+            assertTrue(output.buffer.lineCount() > output.viewportRows,
+                    "测试输出应超过输出窗口高度");
+            assertEquals(output.buffer.lineCount() - 1, output.lineIndex);
+            assertEquals(Math.max(0, output.buffer.lineCount() - output.viewportRows),
+                    output.topLine);
+
+            session.handleKey(KeyEvent.ctrl('c'));
+            session.handleKey(KeyEvent.character('a'));
+            assertTrue(session.message().contains("auto-scroll disabled"), session.message());
+            output.topLine = 0;
+            output.lineIndex = 0;
+            output.charOffset = 0;
+            final long nextTickDisabled = session.dataPackRun().ticks() + 1;
+            pumpUntil(session, () -> session.dataPackRun() != null
+                            && session.dataPackRun().ticks() >= nextTickDisabled,
+                    "another tick with auto-scroll disabled");
+            session.tickDataPackRun();
+            assertEquals(0, output.topLine);
+            assertEquals(0, output.lineIndex,
+                    "关闭自动滚动后应保留手动查看位置");
+
+            session.handleKey(KeyEvent.ctrl('c'));
+            session.handleKey(KeyEvent.character('a'));
+            assertTrue(session.message().contains("auto-scroll enabled"), session.message());
+            final long nextTickEnabled = session.dataPackRun().ticks() + 1;
+            pumpUntil(session, () -> session.dataPackRun() != null
+                            && session.dataPackRun().ticks() >= nextTickEnabled,
+                    "another tick with auto-scroll enabled");
+            session.tickDataPackRun();
+            assertEquals(output.buffer.lineCount() - 1, output.lineIndex);
+            assertEquals(Math.max(0, output.buffer.lineCount() - output.viewportRows),
+                    output.topLine);
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
     void automaticServerReceivesOneTickStepPerTickAndIsStoppedAndCleaned() throws Exception {
         Path main = datapackMain();
         FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();

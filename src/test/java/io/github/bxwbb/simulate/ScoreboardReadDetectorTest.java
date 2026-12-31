@@ -147,6 +147,16 @@ class ScoreboardReadDetectorTest {
         assertTrue(readsNonDummy("execute store result score * break_spawner run say hi",
                 scoreboard));
         assertTrue(readsNonDummy("execute as @e[scores={break_spawner=1}] run say hi", scoreboard));
+        assertFalse(readsNonDummy("execute as @e[scores={q_aplastante=1}] run say hi", scoreboard),
+                "只按 dummy 记分项筛选时不应触发服务端同步");
+        assertFalse(readsNonDummy(
+                "execute as @a[scores={q_aplastante=1}] run function demo:noop", scoreboard));
+        assertTrue(readsNonDummy(
+                "execute as @a if score @s break_spawner > @s q_aplastante run tag @s add x",
+                scoreboard));
+        assertFalse(readsNonDummy(
+                "execute as @a if score @s q_aplastante > @s q_aplastante run tag @s add x",
+                scoreboard));
     }
 
     private static boolean readsNonDummy(String source, Scoreboard scoreboard) {

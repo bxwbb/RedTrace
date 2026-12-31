@@ -112,7 +112,7 @@ public final class EmacsRenderer {
     private static final String PREFIX_C_X_HINT =
             "C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save";
     private static final String PREFIX_C_C_HINT =
-            "C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  C-q Exit  C-g Cancel";
+            "C-c-  C-r Run  s Next  i Into  n Continue  a AutoScroll  C-d Debug  C-q Exit  C-g Cancel";
     private static final String BREAKPOINT_DOT = "\u001b[38;2;243;139;168m●\u001b[0m";
     private static final int BREAKPOINT_DOT_WIDTH = Math.max(1, DisplayWidth.widthOf("●"));
     /** gutter 中的函数调用标记：这一行包含 function/execute ... run function/return run function。 */

@@ -99,6 +99,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 | `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
 | `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式在 Minecraft 服务端可用时异步走服务端路径（不可用时本地同步回退），调试模式下带断点异步暂停 |
 | `M-x run` | 以普通模式持续运行当前数据包：执行一次 `#minecraft:load`，之后约每 50ms（20 tick/秒）执行 `#minecraft:tick`、把内部时钟加一刻，并向可用服务端发送 `tick step 1`；`C-c C-q` 停止。详见“数据包持续运行” |
+| `C-c a` | 切换 `M-x run` 数据包输出窗口的自动滚动（默认开启）。关闭后输出刷新会保留你手动查看的行和滚动位置；再次按下恢复自动跟踪最新输出 |
 | `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
 | `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
 | `C-c C-n` / `C-c n` | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
@@ -303,6 +304,7 @@ System.out.println(output.text());   // The game is frozen
 - 启动时先读取 `#minecraft:load` 并执行其内容一次；然后读取 `#minecraft:tick`，立即执行第一轮。之后每轮依次执行 `#minecraft:tick`、把内部 `gameTicks` 加 1、向可用服务端发送 `tick step 1`，本轮不足 50ms 时补足到 50ms，因此约 20 tick/秒。同一轮持续运行中的后续 tick 不会重新执行 load，只有停止后重新启动才会再次执行 load。
 - `#minecraft:load` 和 `#minecraft:tick` 使用现有函数标签解析（`data/minecraft/tags/function/load.json` / `tick.json`，兼容旧 `functions` 目录和嵌套标签、`required` 语义）；入口标签文件不存在时视为空列表，不阻止时钟继续推进。
 - 运行期间使用同一个模拟器实例，storage、记分板、团队、随机序列、函数文件缓存和解析结果跨 tick 保留；每轮重置本次命令计数并重新从当前上下文的默认执行者开始。非宏函数的解析结果按函数 ID + 原文复用，宏函数按函数内容 + 宏参数复用（最近 512 个参数组合），因此同一 tick 函数及其被调函数不会每个 tick 都重新执行 ANTLR 解析。
+- 数据包输出窗口默认自动滚动到最新一行；按 `C-c a` 开启或关闭该行为。关闭后仍继续接收输出和刷新报告，但保留当前光标行、滚动位置；已开启时每次刷新把光标移到输出末尾并显示最后几行。
 - `*RedTrace Output*` 右侧只读报告会持续刷新：`Status` 显示 `waiting for Minecraft server` / `running` / `stopped` / `failed: ...`，`Time` 显示 `时:分:秒#刻`，`Ticks`、`Commands`、`Failed` 显示累计值。游戏时钟加 1 后，后续 tick 的输出时间戳和 `Time` 立即使用新值；每秒 20 刻，之后按正常分钟/小时进位（由现有 `SimulationTimestamp` 计算）。为避免长时间运行耗尽内存，报告只保留最近 2000 行输出，标题和统计仍持续更新。
 - 服务端行为沿用普通模式：若已有手动服务端（运行中或启动中）则复用它并确保冻结；否则在已安装服务端时自动启动临时服务端，执行冻结、gamerule 同步和实体快照后开始运行。每轮通过控制台发送 `tick step 1`（发送后不等待回显）。`C-c C-q` 停止后，自动启动的服务端会停止并清理运行文件，手动服务端保持运行和冻结；没有可用服务端或自动启动失败时回退到本地数据包运行，不发送 `tick step`，并在最终状态中附带回退原因。
 - 按 `C-c C-q` 请求停止：后台线程在当前轮结束后退出，报告状态变为 `stopped`，echo area 显示 `Datapack run stopped: ticks=N`；发生解析/执行上限/服务端步进等致命错误时停止并显示 `Datapack run failed: ...`，普通命令错误仍按模拟器语义记录并继续后续 tick。运行期间会拒绝编辑源文件、再次启动普通/调试模拟、进入调试、手动 `mts` 命令以及加载/保存游戏上下文；源文件光标移动和查看输出仍可使用。
@@ -952,7 +954,7 @@ scoreboard players enable <targets> <objective>
 
 - `<objective>` 必须是已存在且准则为 `trigger` 的记分项；`dummy` 等其他准则会产生命令错误
 - `<targets>` 支持目标选择器、玩家名/UUID、`#` 虚拟持有者和 `*`。命令接受非玩家实体，并同样为它们记录启用状态；只有玩家能够实际使用 `/trigger` 触发记分项
-- 对每个目标，若在 `<objective>` 中没有分数，会先设为 `0`；已有分数保持不变。只有从未启用变为已启用的目标才计数，成功 result 为新启用的目标数量；所有目标都已启用时按原版规则报错且不修改数据
+- 对每个目标，若在 `<objective>` 中没有分数，会先设为 `0`；已有分数保持不变。只有从未启用变为已启用的目标才计数，成功 result 为新启用的目标数量；所有目标都已启用时输出 `[警告] 没有发生变化：记分项 <objective> 的触发器已经启用`，返回失败 `0`（不计入错误，也不中止后续命令），不修改数据
 - 启用状态按“持有者 + 记分项”保存在 `Scoreboard` 中，随上下文复制和 `scoreboard.enabledTriggers` 一起持久化；`scoreboard players reset` 和删除记分项会清除对应状态，成功执行 `/trigger` 后也会再次禁用。当前仅实现 `enable` 子命令，`/trigger` 命令本身的执行尚未接入模拟器
 - 语法高亮：`scoreboard` 命令蓝、`players`/`enable` 关键字紫，目标选择器按选择器配色、名字面量为亮天蓝，`<objective>` 亮天蓝
 
@@ -1223,6 +1225,8 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 为 `M-x run` 的数据包输出窗口增加自动滚动（默认开启）：每次刷新把视图移到最新输出；新增 `C-c a` 快捷键和 `M-x toggle-datapack-output-auto-scroll` 命令切换自动滚动，关闭后保留手动查看位置。新增输出滚动与快捷键回归测试。
+- 调整 `scoreboard players enable <targets> <objective>`：当所有目标都已启用时，不再产生 `[错误]`，而是输出 `[警告] 没有发生变化：记分项 <objective> 的触发器已经启用` 并返回失败 0，不计入错误数，也不中止后续命令；对象不存在、非 `trigger` 记分项和参数错误仍保持命令错误。新增相应回归测试。同步修复非 dummy 计分板读取的服务端同步判断：只按 `dummy` 计分项筛选的选择器，以及 `execute ... run function`/`run tag` 中不读取计分项的内部命令，不再被保守回退为整表同步；`execute ... if score`/选择器实际读取非 dummy 记分项时仍按涉及的记分项精确同步。新增检测和计划回归测试。
 - 修复 `execute store result|success entity <target> <path> <type> <scale>` 未实现导致的高亮错误：补齐该形式的解析与本地执行，按 scale 和目标类型写入实体 NBT，写入时保留实体已有的 `UUID` 和 `id`，目标实体在写入时必须仍存在；实体目标、路径 `data.frontier[-1].x` 中的 `data`/`frontier`/`x`、`int` 类型和 `scale` 现在分别正确着色，`run` 后的 `data get entity @s Pos[0]` 继续按自身规则着色。新增用户给出的 x/y/z 三条命令以及 `store success entity` 的解析、执行和高亮回归测试。`execute store ... block` 仍未支持。
 - 实现 `tp`/`teleport` 命令的七种 Java 版语法：传送到实体、传送到坐标（不指定目标时使用执行者）、显式目标+坐标（保留目标旋转）、显式 rotation、facing 坐标和 facing entity（默认 `feet`，支持 `eyes`）。传送更新实体 NBT 的 `Pos`/`Rotation`（保留其余 NBT），成功 result 为实际传送实体数量。执行来源新增 yaw/pitch 追踪，`execute at` 会同步目标实体的旋转，供 `teleport <location>` 使用。`facing` 使用原版 atan2 公式与角度归一；内置常用实体眼部高度，未知实体按脚部处理。调试服务端镜像会为 `tp`/`teleport` 显式补回 `as`、`positioned`、`rotated` 与维度，保持本地/服务端上下文一致。新增词法/语法、解析诊断、命令执行、结果计数、错误、服务端镜像和高亮回归测试；`tp`/`teleport` 不再被诊断为未支持命令。
 - 修复 `execute if/unless block` 中方块标签未识别为自定义标签链接的问题：静态 `#namespace:path` 方块标签现在使用亮青下划线链接样式，`C-c g` 打开 `data/<namespace>/tags/block/<path>.json`（兼容旧 `blocks` 目录），并支持悬停预览、Find file 历史和每文件光标恢复；普通方块 ID 仍保持青绿配色。含宏占位符的 `#$(name)`（如宏行中的 `#$(match)`）在展开前无法静态解析，保持宏配色且不生成链接。新增用户给出的 `$execute unless block ~ ~ ~ #vm:excluded_blocks if block ~ ~ ~ #$(match) ...` 高亮测试，以及方块标签跳转和悬停预览回归测试。

@@ -507,8 +507,46 @@ public final class FunctionSimulator {
         if (command.com_scoreboard() != null) {
             return collectScoreboardCommandSyncPlan(command.com_scoreboard(), builder);
         }
+        // 函数体中的每条命令会在真正执行前自行同步；这里的 function 命令只做调度。
+        if (command.com_function() != null) {
+            return true;
+        }
+        if (command.com_tag() != null) {
+            collectRawTargetObjectives(builder, command.com_tag().MESSAGE());
+            return true;
+        }
+        if (command.com_kill() != null) {
+            collectRawTargetObjectives(builder, command.com_kill().MESSAGE());
+            return true;
+        }
+        if (command.com_effect() != null) {
+            collectEffectTargetObjectives(builder, command.com_effect().MESSAGE());
+            return true;
+        }
         // 文本组件、谓词、数值 provider 及其他命令保持保守的整表回退。
         return false;
+    }
+
+    private void collectRawTargetObjectives(SyncPlanBuilder builder, TerminalNode message) {
+        String raw = message == null ? "" : message.getText().stripLeading();
+        if (raw.isEmpty()) {
+            return;
+        }
+        String target = raw.substring(0, Math.min(raw.length(), targetTokenEnd(raw)));
+        collectSelectorObjectives(builder, target);
+    }
+
+    private void collectEffectTargetObjectives(SyncPlanBuilder builder, TerminalNode message) {
+        String raw = message == null ? "" : message.getText().stripLeading();
+        int actionEnd = targetTokenEnd(raw);
+        if (actionEnd <= 0 || actionEnd >= raw.length()) {
+            return;
+        }
+        String rest = raw.substring(actionEnd).stripLeading();
+        int targetEnd = targetTokenEnd(rest);
+        if (targetEnd > 0) {
+            collectSelectorObjectives(builder, rest.substring(0, Math.min(rest.length(), targetEnd)));
+        }
     }
 
     private boolean collectExecuteSyncPlan(McFunctionParser.Com_executeContext execute,
@@ -3666,8 +3704,9 @@ public final class FunctionSimulator {
                 }
             }
             if (enabled == 0) {
-                throw new CommandExecutionException(
-                        "没有发生变化：记分项 " + objective + " 的触发器已经启用");
+                listener.onWarning(
+                        "没有发生变化：记分项 " + objective + " 的触发器已经启用", call.location());
+                return CommandResult.failed();
             }
             return CommandResult.success(enabled);
         }

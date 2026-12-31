@@ -113,6 +113,15 @@ public final class ScoreboardReadDetector {
         if (command.com_scoreboard() != null) {
             return scoreboardCommandReadsNonDummy(command.com_scoreboard(), scoreboard);
         }
+        if (command.com_tag() != null) {
+            return rawTargetReadsNonDummy(rawArgument(command.com_tag().MESSAGE()), scoreboard);
+        }
+        if (command.com_kill() != null) {
+            return rawTargetReadsNonDummy(rawArgument(command.com_kill().MESSAGE()), scoreboard);
+        }
+        if (command.com_effect() != null) {
+            return effectReadsNonDummy(command.com_effect(), scoreboard);
+        }
         // 文本组件、数值 provider 等读取的记分项可能藏在 storage/外部数据中，
         // 无法从命令文本确定，按原来的保守策略处理。
         return readsScoreboard(command, predicateResolver);
@@ -128,7 +137,7 @@ public final class ScoreboardReadDetector {
                 return true;
             }
             McFunctionParser.TargetSelectorContext selector = part.targetSelector();
-            if (selector != null && selectorReads(selector.SELECTOR().getText())) {
+            if (selector != null && selectorReadsNonDummy(selector.SELECTOR().getText(), scoreboard)) {
                 return true;
             }
             if (part.KW_SCORE() != null && part.scoreHolder() != null) {
@@ -139,7 +148,7 @@ public final class ScoreboardReadDetector {
                         return true;
                     }
                 } else if (holder.targetSelector() != null
-                        && selectorReads(holder.targetSelector().SELECTOR().getText())) {
+                        && selectorReadsNonDummy(holder.targetSelector().SELECTOR().getText(), scoreboard)) {
                     return true;
                 }
             }
@@ -167,7 +176,7 @@ public final class ScoreboardReadDetector {
             }
             for (McFunctionParser.ScoreHolderContext holder : condition.scoreHolder()) {
                 if (holder.targetSelector() != null
-                        && selectorReads(holder.targetSelector().SELECTOR().getText())) {
+                        && selectorReadsNonDummy(holder.targetSelector().SELECTOR().getText(), scoreboard)) {
                     return true;
                 }
             }
@@ -177,7 +186,7 @@ public final class ScoreboardReadDetector {
             return terminalPredicateReads(condition, predicateResolver);
         }
         if (condition.KW_ENTITY() != null) {
-            return selectorReads(condition.targetSelector().SELECTOR().getText());
+            return selectorReadsNonDummy(condition.targetSelector().SELECTOR().getText(), scoreboard);
         }
         return false;
     }
@@ -208,7 +217,7 @@ public final class ScoreboardReadDetector {
             return false;
         }
         for (int i = 1; i < args.size(); i++) {
-            if (selectorReads(args.get(i).getText())) {
+            if (selectorReadsNonDummy(args.get(i).getText(), scoreboard)) {
                 return true;
             }
         }
@@ -396,6 +405,19 @@ public final class ScoreboardReadDetector {
         return targetEnd > 0 && selectorReads(rest.substring(0, targetEnd));
     }
 
+    private static boolean effectReadsNonDummy(McFunctionParser.Com_effectContext effect,
+                                               Scoreboard scoreboard) {
+        String raw = rawArgument(effect.MESSAGE()).stripLeading();
+        int actionEnd = FunctionSimulator.targetTokenEnd(raw);
+        if (actionEnd <= 0 || actionEnd >= raw.length()) {
+            return false;
+        }
+        String rest = raw.substring(actionEnd).stripLeading();
+        int targetEnd = FunctionSimulator.targetTokenEnd(rest);
+        return targetEnd > 0
+                && selectorReadsNonDummy(rest.substring(0, targetEnd), scoreboard);
+    }
+
     private static String rawArgument(TerminalNode message) {
         return message == null ? "" : message.getText().stripLeading();
     }
@@ -406,6 +428,15 @@ public final class ScoreboardReadDetector {
             return false;
         }
         return selectorReads(text.substring(0, FunctionSimulator.targetTokenEnd(text)));
+    }
+
+    private static boolean rawTargetReadsNonDummy(String raw, Scoreboard scoreboard) {
+        String text = raw.stripLeading();
+        if (text.isEmpty()) {
+            return false;
+        }
+        return selectorReadsNonDummy(
+                text.substring(0, FunctionSimulator.targetTokenEnd(text)), scoreboard);
     }
 
     private static boolean tellrawReads(String raw) {
@@ -443,6 +474,23 @@ public final class ScoreboardReadDetector {
 
     private static boolean selectorReads(String raw) {
         return TargetSelector.usesScoreboard(raw);
+    }
+
+    private static boolean selectorReadsNonDummy(String raw, Scoreboard scoreboard) {
+        if (!TargetSelector.usesScoreboard(raw)) {
+            return false;
+        }
+        try {
+            for (String objective : TargetSelector.parse(raw).scoreboardObjectives()) {
+                if (isNonDummyObjective(scoreboard, objective)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException exception) {
+            // 畸形选择器交给实际命令报错；同步判断保守返回 true。
+            return true;
+        }
     }
 
     private static boolean predicateReads(String snbt) {

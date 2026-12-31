@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -173,5 +174,45 @@ class ServerStateSyncTest {
         assertTrue(plans.get(6).allObjectives(), "无法从文本拆分的 provider 仍回退整表");
         assertEquals(Set.of(new ScoreboardSyncPlan.Target("Alice", "trig")),
                 plans.get(7).targets(), "enable 只需读取目标持有者的 trigger 记分项");
+    }
+
+    @Test
+    void executeSyncPlansDoNotFallBackToFullTableForDummySelectorsOrInnerFunctionAndTag()
+            throws IOException {
+        Path pack = tempDir.resolve("plan-pack");
+        Path main = pack.resolve("data/demo/function/main.mcfunction");
+        Files.createDirectories(main.getParent());
+        Files.writeString(main, """
+                scoreboard objectives add plain dummy
+                scoreboard objectives add points minecraft.mined:minecraft.stone
+                execute as @a[scores={plain=1}] run function demo:noop
+                execute as @a[scores={points=1}] run function demo:noop
+                execute as @a if score @s points > @s points run tag @s add x
+                execute as @a run tag @s add y
+                """, StandardCharsets.UTF_8);
+        Path noop = pack.resolve("data/demo/function/noop.mcfunction");
+        Files.writeString(noop, "say noop\n", StandardCharsets.UTF_8);
+        MinecraftContext context = new MinecraftContext();
+        List<ScoreboardSyncPlan> plans = new ArrayList<>();
+        ServerCommandMirror mirror = new ServerCommandMirror() {
+            @Override
+            public void mirror(String command) {
+            }
+
+            @Override
+            public void syncBeforeCommand(MinecraftContext synced, ScoreboardSyncPlan plan) {
+                plans.add(plan);
+            }
+        };
+        FunctionSimulator simulator = new FunctionSimulator(context, main, pack,
+                SimulationListener.NOOP, SimulationOptions.defaults(), mirror);
+
+        simulator.run();
+
+        assertEquals(2, plans.size(), plans.toString());
+        for (ScoreboardSyncPlan plan : plans) {
+            assertFalse(plan.allObjectives(), plans.toString());
+            assertEquals(Set.of("points"), plan.allHolderObjectives(), plans.toString());
+        }
     }
 }

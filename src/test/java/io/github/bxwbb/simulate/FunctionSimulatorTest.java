@@ -2406,7 +2406,7 @@ class FunctionSimulatorTest {
     }
 
     @Test
-    void scoreboardPlayersEnableRejectsInvalidObjectiveAndAlreadyEnabledTargets()
+    void scoreboardPlayersEnableWarnsForAlreadyEnabledAndRejectsInvalidTargets()
             throws IOException {
         Run run = run("""
                 scoreboard objectives add t trigger
@@ -2421,15 +2421,15 @@ class FunctionSimulatorTest {
         Scoreboard board = run.context().scoreboard();
         assertEquals(0, board.get("Alice", "t"));
         assertTrue(board.isTriggerEnabled("Alice", "t"));
-        assertEquals(4, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
-        assertTrue(run.recorder().errors.get(0).contains("已经启用"),
+        assertEquals(3, run.simulator().getFailedCommandCount(), run.recorder().errors.toString());
+        assertTrue(run.recorder().warnings.getFirst().contains("已经启用"),
+                run.recorder().warnings.toString());
+        assertTrue(run.recorder().errors.get(0).contains("trigger 类型记分项"),
                 run.recorder().errors.get(0));
-        assertTrue(run.recorder().errors.get(1).contains("trigger 类型记分项"),
+        assertTrue(run.recorder().errors.get(1).contains("记分项 missing 不存在"),
                 run.recorder().errors.get(1));
-        assertTrue(run.recorder().errors.get(2).contains("记分项 missing 不存在"),
+        assertTrue(run.recorder().errors.get(2).contains("需要 <targets> <objective>"),
                 run.recorder().errors.get(2));
-        assertTrue(run.recorder().errors.get(3).contains("需要 <targets> <objective>"),
-                run.recorder().errors.get(3));
         assertFalse(board.hasObjective("missing"));
     }
 
