@@ -67,6 +67,17 @@ class TutorialUiTest {
                 "当前区域应显示教程聚光灯");
     }
 
+    private static boolean hasArrowBand(EmacsSession session, String label) {
+        Screen screen = EmacsRenderer.render(session, 30, 100);
+        for (int row = 0; row < screen.lines().size(); row++) {
+            String line = screen.plainLine(row);
+            if (line.contains("▼") && line.contains(label)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static EditorBuffer tutorialPanel(EmacsSession session) {
         return session.windows().stream()
                 .map(window -> window.buffer)
@@ -124,9 +135,11 @@ class TutorialUiTest {
             enter(session);
             assertStep(session, "Step 3/9");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.MODE_LINE);
+            assertTrue(hasArrowBand(session, "mode line"), "mode line 上方应有大箭头指示");
             enter(session);
             assertStep(session, "Step 4/9");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.ECHO_AREA);
+            assertTrue(hasArrowBand(session, "echo area"), "echo area 上方应有大箭头指示");
             enter(session);
             assertStep(session, "Step 5/9");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);

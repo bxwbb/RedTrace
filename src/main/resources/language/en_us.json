@@ -33,6 +33,8 @@
     "Tutorial step: press C-c C-q to leave debug mode":  "Tutorial step: press C-c C-q to leave debug mode",
     "[Tutorial %d/%d | Step %d/%d] %s":  "[Tutorial %d/%d | Step %d/%d] %s",
     "Tutorial lesson complete: %s. Press C-c C-t to choose the next lesson.":  "Tutorial lesson complete: %s. Press C-c C-t to choose the next lesson.",
+    "mode line":  "mode line",
+    "echo area":  "echo area",
     "Tutorial panel title":  "RedTrace Interactive Tutorial",
     "Lesson %d/%d: %s":  "Lesson %d/%d: %s",
     "Step %d/%d":  "Step %d/%d",

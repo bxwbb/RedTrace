@@ -34,6 +34,8 @@
     "Tutorial step: press C-c C-q to leave debug mode":  "按 C-c C-q 退出调试模式",
     "[Tutorial %d/%d | Step %d/%d] %s":  "[教程 %d/%d | 步骤 %d/%d] %s",
     "Tutorial lesson complete: %s. Press C-c C-t to choose the next lesson.":  "本课完成：%s。按 C-c C-t 选择下一课。",
+    "mode line":  "mode line",
+    "echo area":  "echo area",
     "Tutorial panel title":  "RedTrace 交互式教程",
     "Lesson %d/%d: %s":  "第 %d/%d 课：%s",
     "Step %d/%d":  "步骤 %d/%d",

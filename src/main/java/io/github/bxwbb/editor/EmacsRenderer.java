@@ -95,6 +95,9 @@ public final class EmacsRenderer {
     /** 教程聚光灯：只覆盖目标区域；用亮底深字保证语法色和 mode line 的反色都能看清。 */
     static final String TUTORIAL_SPOTLIGHT_STYLE =
             "\u001b[1;48;2;250;214;120m\u001b[38;2;20;20;20m";
+    /** 细条区域的超重型指示：整行大箭头，黑色箭头配亮黄底。 */
+    static final String TUTORIAL_ARROW_STYLE =
+            "\u001b[1;48;2;255;196;0m\u001b[38;2;20;20;20m";
     private static final String REGION_RESET_BG = "\u001b[49m";
     private static final String MENU_TITLE_STYLE = "\u001b[1;38;2;137;180;250m";
     private static final String MENU_TEXT_STYLE = "\u001b[38;2;205;214;244m";
@@ -293,6 +296,14 @@ public final class EmacsRenderer {
         for (int row = startRow; row < endRow; row++) {
             lines.set(row, overlayTutorialRegion(lines.get(row), startColumn, endColumn));
         }
+        if (target == EmacsSession.TutorialSpotlight.MODE_LINE && startRow > 0) {
+            lines.set(startRow - 1, overlayTutorialArrowBand(
+                    lines.get(startRow - 1), startColumn, endColumn,
+                    EditorLocalization.t("mode line")));
+        } else if (target == EmacsSession.TutorialSpotlight.ECHO_AREA && rows >= 2) {
+            lines.set(rows - 2, overlayTutorialArrowBand(
+                    lines.get(rows - 2), 0, columns, EditorLocalization.t("echo area")));
+        }
     }
 
     private static WindowLayout.Placement placementFor(List<WindowLayout.Placement> placements,
@@ -322,6 +333,41 @@ public final class EmacsRenderer {
                 region.toAnsi(0x1000000, AttributedCharSequence.ForceMode.None));
         String overlay = TUTORIAL_SPOTLIGHT_STYLE + plain + RESET;
         return overlayRow(ansi, start, overlay, end - start);
+    }
+
+    /** 在细条区域上方画一整行大箭头，避免用户只看到一条不显眼的线。 */
+    private static String overlayTutorialArrowBand(String ansi, int startColumn, int endColumn,
+                                                   String label) {
+        int width = endColumn - startColumn;
+        if (width <= 0) {
+            return ansi;
+        }
+        String band = tutorialArrowText(label, width);
+        return overlayRow(ansi, startColumn, TUTORIAL_ARROW_STYLE + band + RESET, width);
+    }
+
+    private static String tutorialArrowText(String label, int width) {
+        if (width <= 0) {
+            return "";
+        }
+        int arrowWidth = Math.max(1, DisplayWidth.widthOf("▼"));
+        String labelText = " " + label + " ";
+        int labelWidth = DisplayWidth.widthOf(labelText);
+        if (labelWidth + arrowWidth * 2 > width) {
+            return DisplayWidth.fitWidth("▼".repeat(width / arrowWidth + 1), width);
+        }
+        int spaceForArrows = width - labelWidth;
+        int leftCount = Math.max(0, (spaceForArrows / 2) / arrowWidth);
+        int rightCount = Math.max(0, (spaceForArrows - leftCount * arrowWidth) / arrowWidth);
+        String text = "▼".repeat(leftCount) + labelText + "▼".repeat(rightCount);
+        int used = DisplayWidth.widthOf(text);
+        if (used < width) {
+            int extra = (width - used) / arrowWidth;
+            if (extra > 0) {
+                text += "▼".repeat(extra);
+            }
+        }
+        return DisplayWidth.fitWidth(text, width);
     }
 
     /**
