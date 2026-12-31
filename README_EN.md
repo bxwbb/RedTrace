@@ -89,6 +89,7 @@ Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a t
 | `C-g` | Cancel the mark, the current prefix or a minibuffer prompt |
 | `M-x` | Open the bottom `M-x ` command minibuffer: enter an Emacs command name and press `Enter`; `Tab` completes command names (unique match, common prefix, paginated candidates), `C-p`/`C-n` browse this session's command history, and empty input repeats the last command |
 | `C-c C-r` | Run the saved `.mcfunction` and show output on the right; normal mode uses the Minecraft server path asynchronously when a server is available (falling back to a local synchronous run), while debug mode runs with breakpoints and starts the Minecraft server |
+| `C-c C-t` / `C-c t` | Open the interactive tutorial menu; also available as `M-x tutorial`. Returning from a tutorial file is refused when there are unsaved changes or an active debug session |
 | `C-c s` | Step over while paused |
 | `C-c i` | Step into while paused |
 | `C-c C-n` / `C-c n` | Continue to the next breakpoint or completion |
@@ -109,7 +110,7 @@ Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a t
 
 `M-` means `Esc` followed by the key. `C-c` is a command prefix and is not an exit or SIGINT key in the editor. The echo area lists available second keys after `C-x` or `C-c`.
 
-`M-x` is backed by an extensible command registry and currently includes `find-file`, `save-buffer`, `write-file`, `save-buffers-kill-terminal`, `goto-line`, `set-mark-command`, `kill-region`, `kill-ring-save`, `copy-region-as-kill`, `yank`, `mark-whole-buffer`, `recenter-top-bottom`, `beginning-of-buffer`, `end-of-buffer`, character/line/word/page movement, `split-window-below`, `split-window-right`, `other-window`, `delete-window`, `delete-other-windows`, `balance-windows`, window height/width adjustments, `load-game-context`, `save-game-context`, and `redtrace-debug-mode`, `redtrace-exit-debug-mode`, `toggle-debug-mode`, `redtrace-run-current-function`, `redtrace-step-over`, `redtrace-step-into`, `redtrace-continue`, `redtrace-toggle-breakpoint`, `mts`, `minecraft_test_server`. Unknown commands report `Undefined command: ...` in the echo area.
+`M-x` is backed by an extensible command registry and currently includes `find-file`, `save-buffer`, `write-file`, `save-buffers-kill-terminal`, `goto-line`, `set-mark-command`, `kill-region`, `kill-ring-save`, `copy-region-as-kill`, `yank`, `mark-whole-buffer`, `recenter-top-bottom`, `beginning-of-buffer`, `end-of-buffer`, character/line/word/page movement, `split-window-below`, `split-window-right`, `other-window`, `delete-window`, `delete-other-windows`, `balance-windows`, window height/width adjustments, `load-game-context`, `save-game-context`, and `redtrace-debug-mode`, `redtrace-exit-debug-mode`, `toggle-debug-mode`, `redtrace-run-current-function`, `tutorial`, `redtrace-step-over`, `redtrace-step-into`, `redtrace-continue`, `redtrace-toggle-breakpoint`, `mts`, `minecraft_test_server`. Unknown commands report `Undefined command: ...` in the echo area.
 
 ### Game context
 
@@ -249,6 +250,17 @@ An Emacs **window** here is a viewport inside the terminal, not an operating-sys
 - Directories use a simplified Dired: `../` appears first, directories sort before files, `Enter` opens a file/enters a directory, and `^` goes to the parent. Marking, renaming, deleting and searching are not implemented.
 
 The main editor currently has no undo/redo, incremental search or configurable window-layout persistence; region selection, clipboard operations, soft wrapping and persistent breakpoints are implemented.
+
+### Interactive tutorial (start menu / `M-x tutorial`)
+
+- The start menu has an `Interactive tutorial...` button that opens the lesson list. The menu shows which of the four lessons are complete and the overall progress; each lesson is an editable, runnable `.mcfunction` example:
+  1. Lesson 1: run your first commands (`C-c C-r`, `*RedTrace Output*`, `C-x o`);
+  2. Lesson 2: `execute` conditions and storing results;
+  3. Lesson 3: function calls, function links and macro arguments;
+  4. Lesson 4: breakpoints and step debugging.
+- The first time a lesson is opened, RedTrace copies its built-in example from the JAR to `tutorial/<language>/` in the application directory (multi-file lessons keep the `data/.../function/` layout). Reopening a lesson never overwrites your edits. Completion progress is stored in `tutorial/progress` and is kept when the interface language changes.
+- Selecting a lesson opens its entry function. A normal `C-c C-r` run or a debug run records completion, shows `[done]` in the lesson list and updates “%d of %d lessons completed”. `Reset tutorial examples` opens a confirmation page; confirming overwrites the current language's lesson files and clears progress.
+- In a tutorial file, press `C-c C-t`, `C-c t` or run `M-x tutorial` to return to the lesson list; unsaved changes or an active debug session block the shortcut with a message so content is not lost. The examples use `data storage`, so they can be rerun without relying on pre-existing scoreboard objectives.
 
 ### Diagnostic cards (`C-c !`)
 
@@ -1047,6 +1059,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added the interactive RedTrace tutorial: the start menu now has an `Interactive tutorial...` button with four editable, runnable lessons (running commands, `execute` conditions, functions and macros, breakpoint debugging). Lesson files are generated from built-in resources into `tutorial/<language>/` for the current language, with user-edit preservation, completion progress (`tutorial/progress`), `[done]` markers, a reset confirmation page, and `C-c C-t`/`C-c t`/`M-x tutorial` to return to the lesson list. Added regression tests for the tutorial menu, runnable examples, edit preservation and reset.
 - Removed the `M-x run` continuous data pack runner (including `C-c a` auto-scroll and the `toggle-datapack-output-auto-scroll` command), and reverted the server command completion-marker protocol, per-tick synchronization cache and asynchronous `tag remove` mirroring introduced for it: debugging and one-shot `C-c C-r` again synchronize from the server before each command that needs it, and `tag remove` again sends the complete command and reads `Tags` back by UUID. Server startup still copies data pack resources.
 - Function recognition is now always strict as a whole: if a function file (the main function, a called function or a macro-expanded function) contains any unparsable command line, including a command RedTrace does not support yet, the function is not recognized and none of its lines execute; the error is reported in `*RedTrace Output*`. A bad called function fails only the calling line, and invalid entry-tag target functions are reported and skipped while the rest of the tag and later ticks continue. Both `M-x run` and debug runs follow this rule. The old “Skip unparsable lines” setting was removed, and a legacy `skip_unparsable_lines` value in `RedTrace.ini` is ignored. Added regression tests for called functions, entry tags, debug runs and continuous runs skipping bad functions.
 - Added auto-scroll to the `M-x run` data pack output window (enabled by default): each refresh moves the view to the newest output. Added the `C-c a` shortcut and the `M-x toggle-datapack-output-auto-scroll` command to toggle it; when disabled, the manually viewed position is preserved. Added output-scroll and shortcut regression tests.

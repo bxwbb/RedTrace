@@ -1,0 +1,158 @@
+package io.github.bxwbb.editor;
+
+import io.github.bxwbb.i18n.EditorLocalization;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TutorialUiTest {
+    @TempDir
+    Path tempDir;
+
+    private void initializeEnglish() throws IOException {
+        Files.writeString(tempDir.resolve("RedTrace.ini"), "language=en_us\n", StandardCharsets.UTF_8);
+        EditorLocalization.initialize(tempDir, Locale.ENGLISH);
+    }
+
+    private static void press(EmacsSession session, char... keys) {
+        for (char key : keys) {
+            session.handleKey(KeyEvent.ctrl(key));
+        }
+    }
+
+    private static void enter(EmacsSession session) {
+        session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
+    }
+
+    private static void down(EmacsSession session, int count) {
+        for (int i = 0; i < count; i++) {
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
+        }
+    }
+
+    @Test
+    void mainMenuButtonOpensTutorialAndRunningFirstLessonRecordsProgress() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.MAIN));
+            session.resize(30, 100);
+
+            down(session, 2);
+            assertEquals("tutorial", session.buffer().menu().selected().id());
+            enter(session);
+            ChoiceMenu menu = session.buffer().menu();
+            assertEquals(StartMenus.TUTORIAL, menu.id());
+            assertEquals(List.of(
+                            "tutorial:run", "tutorial:execute", "tutorial:functions",
+                            "tutorial:debug", "tutorial-reset", "back"),
+                    menu.items().stream().map(ChoiceMenu.Item::id).toList());
+            assertEquals("0 of 4 lessons completed", menu.subtitle());
+
+            enter(session);
+            assertTrue(session.buffer().isMcFunction());
+            Path lesson = session.buffer().path().orElseThrow();
+            assertTrue(lesson.startsWith(tempDir.resolve("tutorial").resolve("en_us")), lesson.toString());
+            assertEquals("01-run.mcfunction", lesson.getFileName().toString());
+            assertTrue(session.buffer().line(0).contains("Lesson 1"));
+            assertTrue(Files.readString(lesson, StandardCharsets.UTF_8).contains("say Hello from RedTrace!"));
+
+            press(session, 'c', 'r');
+            assertTrue(session.message().contains("Tutorial lesson completed"), session.message());
+            assertTrue(Files.readString(tempDir.resolve("tutorial/progress"), StandardCharsets.UTF_8)
+                    .contains("run"));
+
+            press(session, 'c', 't');
+            assertEquals(StartMenus.TUTORIAL, session.buffer().menu().id());
+            assertEquals("1 of 4 lessons completed", session.buffer().menu().subtitle());
+            assertTrue(session.buffer().menu().items().getFirst().label().endsWith("[done]"));
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void allLessonExamplesAreGeneratedAsRunnableFunctions() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 120);
+            for (TutorialRepository.Lesson lesson : TutorialRepository.lessons()) {
+                Path file = TutorialRepository.entryFile(lesson.id());
+                assertTrue(session.openFile(file.toString()), lesson.id());
+                press(session, 'c', 'r');
+                String message = session.message();
+                assertTrue(message.contains("Tutorial lesson completed"), lesson.id() + ": " + message);
+                assertFalse(message.contains("failed command"), lesson.id() + ": " + message);
+            }
+            Path functions = tempDir.resolve(
+                    "tutorial/en_us/03-functions/data/rt_tutorial/function/greet_macro.mcfunction");
+            assertTrue(Files.readString(functions, StandardCharsets.UTF_8).contains("$(name)"));
+            assertEquals(Set.of("run", "execute", "functions", "debug"), TutorialRepository.completed());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void userEditsSurviveReopeningAndResetRewritesExamplesAndProgress() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            Path lesson = TutorialRepository.entryFile("run");
+            Files.writeString(lesson, "# my custom edit\n", StandardCharsets.UTF_8);
+
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 100);
+            enter(session);
+            assertTrue(session.buffer().line(0).equals("# my custom edit"),
+                    "重新打开教程不应覆盖用户修改");
+
+            press(session, 'c', 't');
+            down(session, 4);
+            assertEquals("tutorial-reset", session.buffer().menu().selected().id());
+            enter(session);
+            assertEquals(StartMenus.TUTORIAL_RESET, session.buffer().menu().id());
+            assertTrue(TutorialRepository.markCompleted("run"));
+            enter(session);
+
+            assertEquals(StartMenus.TUTORIAL, session.buffer().menu().id());
+            assertEquals("Tutorial examples were reset", session.message());
+            assertEquals("0 of 4 lessons completed", session.buffer().menu().subtitle());
+            assertTrue(TutorialRepository.completed().isEmpty());
+            assertTrue(Files.readString(lesson, StandardCharsets.UTF_8)
+                    .contains("say Hello from RedTrace!"));
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void tutorialShortcutDoesNotDiscardUnsavedEdits() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            Path lesson = TutorialRepository.entryFile("run");
+            EmacsSession session = new EmacsSession(EditorBuffer.open(lesson));
+            session.resize(30, 100);
+            session.handleKey(KeyEvent.character('x'));
+            press(session, 'c', 't');
+            assertTrue(session.buffer().isMcFunction());
+            assertTrue(session.message().startsWith("Unsaved changes"), session.message());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+}

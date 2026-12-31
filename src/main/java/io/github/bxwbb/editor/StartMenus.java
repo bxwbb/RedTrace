@@ -8,7 +8,9 @@ import io.github.bxwbb.server.MinecraftServerSettings;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /** 启动菜单的主页、设置页和语言页；供启动入口和语言切换后的重建共用。 */
 public final class StartMenus {
@@ -16,6 +18,8 @@ public final class StartMenus {
     public static final String SETTINGS = "settings";
     public static final String LANGUAGE = "language";
     public static final String SERVER = "minecraft-server";
+    public static final String TUTORIAL = "tutorial";
+    public static final String TUTORIAL_RESET = "tutorial-reset";
 
     private StartMenus() {
     }
@@ -25,6 +29,8 @@ public final class StartMenus {
             case SETTINGS -> settings();
             case LANGUAGE -> language();
             case SERVER -> server();
+            case TUTORIAL -> tutorial();
+            case TUTORIAL_RESET -> tutorialReset();
             default -> main();
         };
     }
@@ -40,8 +46,43 @@ public final class StartMenus {
                 List.of(
                         new ChoiceMenu.Item("open-file", EditorLocalization.t("Open file...")),
                         new ChoiceMenu.Item("scratch", EditorLocalization.t("New empty *scratch* buffer")),
+                        new ChoiceMenu.Item("tutorial", EditorLocalization.t("Interactive tutorial...")),
                         new ChoiceMenu.Item("settings", EditorLocalization.t("Settings...")),
                         new ChoiceMenu.Item("quit", EditorLocalization.t("Quit RedTrace")))));
+    }
+
+    public static EditorBuffer tutorial() {
+        Set<String> completed = TutorialRepository.completed();
+        List<ChoiceMenu.Item> items = new ArrayList<>();
+        for (TutorialRepository.Lesson lesson : TutorialRepository.lessons()) {
+            String label = TutorialRepository.title(lesson.id());
+            if (completed.contains(lesson.id())) {
+                label = label + "  [" + EditorLocalization.t("done") + "]";
+            }
+            items.add(new ChoiceMenu.Item("tutorial:" + lesson.id(), label));
+        }
+        items.add(new ChoiceMenu.Item("tutorial-reset",
+                EditorLocalization.t("Reset tutorial examples")));
+        items.add(new ChoiceMenu.Item("back", EditorLocalization.t("< Back")));
+        return EditorBuffer.menu(new ChoiceMenu(
+                TUTORIAL, List.of(),
+                EditorLocalization.t("RedTrace interactive tutorial"),
+                EditorLocalization.t("%d of %d lessons completed",
+                        completed.size(), TutorialRepository.lessons().size()),
+                EditorLocalization.t("Up/Down Select  Enter Open  C-c C-t Tutorial"),
+                items));
+    }
+
+    public static EditorBuffer tutorialReset() {
+        return EditorBuffer.menu(new ChoiceMenu(
+                TUTORIAL_RESET, List.of(),
+                EditorLocalization.t("Reset tutorial examples?"),
+                EditorLocalization.t("This overwrites your edits to the tutorial files and clears progress."),
+                hint(),
+                List.of(
+                        new ChoiceMenu.Item("tutorial-reset-confirm",
+                                EditorLocalization.t("Yes, reset")),
+                        new ChoiceMenu.Item("back", EditorLocalization.t("< Back")))));
     }
 
     public static EditorBuffer settings() {

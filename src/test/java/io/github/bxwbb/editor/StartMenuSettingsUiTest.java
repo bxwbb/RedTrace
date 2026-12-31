@@ -29,9 +29,10 @@ class StartMenuSettingsUiTest {
             session.resize(50, 130);
             ChoiceMenu main = session.buffer().menu();
             assertEquals(StartMenus.MAIN, main.id());
-            assertEquals(List.of("open-file", "scratch", "settings", "quit"),
+            assertEquals(List.of("open-file", "scratch", "tutorial", "settings", "quit"),
                     main.items().stream().map(ChoiceMenu.Item::id).toList());
 
+            session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
             session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
             session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
             assertEquals("settings", main.selected().id());
@@ -68,7 +69,8 @@ class StartMenuSettingsUiTest {
             assertEquals(StartMenus.MAIN, session.buffer().menu().id());
             assertEquals("Open file...", session.buffer().menu().selected().label(),
                     "返回主菜单后按钮也应使用新语言");
-            assertEquals("Settings...", session.buffer().menu().items().get(2).label());
+            assertEquals("Settings...", session.buffer().menu().items().stream()
+                    .filter(item -> item.id().equals("settings")).findFirst().orElseThrow().label());
         } finally {
             EditorLocalization.restore(previous);
         }
@@ -80,7 +82,8 @@ class StartMenuSettingsUiTest {
         try {
             Files.writeString(tempDir.resolve("RedTrace.ini"), "language=zh_cn\n", StandardCharsets.UTF_8);
             EditorLocalization.initialize(tempDir, java.util.Locale.SIMPLIFIED_CHINESE);
-            for (String id : List.of(StartMenus.MAIN, StartMenus.SETTINGS, StartMenus.LANGUAGE, StartMenus.SERVER)) {
+            for (String id : List.of(StartMenus.MAIN, StartMenus.SETTINGS, StartMenus.LANGUAGE,
+                    StartMenus.SERVER, StartMenus.TUTORIAL, StartMenus.TUTORIAL_RESET)) {
                 ChoiceMenu menu = StartMenus.create(id).menu();
                 List<String> texts = new ArrayList<>(List.of(menu.title(), menu.subtitle(), menu.hint()));
                 menu.items().forEach(item -> texts.add(item.label()));

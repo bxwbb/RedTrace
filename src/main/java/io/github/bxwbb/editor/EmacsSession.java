@@ -871,6 +871,9 @@ public final class EmacsSession {
         switch (id) {
             case "open-file" -> beginFindFileMinibuffer();
             case "scratch" -> startScratchBuffer();
+            case "tutorial" -> openSubmenu(StartMenus.TUTORIAL);
+            case "tutorial-reset" -> openSubmenu(StartMenus.TUTORIAL_RESET);
+            case "tutorial-reset-confirm" -> resetTutorialExamples();
             case "settings" -> openSubmenu(StartMenus.SETTINGS);
             case "language" -> openSubmenu(StartMenus.LANGUAGE);
             case "minecraft-server" -> openSubmenu(StartMenus.SERVER);
@@ -894,6 +897,8 @@ public final class EmacsSession {
             default -> {
                 if (id.startsWith("language:")) {
                     chooseMenuLanguage(id.substring("language:".length()));
+                } else if (id.startsWith("tutorial:")) {
+                    openTutorialLesson(id.substring("tutorial:".length()));
                 } else {
                     message = EditorLocalization.t("Unknown menu action: %s", id);
                 }
@@ -919,6 +924,65 @@ public final class EmacsSession {
         // 语言页由设置页进入；切换后回到用新语言重建的设置页。
         if (!startMenuHistory.isEmpty()) startMenuHistory.removeLast();
         showStartMenu(StartMenus.SETTINGS);
+    }
+
+    /** C-c C-t / M-x tutorial：从文件返回教程目录。未保存修改和活动调试会话会被拒绝，避免丢内容。 */
+    private void openTutorialMenu() {
+        if (debugSessionActive()) {
+            message = EditorLocalization.t(
+                    "Debug session active; press C-c C-q to leave debug mode before opening the tutorial");
+            return;
+        }
+        if (selected.buffer.isModified()) {
+            message = EditorLocalization.t("Unsaved changes; save with C-x C-s or C-x C-w first");
+            return;
+        }
+        startMenuHistory.clear();
+        showStartMenu(StartMenus.TUTORIAL);
+    }
+
+    private void openTutorialLesson(String lessonId) {
+        String title = TutorialRepository.title(lessonId);
+        try {
+            Path file = TutorialRepository.entryFile(lessonId);
+            if (!openFile(file.toString())) {
+                return;
+            }
+            message = EditorLocalization.t(
+                    "Tutorial lesson opened: %s (save C-x C-s, run C-c C-r, return C-c C-t)", title);
+        } catch (IOException | RuntimeException exception) {
+            message = EditorLocalization.t("Failed to create tutorial files: %s", detailOf(exception));
+        }
+    }
+
+    private void resetTutorialExamples() {
+        try {
+            TutorialRepository.reset();
+        } catch (IOException | RuntimeException exception) {
+            message = EditorLocalization.t("Failed to create tutorial files: %s", detailOf(exception));
+            showStartMenu(StartMenus.TUTORIAL_RESET);
+            return;
+        }
+        // 重置确认页是从教程页进入的；停留历史里的教程页，避免返回时再次打开确认页。
+        if (!startMenuHistory.isEmpty() && StartMenus.TUTORIAL.equals(startMenuHistory.peekLast())) {
+            startMenuHistory.removeLast();
+        }
+        showStartMenu(StartMenus.TUTORIAL);
+        message = EditorLocalization.t("Tutorial examples were reset");
+    }
+
+    /** 普通或调试运行结束于教程文件时记录完成；返回值表示本次是否新增了完成状态。 */
+    private boolean markTutorialLesson(Path mainFile, boolean successful) {
+        if (!successful || mainFile == null) {
+            return false;
+        }
+        String lessonId = TutorialRepository.lessonIdFor(mainFile);
+        return lessonId != null && TutorialRepository.markCompleted(lessonId);
+    }
+
+    private void appendTutorialCompletionMessage() {
+        String note = EditorLocalization.t("Tutorial lesson completed.");
+        message = message == null || message.isBlank() ? note : message + " " + note;
     }
 
     private void showStartMenu(String screenId) {
@@ -3399,6 +3463,8 @@ public final class EmacsSession {
             toggleDebugCursorReleased();
         } else if (key.isCtrl('q')) {
             exitDebugMode();
+        } else if (key.isCtrl('t') || isPlainCharacter(key, 't')) {
+            openTutorialMenu();
         } else if (key.isCtrl('l') || isPlainCharacter(key, 'l')) {
             beginContextLoad();
         } else if (key.isCtrl('w') || isPlainCharacter(key, 'w')) {
@@ -3488,6 +3554,7 @@ public final class EmacsSession {
                     if (debugMode) runDebugSimulationCommand();
                     else runSimulationCommand();
                 }),
+                new ExtendedCommand("tutorial", this::openTutorialMenu),
                 new ExtendedCommand("redtrace-step-over", this::debugStepNextCommand),
                 new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
                 new ExtendedCommand("redtrace-continue", this::debugContinueCommand),
@@ -3741,7 +3808,11 @@ public final class EmacsSession {
             return;
         }
         SimulationRunner.Result result = SimulationRunner.run(mainFile, gameContext, simulationOptions());
+        boolean tutorialCompleted = markTutorialLesson(mainFile, result.fatalMessage() == null);
         presentSimulationResult(outputTarget, result, serverNotice);
+        if (tutorialCompleted) {
+            appendTutorialCompletionMessage();
+        }
     }
 
     private void presentSimulationResult(OutputTarget outputTarget, SimulationRunner.Result result,
@@ -3821,8 +3892,13 @@ public final class EmacsSession {
             return;
         }
         OutputTarget target = prepareOutputTarget();
+        boolean tutorialCompleted = markTutorialLesson(mainFile,
+                outcome.result().fatalMessage() == null);
         if (target != null) {
             presentSimulationResult(target, outcome.result(), cleanupError);
+        }
+        if (tutorialCompleted) {
+            appendTutorialCompletionMessage();
         }
     }
 
@@ -4634,6 +4710,8 @@ public final class EmacsSession {
         String serverError = releaseMinecraftServerAfterSimulation();
         debugExecutedCommands = info.executedCommands();
         debugFailedCommands = info.failedCommands();
+        boolean tutorialCompleted = markTutorialLesson(debugMainFile,
+                !info.cancelled() && info.error() == null);
         if (info.cancelled()) {
             debugPhase = "cancelled";
             addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消")
@@ -4670,6 +4748,9 @@ public final class EmacsSession {
                     "Debug simulation finished: commands=%d; see *RedTrace Output*", debugExecutedCommands);
         }
         message = appendServerError(completionMessage, serverError);
+        if (tutorialCompleted) {
+            appendTutorialCompletionMessage();
+        }
     }
 
     /** 终止当前调试会话（退出调试模式或重新运行）；forExit=true 时在结果缓冲区标记取消。 */

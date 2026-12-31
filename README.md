@@ -98,6 +98,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 | `C-g` | 取消 mark、当前前缀或 minibuffer 输入 |
 | `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
 | `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式在 Minecraft 服务端可用时异步走服务端路径（不可用时本地同步回退），调试模式下带断点异步暂停 |
+| `C-c C-t` / `C-c t` | 打开交互式教程目录；也可用 `M-x tutorial`。从教程文件返回时会拒绝未保存修改和活动调试会话 |
 | `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
 | `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
 | `C-c C-n` / `C-c n` | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
@@ -119,9 +120,9 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 | `^`（`Shift+6`） | 在目录列表中返回上级目录 |
 
 - `M-` 表示先按 `Esc`，再按对应键（例如 `M-f` 是 `Esc` 后按 `f`）；方向键等由终端转义序列解码。
-- `M-x` 已接入可扩展的命令注册表，支持 `find-file`、`save-buffer`、`write-file`、`save-buffers-kill-terminal`、`goto-line`、`set-mark-command`、`kill-region`、`kill-ring-save`、`copy-region-as-kill`、`yank`、`mark-whole-buffer`、`recenter-top-bottom`、`beginning-of-buffer`、`end-of-buffer`、方向/行/单词/翻页移动、`split-window-below`、`split-window-right`、`other-window`、`delete-window`、`delete-other-windows`、`balance-windows`、窗口高度/宽度调整、`load-game-context`、`save-game-context`，以及 `redtrace-debug-mode`、`redtrace-exit-debug-mode`、`toggle-debug-mode`、`redtrace-run-current-function`、`redtrace-step-over`、`redtrace-step-into`、`redtrace-continue`、`redtrace-toggle-breakpoint`、`mts`、`minecraft_test_server`。未定义命令会在 echo area 提示 `Undefined command: ...`。
+- `M-x` 已接入可扩展的命令注册表，支持 `find-file`、`save-buffer`、`write-file`、`save-buffers-kill-terminal`、`goto-line`、`set-mark-command`、`kill-region`、`kill-ring-save`、`copy-region-as-kill`、`yank`、`mark-whole-buffer`、`recenter-top-bottom`、`beginning-of-buffer`、`end-of-buffer`、方向/行/单词/翻页移动、`split-window-below`、`split-window-right`、`other-window`、`delete-window`、`delete-other-windows`、`balance-windows`、窗口高度/宽度调整、`load-game-context`、`save-game-context`，以及 `redtrace-debug-mode`、`redtrace-exit-debug-mode`、`toggle-debug-mode`、`redtrace-run-current-function`、`tutorial`、`redtrace-step-over`、`redtrace-step-into`、`redtrace-continue`、`redtrace-toggle-breakpoint`、`mts`、`minecraft_test_server`。未定义命令会在 echo area 提示 `Undefined command: ...`。
 - 普通 `C-c` **不是退出键**，也不会再触发终端的 SIGINT 中断进程：查看器在进入 raw 模式时会关闭 `ISIG`（以及 `IXON` 流控），让 `C-c` 作为普通按键交给编辑器处理。现在 `C-c` 是命令前缀：`C-c C-r` 模拟运行、`C-c C-d` 进入调试模式、`C-c C-q` 退出调试模式；如果只按 `C-c` 会等待第二个键，可用 `C-g` 取消。退出程序请使用 `C-x C-c`。
-- 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  C-q Exit  C-g Cancel`。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
+- 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  t Tutorial  C-q Exit  C-g Cancel`。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
 - `C-x C-f` 的 minibuffer 支持字符输入、`Backspace`、`Delete`、左右移动、`Home/End`、`C-a/C-e/C-b/C-f`；`Enter` 确认，`C-g`/`Esc` 取消。相对路径相对于进程当前工作目录，支持 `~` 展开。
 - Find file 支持 Emacs 风格的 `Tab` 补全：唯一匹配时直接补全；目录会自动在末尾补路径分隔符；多个匹配时先补全公共前缀。到达公共前缀尽头后，第一次 `Tab` 显示 `Complete, but not unique`，再按一次 `Tab` 在 echo area 分页列出候选，继续按 `Tab` 翻页。按候选前缀继续输入可缩小范围；已完成补全时按 `Enter` 打开文件。
 - Find file 每次打开会预填当前缓冲区的完整路径；`*scratch*` 等没有文件路径的缓冲区预填当前工作目录。该 minibuffer 内 `C-p` 向更旧的历史路径回溯、`C-n` 向较新的历史路径/本次原始草稿返回，行为类似 shell 命令历史；最多保留最近 100 条本次会话输入的路径，提交后即使打开失败也会记入历史。连续重复的路径不会进入历史（按绝对规范路径判重），`C-p`/`C-n` 也会跳过与当前草稿或当前显示项相同的相邻条目。
@@ -298,6 +299,17 @@ System.out.println(output.text());   // The game is frozen
   - 如果没有聊天或数据输出，报告显示 `(no chat or data output)`，仍然有状态和命令计数
 - 运行完成后 echo area 显示摘要：成功为 `Simulation finished: commands=N; see *RedTrace Output*`；有失败命令为 `Simulation finished with N failed command(s); ...`；有语法错误/中止为 `Simulation failed: ...`。报告不会像 `--trace` 那样列出每条成功执行的命令；服务端路径会把实际执行的命令同步到真实服务端（其中 `tellraw` 会先发送给服务端），本地回退路径则完全在内存中模拟。
 - `tellraw` 文本组件的详细支持范围见下方 `tellraw` 与“Java 版格式化代码”小节；颜色、粗体和斜体的 ANSI 样式会在可显示样式的输出窗口中渲染，非法 JSON 组件作为该条命令错误报告。
+
+### 交互式教程（初始菜单 / `M-x tutorial`）
+
+- 初始界面新增 `Interactive tutorial...` 按钮，打开课程目录。目录显示四节课的完成状态与总进度，每节课都是一个可直接编辑、保存并运行的 `.mcfunction` 示例：
+  1. 第 1 课：运行第一条命令（`C-c C-r`、`*RedTrace Output*`、`C-x o`）；
+  2. 第 2 课：`execute` 条件与结果存储；
+  3. 第 3 课：函数调用、函数跳转与宏参数；
+  4. 第 4 课：断点与单步调试。
+- 首次打开某节课时，RedTrace 把内置示例从 JAR 复制到应用目录的 `tutorial/<语言>/`（多函数示例保留 `data/.../function/` 结构）；之后打开不会覆盖你的修改。完成进度保存在 `tutorial/progress`，切换界面语言后仍保留。
+- 选中课程会打开该课的主函数；普通 `C-c C-r` 或调试运行结束后自动记录该课完成，目录中显示 `[done]` 并更新“已完成 N / 4 课”。目录中的 `Reset tutorial examples` 会先进入确认页，确认后覆盖当前语言的教程文件并清空进度。
+- 在教程文件中按 `C-c C-t`、`C-c t` 或 `M-x tutorial` 返回课程目录；有未保存修改或活动调试会话时会拒绝返回并提示，避免丢失内容。课程示例使用 `data storage`，因此可以反复运行而不依赖预先存在的计分项。
 
 ### 错误诊断悬浮卡片（`C-c !`）
 
@@ -1216,6 +1228,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 新增交互式 RedTrace 教程：初始菜单增加 `Interactive tutorial...` 按钮，提供四节可编辑、可运行的示例课（命令运行、`execute` 条件、函数与宏、断点调试）。教程文件按当前语言从内置资源生成到 `tutorial/<语言>/`，支持用户修改、完成进度（`tutorial/progress`）、`[done]` 标记、重置确认页，以及 `C-c C-t`/`C-c t`/`M-x tutorial` 返回课程目录。新增教程菜单、示例可运行性、修改保留与重置回归测试。
 - 移除 `M-x run` 持续数据包运行功能（包括 `C-c a` 自动滚动和 `toggle-datapack-output-auto-scroll` 命令），并撤销为它引入的服务端命令完成标记、按 tick 同步缓存和 `tag remove` 异步镜像改动：调试与单次 `C-c C-r` 恢复为每条命令前按需向服务端同步，`tag remove` 恢复为执行完整命令后按 UUID 回读 `Tags`；保留自动启动服务端时的数据包资源复制。
 - 函数识别改为始终整体严格校验：只要函数文件（主函数、被调函数或宏展开后的函数）中含有无法解析的命令行，包括 RedTrace 尚未支持的命令，该函数就不会被识别，也不会执行其中任何一行；错误会在 `*RedTrace Output*` 中报告。被调用函数出错只让调用行失败，入口标签中的无效目标函数会被报错并跳过，同一标签的其他函数和后续 tick 继续执行。`M-x run` 与调试运行均采用这一规则；旧的“跳过无法解析的行”设置已移除，旧 `RedTrace.ini` 中的 `skip_unparsable_lines` 会被忽略。新增调用函数、入口标签、调试运行以及持续运行跳过坏函数的回归测试。
 - 为 `M-x run` 的数据包输出窗口增加自动滚动（默认开启）：每次刷新把视图移到最新输出；新增 `C-c a` 快捷键和 `M-x toggle-datapack-output-auto-scroll` 命令切换自动滚动，关闭后保留手动查看位置。新增输出滚动与快捷键回归测试。
