@@ -192,6 +192,7 @@ final class DataPackRun implements Runnable {
             }
             while (!cancelRequested) {
                 long started = System.nanoTime();
+                simulator.beginServerTick();
                 runTag(TICK_TAG);
                 if (cancelRequested) {
                     break;

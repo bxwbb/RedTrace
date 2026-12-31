@@ -230,7 +230,7 @@ final class FunctionRepository {
         return content.startsWith("\uFEFF") ? content.substring(1) : content;
     }
 
-    private static Path inferPackRoot(Path functionFile) {
+    static Path inferPackRoot(Path functionFile) {
         for (Path current = functionFile.getParent(); current != null; current = current.getParent()) {
             Path name = current.getFileName();
             if (name != null && name.toString().equals("data") && current.getParent() != null) {

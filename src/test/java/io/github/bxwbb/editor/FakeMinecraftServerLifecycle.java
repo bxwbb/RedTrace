@@ -28,6 +28,7 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     String stopError = "";
     String cleanupError = "";
     Path startedDirectory;
+    Path dataPackRoot;
     MinecraftServerSettings startedSettings;
     MinecraftServerStartOptions startedOptions = MinecraftServerStartOptions.defaults();
     List<String> readyCommands = List.of();
@@ -154,6 +155,11 @@ final class FakeMinecraftServerLifecycle implements MinecraftServerLifecycle {
     @Override
     public void setOutputListener(Consumer<String> listener) {
         outputListener = listener == null ? ignored -> { } : listener;
+    }
+
+    @Override
+    public void setDataPackRoot(Path packRoot) {
+        dataPackRoot = packRoot;
     }
 
     /** 模拟服务端控制台输出一行原始日志；用于玩家加入等事件测试。 */

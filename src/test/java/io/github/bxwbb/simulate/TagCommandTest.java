@@ -12,11 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -71,7 +68,6 @@ class TagCommandTest {
     private static final class FakeServer implements ServerCommandMirror {
         final List<String> executed = new ArrayList<>();
         final List<String> mirrored = new ArrayList<>();
-        final Map<String, List<String>> responses = new HashMap<>();
 
         @Override
         public void mirror(String command) {
@@ -81,14 +77,8 @@ class TagCommandTest {
         @Override
         public Optional<List<String>> execute(String command) {
             executed.add(command);
-            return Optional.of(responses.getOrDefault(command, List.of()));
+            return Optional.of(List.of());
         }
-    }
-
-    private static String uuid(int a, int b, int c, int d) {
-        long most = ((long) a << 32) | (b & 0xffffffffL);
-        long least = ((long) c << 32) | (d & 0xffffffffL);
-        return new UUID(most, least).toString();
     }
 
     private static String customName(NbtCompound entity) {
@@ -159,7 +149,7 @@ class TagCommandTest {
     }
 
     @Test
-    void tagRemoveRunsOnServerFirstThenRefreshesTagsAndDropsMissingEntities() throws IOException {
+    void tagRemoveDirectlyUpdatesEntityNbtTagsAndMirrorsTheCommand() throws IOException {
         MinecraftContext context = new MinecraftContext();
         context.entities(List.of(
                 entity("{id:\"minecraft:pig\",CustomName:\"Piggy\",UUID:[I;1,2,3,4],"
@@ -171,51 +161,34 @@ class TagCommandTest {
                 entity("{id:\"minecraft:cow\",CustomName:\"Bare\",UUID:[I;13,14,15,16],"
                         + "Tags:[\"remove_me\"]}")));
         FakeServer server = new FakeServer();
-        server.responses.put("data get entity " + uuid(1, 2, 3, 4) + " Tags",
-                List.of("Piggy has the following entity data: [\"from_server\",\"keep\"]"));
-        server.responses.put("data get entity " + uuid(5, 6, 7, 8) + " Tags",
-                List.of("No entity was found"));
-        server.responses.put("data get entity " + uuid(9, 10, 11, 12) + " Tags",
-                List.of("Cow has the following entity data: [\"server\",\"other\"]"));
-        server.responses.put("data get entity " + uuid(13, 14, 15, 16) + " Tags",
-                List.of("Found no elements matching Tags"));
 
         Recorder recorder = run(context, "tag @e[tag=remove_me] remove remove_me\n", server);
 
-        assertEquals(List.of(
-                "tag @e[tag=remove_me] remove remove_me",
-                "data get entity " + uuid(1, 2, 3, 4) + " Tags",
-                "data get entity " + uuid(5, 6, 7, 8) + " Tags",
-                "data get entity " + uuid(9, 10, 11, 12) + " Tags",
-                "data get entity " + uuid(13, 14, 15, 16) + " Tags"), server.executed);
-        assertEquals(List.of(), server.mirrored, "服务端已执行的 tag remove 不应再经通用镜像重复发送");
+        assertEquals(List.of(), server.executed, "tag remove 不应等待服务端反馈或回读 Tags");
+        assertEquals(List.of("tag @e[tag=remove_me] remove remove_me"), server.mirrored);
         assertEquals(List.of(), recorder.errors);
         assertTrue(recorder.results.getFirst().success());
         assertEquals(4, recorder.results.getFirst().result());
 
-        assertEquals(3, context.entities().size());
-        assertEquals(List.of("from_server", "keep"), tags(entityNamed(context, "Piggy")));
-        assertEquals(List.of("server", "other"), tags(entityNamed(context, "Cow")));
+        assertEquals(4, context.entities().size());
+        assertEquals(List.of("keep"), tags(entityNamed(context, "Piggy")));
+        assertEquals(List.of("other"), tags(entityNamed(context, "Cow")));
         assertFalse(entityNamed(context, "Bare").contains("Tags"));
-        assertTrue(context.entities().stream().noneMatch(entity -> customName(entity).equals("Gone")),
-                "服务端报告 No entity was found 时，应从游戏上下文删除对应实体");
+        assertEquals(List.of(), tags(entityNamed(context, "Gone")));
     }
 
     @Test
-    void tagRemoveIsStillSentWhenTheTagIsMissingLocally() throws IOException {
+    void tagRemoveWithNoLocalChangeDoesNotMirrorTheCommand() throws IOException {
         MinecraftContext context = new MinecraftContext();
         context.entities(List.of(entity(
                 "{id:\"minecraft:pig\",CustomName:\"Piggy\",UUID:[I;1,2,3,4],Tags:[\"keep\"]}")));
         FakeServer server = new FakeServer();
-        server.responses.put("data get entity " + uuid(1, 2, 3, 4) + " Tags",
-                List.of("Piggy has the following entity data: [\"keep\"]"));
 
         Recorder recorder = run(context, "tag @e remove absent\n", server);
 
-        assertEquals(List.of(
-                "tag @e remove absent",
-                "data get entity " + uuid(1, 2, 3, 4) + " Tags"), server.executed);
-        assertEquals(List.of(), server.mirrored);
+        assertEquals(List.of(), server.executed);
+        assertEquals(List.of(), server.mirrored,
+                "本地没有任何标签被移除时不应把无效命令发送到服务端");
         assertEquals(List.of(), recorder.errors);
         assertEquals(List.of("keep"), tags(entityNamed(context, "Piggy")));
         assertFalse(recorder.results.getFirst().success());

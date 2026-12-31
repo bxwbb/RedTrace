@@ -125,6 +125,33 @@ class MinecraftServerProcessTest {
     }
 
     @Test
+    void startCopiesDataPackResourcesWithoutFunctionsBeforeLaunch() throws Exception {
+        installFakeServer();
+        Path pack = tempDir.resolve("pack");
+        Files.createDirectories(pack.resolve("data/demo/enchantment"));
+        Files.createDirectories(pack.resolve("data/demo/function"));
+        Files.writeString(pack.resolve("pack.mcmeta"), "{\"pack\":{\"pack_format\":1}}\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(pack.resolve("data/demo/enchantment/vein_miner.json"), "{}",
+                StandardCharsets.UTF_8);
+        Files.writeString(pack.resolve("data/demo/function/main.mcfunction"), "say main\n",
+                StandardCharsets.UTF_8);
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(
+                ignored -> { }, launcher, 1_000, 200);
+        server.setDataPackRoot(pack);
+
+        server.start(tempDir, settings());
+
+        Path copied = launcher.directory.resolve("world/datapacks/redtrace-pack");
+        assertTrue(Files.isRegularFile(copied.resolve("pack.mcmeta")));
+        assertTrue(Files.isRegularFile(
+                copied.resolve("data/demo/enchantment/vein_miner.json")));
+        assertFalse(Files.exists(copied.resolve("data/demo/function")));
+        server.stop();
+    }
+
+    @Test
     void startsWithoutResetAndAddsJvmMemoryOptionsBeforeJar() throws Exception {
         installFakeServer();
         Path serverDir = MinecraftServerInstaller.serverDirectory(tempDir);

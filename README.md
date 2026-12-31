@@ -203,6 +203,8 @@ language=zh_cn
 
 对应配置键为 `mc_server_ip`、`mc_server_port`、`mc_server_java`、`mc_server_proxy`、`mc_server_eula`、`mc_client_dir`。在调试模式中按 `C-c C-r` 启动调试时，RedTrace 会以 `minecraft-server/26.3` 为工作目录运行 `java -jar server.jar nogui`：需要已下载并校验的 `server.jar`、已同意的 EULA 和可用的 Java 25。启动前会清理上次可能残留的运行文件，把设置中的 `mc_server_ip` / `mc_server_port` 写入 `server.properties` 的 `server-ip` / `server-port`，并强制写入 `online-mode=false`（正版验证始终关闭）、`white-list=false` 和 `enforce-whitelist=false`（白名单始终关闭，保证服务端可以直接进入；已有对应值会被覆盖）；读取到服务器日志中的 `Done ...! For help` 后自动向控制台发送 `tick freeze`（等价 `/tick freeze`），并按当前游戏上下文逐条发送 `gamerule <规则> <值>`（26.3 共 58 条）；冻结与全部规则同步完成后，RedTrace 还会在同一批就绪命令中依次执行 `execute as @a run data get entity @s UUID` 和 `execute as @e run data get entity @s`，用玩家 UUID 给对应实体补回 `id:"minecraft:player"`，把当前已加载实体的 NBT 填入游戏上下文；实体快照写入后调试会话才开始执行；整批就绪命令完成后，mode line 最右端的 `▣` 变为绿色。
 
+自动启动服务端（调试、普通服务端模拟和 `M-x run`）时，RedTrace 会在清理旧运行文件之后、启动服务端之前，把当前数据包中除函数目录（`function` / `functions`）和函数标签目录（`tags/function` / `tags/functions`）以外的内容复制到服务端的 `world/datapacks/redtrace-<数据包名>`。因此数据包里的附魔、维度/维度类型、谓词、物品修饰器、配方和普通标签会对服务端生效；函数和函数标签仍只由本地模拟调度。
+
 调试正常结束、取消、重新运行、退出调试模式或退出程序时，RedTrace 会向服务器控制台发送 `stop` 并等待进程退出；超时则依次调用普通终止和强制终止。只有进程退出后才会递归删除 `world`、`logs`、`libraries`、`versions`、缓存等本次或上次调试生成的运行文件，保留 `server.jar`、`eula.txt`、`server.properties` 和下载校验标记 `server.jar.sha1`。`server.properties` 中除 `server-ip`、`server-port`、`online-mode`、`white-list` 和 `enforce-whitelist` 外的其他属性、注释和顺序会保留；除这些保留文件外，不要在 `minecraft-server/26.3` 中放置需要跨调试保留的自定义文件。调试启动前如果真实服务端尚未安装或 EULA 尚未同意，RedTrace 会直接询问是否接受 EULA；同意后缺少 `server.jar` 时自动下载并校验，完成后自动继续刚才的调试启动；已有服务端则补写 `eula.txt` 后继续，无需先进入设置页。Java 不可用、下载失败或无法创建服务器进程时，本次调试不会开始，原因会显示在 `*RedTrace Output*` 和 echo area。官方服务端 jar 不随本项目分发，由用户在同意 EULA 后从 Mojang 官方地址下载。
 
 ### Minecraft 服务器控制台命令 API
@@ -306,9 +308,11 @@ System.out.println(output.text());   // The game is frozen
 - `#minecraft:load` 和 `#minecraft:tick` 使用现有函数标签解析（`data/minecraft/tags/function/load.json` / `tick.json`，兼容旧 `functions` 目录和嵌套标签、`required` 语义）；入口标签文件不存在时视为空列表，不阻止时钟继续推进。
 - 入口标签中的目标函数只要含有无法解析或不支持的命令行，就不会被识别：在输出窗口报错并跳过该函数，同一标签的其他目标继续执行，不再终止整轮运行。标签文件读取、必需函数缺失和循环引用等其他错误仍按函数标签语义处理。
 - 运行期间使用同一个模拟器实例，storage、记分板、团队、随机序列、函数文件缓存和解析结果跨 tick 保留；每轮重置本次命令计数并重新从当前上下文的默认执行者开始。非宏函数的解析结果按函数 ID + 原文复用，宏函数按函数内容 + 宏参数复用（最近 512 个参数组合），因此同一 tick 函数及其被调函数不会每个 tick 都重新执行 ANTLR 解析。
+- 每个 tick 开始先刷新一次服务端全部实体列表，并把本 tick 的计分项缓存清空；tick 内第一次读取某个持有者的非 dummy 计分项时才向服务端查询，之后直接读取本地缓存，下一 tick 再重新刷新。`tag remove` 直接改本地实体 `Tags` 并异步镜像，不再为空操作等待服务端回显。
 - 数据包输出窗口默认自动滚动到最新一行；按 `C-c a` 开启或关闭该行为。关闭后仍继续接收输出和刷新报告，但保留当前光标行、滚动位置；已开启时每次刷新把光标移到输出末尾并显示最后几行。
 - `*RedTrace Output*` 右侧只读报告会持续刷新：`Status` 显示 `waiting for Minecraft server` / `running` / `stopped` / `failed: ...`，`Time` 显示 `时:分:秒#刻`，`Ticks`、`Commands`、`Failed` 显示累计值。游戏时钟加 1 后，后续 tick 的输出时间戳和 `Time` 立即使用新值；每秒 20 刻，之后按正常分钟/小时进位（由现有 `SimulationTimestamp` 计算）。为避免长时间运行耗尽内存，报告只保留最近 2000 行输出，标题和统计仍持续更新。
 - 服务端行为沿用普通模式：若已有手动服务端（运行中或启动中）则复用它并确保冻结；否则在已安装服务端时自动启动临时服务端，执行冻结、gamerule 同步和实体快照后开始运行。每轮通过控制台发送 `tick step 1`（发送后不等待回显）。`C-c C-q` 停止后，自动启动的服务端会停止并清理运行文件，手动服务端保持运行和冻结；没有可用服务端或自动启动失败时回退到本地数据包运行，不发送 `tick step`，并在最终状态中附带回退原因。
+- 自动启动服务端时，会在创建世界前把当前数据包中除函数和函数标签外的内容复制到服务端的 `world/datapacks/redtrace-<数据包名>`，包括 `pack.mcmeta`、附魔、维度、谓词、物品修饰器、配方和普通标签；函数与函数标签仍由 RedTrace 本地调度。
 - 按 `C-c C-q` 请求停止：后台线程在当前轮结束后退出，报告状态变为 `stopped`，echo area 显示 `Datapack run stopped: ticks=N`；入口标签中无法解析的目标函数会报错并跳过，不再终止整轮运行；执行上限、服务端步进等致命错误仍会停止并显示 `Datapack run failed: ...`，普通命令错误仍按模拟器语义记录并继续后续 tick。运行期间会拒绝编辑源文件、再次启动普通/调试模拟、进入调试、手动 `mts` 命令以及加载/保存游戏上下文；源文件光标移动和查看输出仍可使用。
 
 ### 错误诊断悬浮卡片（`C-c !`）
@@ -752,7 +756,7 @@ Java 版语法 `tag <targets> add|remove|list [<name>]`：
 
 - 目标选择器基于当前 `GameContext.entities` 求值；普通模拟直接修改选中实体 NBT 的 `Tags` 字符串列表，因此后续 `tag` / `type` / `nbt` 选择器、仿真上下文快照、上下文文件保存和调试树都会看到新值
 - `add <name>`：给尚未拥有该标签且当前标签数少于 1024 的实体添加；返回实际获得新标签的实体数量；所有目标已拥有该标签或已达 1024 上限时失败并返回 0
-- `remove <name>`：在服务端路径中（调试模式，或普通模式服务端可用时），先发送完整的 `tag <targets> remove <name>` 命令，再按本地执行来源和 `<targets>` 从上下文中选出实体、收集 UUID，逐个执行 `data get entity <uuid> Tags` 并用服务端返回的 `Tags` 替换对应实体；`Found no elements matching Tags` 视为空标签并从实体删除 `Tags` 字段，`No entity was found` 视为实体已不在服务端并从游戏上下文删除该实体（后续命令适配器也采用这一约定）。没有同步服务端通道时保留本地直接修改逻辑。命令仍按本地修改前的标签状态计算成功数量；移除后列表为空会删除 `Tags` 字段，没有实体被移除时失败并返回 0
+- `remove <name>`：服务端路径也直接修改当前上下文实体 NBT 的 `Tags` 列表，并在本地确实移除标签后把 `tag <targets> remove <name>` 异步镜像到服务端，不再等待服务端回显或回读 `Tags`。服务端与上下文的标签通过 `M-x run` 每 tick 开始的实体刷新，或调试/单次模拟启动时的实体快照保持同步；本地没有移除任何标签时不发送该命令。没有同步服务端通道时仍只修改本地。命令仍按本地修改前的标签状态计算成功数量；移除后列表为空会删除 `Tags` 字段，没有实体被移除时失败并返回 0
 - `list`：逐实体输出 `"<实体名或 @e[下标]> has the following tags: <标签列表>"`，返回所有选中实体的标签总数；没有任何标签时失败并返回 0
 - 标签名必须是单个不含空白的字符串；`add <name>` 不会重复添加同名标签
 
@@ -902,6 +906,8 @@ scoreboard objectives remove <objective>
   - 目标选择器 `scores=...` 已纳入检测并按其当前分数过滤；外部谓词、`scores` 选择器以及无法直接列出记分项来源的文本/数值提供器等读取按保守策略整批刷新
 - 精确刷新计划：`FunctionSimulator` 根据当前已解析命令只收集实际读取的“持有者 + 记分项”组合（`ScoreboardSyncPlan`）。对于显式玩家名/UUID，以及顶层 `scoreboard players get|add|remove|operation|enable @s ...` 解析出的当前执行者，只把这些持有者加入查询；不刷新服务端实体列表，只执行对应持有者的 `scoreboard players list <holder>`（多个持有者合并为一批）并只写回命令涉及的记分项
 - 选择器或 `*` 无法预先确定持有者时，先刷新全部实体（`execute as @e run data get entity @s`；若有实体数据缺少 `id`，再执行 `execute as @a run data get entity @s UUID` 补回玩家类型），再只查询命令涉及的记分项；`execute` 分支内部的 `@s` 也按该分支可能的持有者回退到所有实体持有者，但仍只查相关记分项。`tellraw`/`title` 的 score 文本组件、外部谓词、数值 provider 等无法从命令拆出具体记分项的读取仍保守回退到整表刷新
+- `M-x run` 使用按 tick 缓存：每个 tick 开始时刷新一次全部实体并清空本 tick 的计分项标记；本 tick 内第一次读取某个“持有者 + 计分项”时才查询并写回，之后的读取直接使用本 tick 缓存，下一 tick 再全部重新标记为未更新。因此同一 tick 内重复读取同一持有者、同一计分项不会再查询服务端；选择器读取某个尚未更新的计分项时，也只刷新本 tick 尚未读取过的实体持有者。调试模式和单次 `C-c C-r` 没有自动游戏刻推进，仍在每条需要读取计分项的命令前同步最新值
+- 在 `M-x run` 的 tick 内，选择器或 `*` 路径使用的实体列表来自 tick 开始时的刷新，不会因命令读取计分项而再次调用 `execute as @e ...`；上述“命令前刷新全部实体”的行为只保留给调试/单次运行和未启用 tick 缓存的镜像
 - 服务端返回 `<holder> has N score(s):` 及其后若干 `[objective]: value`（或 `<holder> has no scores to show`）时解析分数；在线玩家的分数头使用玩家名，按批量查询顺序映射回原 UUID。只把本次命令请求的记分项写回本地；已成功返回的持有者中，请求的记分项若未出现在列表里就清除旧记录，请求之外的记分项不读取也不修改；无法识别的反馈保持原值
 - 直接以名字读取的虚拟/离线持有者（例如 `Alice`、`#test`）会按需查询并写回对应分数；只有选择器/`*` 路径仍只覆盖当前实体 UUID 持有者，不会自动更新未涉及的虚拟持有者
 - 新增 `mts -us`（`minecraft_test_server -us` 等价）手动执行同一读取流程；后台读取完成后在 UI 线程统一写入实体和分数，当时只同步非 dummy 计分项；`-us` 现已改为同步全部计分项（见“未发布”）
@@ -1187,8 +1193,10 @@ NbtTag parsed = SnbtParser.parse("{hello:\"world\",n:3}");
 
 - `CommandResult` 的 `success()`、`result()`、`error()` 分别表示命令是否成功、整数结果和错误文本。`error() == null` 且 `success() == false` 表示 `execute` 条件不成立。
 - `SimulationListener` 的 `beforeCommand` / `afterCommand` 可用来做跟踪、断言或单步暂停；`NOOP` 是不收集任何事件的实现。
+- `ServerCommandMirror` 新增 `beginTick(MinecraftContext)`：`M-x run` 在每个 tick 开始前通过 `FunctionSimulator.beginServerTick()` 调用它，用于刷新实体并清空本 tick 的计分项缓存；随后 `syncBeforeCommand(context, plan)` 只查询本 tick 尚未读取的持有者和计分项。调试模式和单次运行不调用 `beginTick`，仍在每条命令前同步最新值。
 - 同一个 `FunctionSimulator` 实例再次调用 `run()` 会重新从主文件执行并清零本次计数，但不会清空已有 `storage`；需要干净状态时创建新的 `MinecraftContext`。函数解析结果在同一实例内缓存：非宏函数按函数 ID + 原文复用；宏函数按函数 ID + 原文 + 宏参数复用（最多保留 512 个参数组合）；函数内容变化时会重新解析。
 - 需要以数据包入口方式执行 load/tick 标签时可调用 `runFunctionTag("minecraft:load")` / `runFunctionTag("minecraft:tick")`：标签内每个目标函数按顶层入口（深度 0）执行，缺失的根标签视为空，每次调用清零本次命令计数但保留同一实例中的 storage、随机序列与函数缓存；`MinecraftContext.advanceGameTicks(n)` 推进 `gameTicks`，动态输出时钟随即反映新的 `时:分:秒#刻`。
+- `MinecraftServerFiles.copyDataPackWithoutFunctions(packRoot, targetDirectory)` 会把数据包中除 `function` / `functions` 目录（含 `tags/function` / `tags/functions`）以外的内容复制到目标目录；`MinecraftServerProcess.start` 在自动启动服务端前用它把数据包资源放入世界的 `datapacks`。
 - 默认上限：函数调用深度 64（主文件深度为 0），总命令行数 100000（包括所有被调函数中的行）。可用 `new SimulationOptions(maxFunctionDepth, maxCommands)` 调整。超限抛出 `SimulationLimitException`，中止整次运行。
 - `SimulationOptions.skipUnparsableLines` 仅为源码/二进制兼容保留，已经不再生效：函数始终整体严格解析，含有无法解析命令的函数不会被识别，也不会执行任何一行。
 - 入口文件语法错误抛出 `FunctionParseException`，其中 `getDiagnostics()` 给出源码名、行、列和消息；入口文件读取失败抛出 `UncheckedIOException`。
@@ -1227,6 +1235,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 优化 `M-x run` 的服务端同步：每个 tick 开始刷新一次实体列表并清空本 tick 的计分项缓存；tick 内按“持有者 + 计分项”懒加载，同 tick 后续读取直接复用本地缓存，下一 tick 再重新刷新。`tag remove` 改为直接修改本地实体 `Tags` 列表并在成功后异步镜像，不再等待服务端回显或回读；自动启动服务端前把数据包中除函数和函数标签外的内容复制到 `world/datapacks/redtrace-<包名>`。新增 tick 缓存、标签直接修改、数据包复制和启动复制回归测试。
 - 函数识别改为始终整体严格校验：只要函数文件（主函数、被调函数或宏展开后的函数）中含有无法解析的命令行，包括 RedTrace 尚未支持的命令，该函数就不会被识别，也不会执行其中任何一行；错误会在 `*RedTrace Output*` 中报告。被调用函数出错只让调用行失败，入口标签中的无效目标函数会被报错并跳过，同一标签的其他函数和后续 tick 继续执行。`M-x run` 与调试运行均采用这一规则；旧的“跳过无法解析的行”设置已移除，旧 `RedTrace.ini` 中的 `skip_unparsable_lines` 会被忽略。新增调用函数、入口标签、调试运行以及持续运行跳过坏函数的回归测试。
 - 为 `M-x run` 的数据包输出窗口增加自动滚动（默认开启）：每次刷新把视图移到最新输出；新增 `C-c a` 快捷键和 `M-x toggle-datapack-output-auto-scroll` 命令切换自动滚动，关闭后保留手动查看位置。新增输出滚动与快捷键回归测试。
 - 调整 `scoreboard players enable <targets> <objective>`：当所有目标都已启用时，不再产生 `[错误]`，而是输出 `[警告] 没有发生变化：记分项 <objective> 的触发器已经启用` 并返回失败 0，不计入错误数，也不中止后续命令；对象不存在、非 `trigger` 记分项和参数错误仍保持命令错误。新增相应回归测试。同步修复非 dummy 计分板读取的服务端同步判断：只按 `dummy` 计分项筛选的选择器，以及 `execute ... run function`/`run tag` 中不读取计分项的内部命令，不再被保守回退为整表同步；`execute ... if score`/选择器实际读取非 dummy 记分项时仍按涉及的记分项精确同步。新增检测和计划回归测试。

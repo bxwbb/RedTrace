@@ -48,4 +48,11 @@ public interface MinecraftServerLifecycle extends MinecraftServerCommandConsole 
      */
     default void setOutputListener(Consumer<String> listener) {
     }
+
+    /**
+     * 设置本次模拟使用的数据包根目录。自动启动服务端时会在创建世界前把除函数和函数标签外的
+     * 内容复制到 world/datapacks；不支持复制或不需要数据包时保持默认的空实现。
+     */
+    default void setDataPackRoot(Path packRoot) {
+    }
 }

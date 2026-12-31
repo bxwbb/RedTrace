@@ -1385,7 +1385,8 @@ public final class EmacsSession {
     }
 
     private void startMinecraftServerForDebug(DebugSession debugSession) throws IOException {
-        startMinecraftServer(output -> startDebugSessionAfterServerReady(debugSession, output));
+        startMinecraftServer(debugPackRoot,
+                output -> startDebugSessionAfterServerReady(debugSession, output));
     }
 
     /**
@@ -1423,6 +1424,11 @@ public final class EmacsSession {
             lifecycle.setReadyCommands(List.of(DEBUG_SERVER_READY_COMMAND));
             lifecycle.setReadyOutputListener(ignored -> { });
             lifecycle.setOutputListener(this::onMinecraftServerOutputLine);
+            Path manualDataPack = selected.buffer.path()
+                    .map(FunctionSimulator::inferPackRoot)
+                    .filter(MinecraftServerFiles::isDataPack)
+                    .orElse(null);
+            lifecycle.setDataPackRoot(manualDataPack);
             MinecraftServerSettings settings = MinecraftServerSettings.load(applicationDir);
             activeMinecraftServerSettings = settings;
             synchronized (minecraftServerStateLock) {
@@ -1447,7 +1453,7 @@ public final class EmacsSession {
     }
 
     /** 启动服务端并按顺序执行就绪命令；就绪输出交给调用方更新实体/开始模拟。 */
-    private void startMinecraftServer(
+    private void startMinecraftServer(Path dataPackRoot,
             java.util.function.Consumer<MinecraftServerCommandOutput> readyListener) throws IOException {
         if (serverDownloadTask != null && serverDownloadTask.active()) {
             throw new IOException(EditorLocalization.t("Minecraft server download is still in progress"));
@@ -1456,6 +1462,7 @@ public final class EmacsSession {
         MinecraftServerLifecycle lifecycle = minecraftServerLifecycle();
         try {
             clearMinecraftPlayerEvents();
+            lifecycle.setDataPackRoot(dataPackRoot);
             if (canReuseManualMinecraftServer(lifecycle)) {
                 prepareManualMinecraftServerForUse(lifecycle, readyListener);
                 return;
@@ -1696,9 +1703,28 @@ public final class EmacsSession {
         lifecycle.send(command);
     }
 
-    /** 调试命令的同步服务端通道：普通命令 fire-and-forget，需要回读结果的命令可等待并取得文本反馈。 */
+    /** 调试或单次普通模拟的服务端通道：每个需要读取分数的命令前同步最新状态。 */
     private ServerCommandMirror debugServerCommandMirror() {
+        return serverCommandMirror(false);
+    }
+
+    /**
+     * M-x run 的服务端通道：每个 tick 开始时刷新一次实体；计分项在本 tick 第一次被读取时
+     * 才查询，同 tick 后续读取直接复用，下一 tick 再重新标记为未更新。
+     */
+    ServerCommandMirror dataPackServerCommandMirror() {
+        return serverCommandMirror(true);
+    }
+
+    /**
+     * 普通命令 fire-and-forget，需要回读结果的命令可等待并取得文本反馈。
+     * tickCaching 为 true 时仅在 beginTick 后启用按 tick 的实体/计分项缓存。
+     */
+    private ServerCommandMirror serverCommandMirror(boolean tickCaching) {
         return new ServerCommandMirror() {
+            private boolean tickCacheActive;
+            private final Map<String, Set<String>> freshHoldersByObjective = new HashMap<>();
+
             @Override
             public void mirror(String command) throws IOException {
                 mirrorDebugServerCommand(command);
@@ -1715,18 +1741,48 @@ public final class EmacsSession {
 
             @Override
             public void syncBeforeCommand(MinecraftContext context) throws IOException {
-                syncDebugContextBeforeCommand(context);
+                if (tickCacheActive) {
+                    syncTickCachedServerScores(context, ScoreboardSyncPlan.full(),
+                            freshHoldersByObjective);
+                } else {
+                    syncDebugContextBeforeCommand(context);
+                }
             }
 
             @Override
             public void syncBeforeCommand(MinecraftContext context, ScoreboardSyncPlan plan)
                     throws IOException {
-                syncDebugContextBeforeCommand(context, plan);
+                if (tickCacheActive) {
+                    syncTickCachedServerScores(context, plan, freshHoldersByObjective);
+                } else {
+                    syncDebugContextBeforeCommand(context, plan);
+                }
             }
 
             @Override
             public void syncAtCommandBoundary(MinecraftContext context) throws IOException {
-                syncPlayerJoinUpdateOnSimulationThread(context);
+                if (tickCacheActive) {
+                    // 实体会在每个 tick 开始时统一刷新；玩家加入不再让同一 tick 重复整体查询。
+                    minecraftPlayerJoinUpdatePending.set(false);
+                } else {
+                    syncPlayerJoinUpdateOnSimulationThread(context);
+                }
+            }
+
+            @Override
+            public void beginTick(MinecraftContext context) throws IOException {
+                if (!tickCaching) {
+                    return;
+                }
+                MinecraftServerLifecycle lifecycle = serverLifecycle;
+                if (lifecycle == null) {
+                    throw new IOException("Minecraft server is not running");
+                }
+                List<NbtCompound> entities = fetchServerEntities(lifecycle);
+                context.entities(entities);
+                freshHoldersByObjective.clear();
+                tickCacheActive = true;
+                minecraftPlayerJoinUpdatePending.set(false);
             }
 
             @Override
@@ -1930,6 +1986,101 @@ public final class EmacsSession {
                 } else if (clearKeys.contains(holder + "\u0000" + objective)) {
                     board.reset(holder, objective);
                 }
+            }
+        }
+    }
+
+    /**
+     * 持续运行 tick 内的按需计分板同步。实体已经在 tick 开始时刷新，这里只查询本 tick
+     * 尚未读取过的“持有者 + 计分项”，并把结果记入本 tick 缓存；同一 tick 后续读取直接复用。
+     */
+    private void syncTickCachedServerScores(MinecraftContext context, ScoreboardSyncPlan plan,
+                                             Map<String, Set<String>> freshHoldersByObjective)
+            throws IOException {
+        if (plan == null || plan.isEmpty()) {
+            return;
+        }
+        Scoreboard board = context.scoreboard();
+        Map<String, Set<String>> requestedByHolder = new LinkedHashMap<>();
+        Set<String> allHolderObjectives = new LinkedHashSet<>();
+        if (plan.allObjectives()) {
+            allHolderObjectives.addAll(trackedScoreObjectives(board));
+        } else {
+            for (String objective : plan.allHolderObjectives()) {
+                if (isTrackedScoreObjective(board, objective)) {
+                    allHolderObjectives.add(objective);
+                }
+            }
+        }
+        for (ScoreboardSyncPlan.Target target : plan.targets()) {
+            if (!isTrackedScoreObjective(board, target.objective())) {
+                continue;
+            }
+            requestedByHolder.computeIfAbsent(target.holder(), ignored -> new LinkedHashSet<>())
+                    .add(target.objective());
+        }
+        if (!allHolderObjectives.isEmpty()) {
+            for (NbtCompound entity : context.entities()) {
+                UUID uuid = uuidOfEntity(entity);
+                if (uuid != null) {
+                    requestedByHolder.computeIfAbsent(uuid.toString(), ignored -> new LinkedHashSet<>())
+                            .addAll(allHolderObjectives);
+                }
+            }
+        }
+        Map<String, Set<String>> missingByHolder = new LinkedHashMap<>();
+        for (Map.Entry<String, Set<String>> entry : requestedByHolder.entrySet()) {
+            Set<String> missing = new LinkedHashSet<>();
+            for (String objective : entry.getValue()) {
+                Set<String> fresh = freshHoldersByObjective.get(objective);
+                if (fresh == null || !fresh.contains(entry.getKey())) {
+                    missing.add(objective);
+                }
+            }
+            if (!missing.isEmpty()) {
+                missingByHolder.put(entry.getKey(), missing);
+            }
+        }
+        if (missingByHolder.isEmpty()) {
+            return;
+        }
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null) {
+            throw new IOException(EditorLocalization.t("Minecraft server is not running"));
+        }
+        List<String> holders = new ArrayList<>(missingByHolder.keySet());
+        Set<String> unionObjectives = new LinkedHashSet<>();
+        for (Set<String> objectives : missingByHolder.values()) {
+            unionObjectives.addAll(objectives);
+        }
+        List<String> commands = new ArrayList<>(holders.size());
+        for (String holder : holders) {
+            commands.add("scoreboard players list " + holder);
+        }
+        long timeout = Math.max(MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS,
+                5_000L + holders.size() * 10L);
+        MinecraftServerCommandOutput output = lifecycle.executeWithChat(commands, timeout);
+        requireServerSyncCompleted(output);
+        Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
+        Set<String> clearKeys = new HashSet<>();
+        parseScoreboardListFeedback(output.lines(), holders, List.copyOf(unionObjectives),
+                scores, clearKeys);
+        for (Map.Entry<String, Set<String>> entry : missingByHolder.entrySet()) {
+            String holder = entry.getKey();
+            Map<String, Integer> holderScores = scores.getOrDefault(holder, Map.of());
+            for (String objective : entry.getValue()) {
+                if (!board.hasObjective(objective)) {
+                    continue;
+                }
+                Integer score = holderScores.get(objective);
+                if (score != null) {
+                    board.set(holder, objective, score);
+                } else if (clearKeys.contains(holder + "\u0000" + objective)) {
+                    board.reset(holder, objective);
+                }
+                freshHoldersByObjective
+                        .computeIfAbsent(objective, ignored -> new HashSet<>())
+                        .add(holder);
             }
         }
     }
@@ -3814,7 +3965,8 @@ public final class EmacsSession {
         SimulationOptions options = simulationOptions();
         message = EditorLocalization.t("Simulation waiting for Minecraft server...");
         try {
-            startMinecraftServer(output -> afterServerReadyForSimulation(mainFile, options, output));
+            startMinecraftServer(FunctionSimulator.inferPackRoot(mainFile),
+                    output -> afterServerReadyForSimulation(mainFile, options, output));
         } catch (IOException | RuntimeException exception) {
             serverSimulationPhase = ServerSimulationPhase.IDLE;
             serverSimulationMainFile = null;
@@ -3927,7 +4079,8 @@ public final class EmacsSession {
             message = EditorLocalization.t("Datapack run waiting for Minecraft server...");
             refreshDataPackReport();
             try {
-                startMinecraftServer(output -> afterServerReadyForDataPackRun(mainFile, output, generation));
+                startMinecraftServer(FunctionSimulator.inferPackRoot(mainFile),
+                        output -> afterServerReadyForDataPackRun(mainFile, output, generation));
             } catch (IOException | RuntimeException exception) {
                 dataPackRunStarting = false;
                 dataPackRunGeneration++;
@@ -3981,7 +4134,7 @@ public final class EmacsSession {
             return;
         }
         DataPackRun run = new DataPackRun(mainFile, gameContext, simulationOptions(),
-                debugServerCommandMirror(), stepper);
+                dataPackServerCommandMirror(), stepper);
         dataPackRun = run;
         lastMacroArgumentsByFile.clear();
         dataPackRunPackRoot = run.packRoot();

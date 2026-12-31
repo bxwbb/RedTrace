@@ -309,6 +309,8 @@ class DataPackRunUiTest {
             session.tickDataPackRun();
 
             assertEquals(1, server.startCalls);
+            assertEquals(tempDir.resolve("pack").toAbsolutePath().normalize(), server.dataPackRoot,
+                    "持续运行应把数据包根目录交给服务端启动流程");
             assertTrue(server.readyCommands.contains("/tick freeze"),
                     server.readyCommands.toString());
             long sentAtStop = server.sentCommands.stream().filter("tick step 1"::equals).count();
@@ -334,7 +336,7 @@ class DataPackRunUiTest {
     }
 
     @Test
-    void runCommandOnlyQueriesTheExplicitScoreReadByTheTickCommand() throws Exception {
+    void runCommandRefreshesEntitiesEachTickButOnlyQueriesTheExplicitScoreRead() throws Exception {
         Path main = write("pack/data/demo/function/main.mcfunction", "say main\n");
         write("pack/data/minecraft/tags/function/load.json",
                 "{\"values\":[\"demo:score_load\"]}\n");
@@ -368,8 +370,11 @@ class DataPackRunUiTest {
             assertTrue(server.chatExecutedCommands.stream()
                             .allMatch("scoreboard players list Alice"::equals),
                     "不应查询其他持有者：" + server.chatExecutedCommands);
-            assertTrue(server.executedCommands.isEmpty(),
-                    "显式持有者读取不应触发服务端实体列表查询：" + server.executedCommands);
+            assertTrue(server.executedCommands.stream()
+                            .allMatch("execute as @e run data get entity @s"::equals),
+                    "每 tick 只应在 tick 开始时查询一次实体列表：" + server.executedCommands);
+            assertTrue(server.executedCommands.size() >= 2,
+                    "两个 tick 各应刷新一次实体列表：" + server.executedCommands);
             assertEquals(Integer.valueOf(10),
                     session.gameContextSnapshot().scoreboard().get("Alice", "points"),
                     "本次命令读取的 points 应更新为服务端值");

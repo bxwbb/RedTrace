@@ -70,4 +70,11 @@ public interface ServerCommandMirror {
      */
     default void syncAtCommandBoundary(MinecraftContext context) throws IOException {
     }
+
+    /**
+     * 持续数据包运行的每个 tick 开始前调用。支持按 tick 缓存的实现可以在这里刷新一次实体列表，
+     * 并清空计分项缓存；本 tick 内后续的计分板读取再按需刷新。默认不执行任何操作。
+     */
+    default void beginTick(MinecraftContext context) throws IOException {
+    }
 }

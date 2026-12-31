@@ -60,7 +60,6 @@ public final class FunctionSimulator {
     private static final Pattern MACRO_PLACEHOLDER = Pattern.compile("\\$\\(([A-Za-z0-9_]+)\\)");
     private static final String ENTITY_DATA_MARKER = " has the following entity data: ";
     private static final String SERVER_ENTITY_NOT_FOUND = "no entity was found";
-    private static final String SERVER_NO_TAGS_ELEMENTS = "found no elements matching tags";
     private static final Pattern OBJECTIVE_NAME_PATTERN = Pattern.compile("[-+._A-Za-z0-9]+");
     private static final int MACRO_PARSE_CACHE_LIMIT = 512;
     private static final Pattern STATS_CRITERIA_PATTERN = Pattern.compile(
@@ -221,6 +220,19 @@ public final class FunctionSimulator {
         return CommandResult.voidResult();
     }
 
+    /**
+     * 持续运行每个 tick 开始前调用：由服务端镜像刷新一次实体，并清空本 tick 的计分项缓存。
+     * 本 tick 内第一次读取某个计分项时再按需更新，之后的读取直接使用本地缓存。
+     */
+    public void beginServerTick() {
+        try {
+            serverCommandMirror.beginTick(context);
+        } catch (IOException exception) {
+            throw new CommandExecutionException(EditorLocalization.t(
+                    "Failed to sync game state from Minecraft server: %s", messageOf(exception)));
+        }
+    }
+
     private void initializeDatapackContext() {
         try {
             context.dimensions(DimensionDefinitions.withDatapack(repository.packRoot(), context.dimensions()));
@@ -248,6 +260,11 @@ public final class FunctionSimulator {
 
     public Path getPackRoot() {
         return repository.packRoot();
+    }
+
+    /** 按主函数路径推断数据包根目录，供服务端复制非函数数据包内容使用。 */
+    public static Path inferPackRoot(Path mainFile) {
+        return FunctionRepository.inferPackRoot(Objects.requireNonNull(mainFile, "mainFile"));
     }
 
     /** 本次执行中最近一次调用的宏函数参数快照，按函数文件路径索引。 */
@@ -746,25 +763,6 @@ public final class FunctionSimulator {
     }
 
     private CommandResult executeCommand(McFunctionParser.CommandContext command, CommandCall call) {
-        if (command.com_tag() != null) {
-            String raw = command.com_tag().MESSAGE() == null
-                    ? "" : command.com_tag().MESSAGE().getText().stripLeading();
-            TagOperation operation = splitTagOperation(raw);
-            if ("remove".equals(operation.action())) {
-                String tagName = tagName(operation);
-                String serverCommand = originalCommandText(call.command(), command);
-                try {
-                    Optional<List<String>> serverOutput = serverCommandMirror.execute(
-                            mirroredServerCommand(serverCommand));
-                    if (serverOutput.isPresent()) {
-                        return executeServerTagRemove(operation, tagName, call);
-                    }
-                } catch (IOException exception) {
-                    return CommandResult.failure(EditorLocalization.t(
-                            "Failed to sync command to Minecraft server: %s", messageOf(exception)));
-                }
-            }
-        }
         if (command.com_scoreboard() != null) {
             String objectiveName = scoreboardObjectiveRemoveName(command.com_scoreboard());
             if (objectiveName != null) {
@@ -2343,71 +2341,6 @@ public final class FunctionSimulator {
         return rest;
     }
 
-    /**
-     * 调试服务端模式下的 tag remove：完整命令已经先发送到服务端。此处按本地执行来源选择目标，
-     * 再逐个用 UUID 回读服务端的 Tags，并以服务端结果覆盖上下文；UUID 已不存在时删除该实体。
-     * 后续命令适配器也应复用这种“查不到实体就从上下文移除”的处理约定。
-     */
-    private CommandResult executeServerTagRemove(TagOperation operation, String tagName, CommandCall call)
-            throws IOException {
-        List<TargetSelector.Target> targets = requireTargets(operation.targets(), call);
-        int changed = 0;
-        List<UUID> uuids = new ArrayList<>(targets.size());
-        for (TargetSelector.Target target : targets) {
-            if (containsTag(target.entity(), tagName)) {
-                changed++;
-            }
-            UUID uuid = entityUuid(target.entity());
-            if (uuid == null) {
-                throw new CommandExecutionException("实体缺少 UUID，无法从服务端回读 Tags");
-            }
-            uuids.add(uuid);
-        }
-        List<Integer> missingIndices = new ArrayList<>();
-        for (int i = 0; i < targets.size(); i++) {
-            TargetSelector.Target target = targets.get(i);
-            UUID uuid = uuids.get(i);
-            List<String> feedback = serverCommandMirror.execute("data get entity " + uuid + " Tags")
-                    .orElseThrow(() -> new IOException("Minecraft server command execution is unavailable"));
-            TagQueryResult result = parseTagQueryFeedback(feedback);
-            if (result.entityMissing()) {
-                missingIndices.add(target.index());
-            } else if (result.tags() != null) {
-                if (result.tags().isEmpty()) {
-                    target.entity().remove("Tags");
-                } else {
-                    target.entity().put("Tags", result.tags().copy());
-                }
-            } else {
-                throw new CommandExecutionException(result.error());
-            }
-        }
-        if (!missingIndices.isEmpty()) {
-            Set<Integer> missing = new LinkedHashSet<>(missingIndices);
-            List<NbtCompound> remaining = new ArrayList<>();
-            List<NbtCompound> current = context.entityData();
-            for (int i = 0; i < current.size(); i++) {
-                if (!missing.contains(i)) {
-                    remaining.add(current.get(i));
-                }
-            }
-            context.entities(remaining);
-        }
-        return changed > 0 ? CommandResult.success(changed) : CommandResult.failed();
-    }
-
-    private static boolean containsTag(NbtCompound entity, String tagName) {
-        if (!(entity.get("Tags") instanceof NbtList tags)) {
-            return false;
-        }
-        for (int i = 0; i < tags.size(); i++) {
-            if (tags.get(i) instanceof NbtString value && value.value().equals(tagName)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static UUID entityUuid(NbtCompound entity) {
         if (entity.get("UUID") instanceof NbtArray array && array.size() == 4
                 && array.get(0) instanceof NbtScalar u0 && array.get(1) instanceof NbtScalar u1
@@ -2417,46 +2350,6 @@ public final class FunctionSimulator {
             return new UUID(most, least);
         }
         return null;
-    }
-
-    private record TagQueryResult(boolean entityMissing, NbtList tags, String error) {
-    }
-
-    private static TagQueryResult parseTagQueryFeedback(List<String> feedback) {
-        for (String line : feedback) {
-            if (line.toLowerCase(java.util.Locale.ROOT).contains(SERVER_ENTITY_NOT_FOUND)) {
-                return new TagQueryResult(true, null, null);
-            }
-        }
-        for (String line : feedback) {
-            if (line.toLowerCase(java.util.Locale.ROOT).contains(SERVER_NO_TAGS_ELEMENTS)) {
-                return new TagQueryResult(false, new NbtList(), null);
-            }
-        }
-        for (String line : feedback) {
-            int marker = line.indexOf(ENTITY_DATA_MARKER);
-            if (marker < 0) {
-                continue;
-            }
-            String snbt = line.substring(marker + ENTITY_DATA_MARKER.length()).strip();
-            NbtTag parsed;
-            try {
-                parsed = SnbtParser.parse(snbt);
-            } catch (RuntimeException exception) {
-                return new TagQueryResult(false, null,
-                        "无法解析服务端返回的实体 Tags：" + messageOf(exception));
-            }
-            if (!(parsed instanceof NbtList list)) {
-                return new TagQueryResult(false, null, "服务端返回的实体 Tags 不是字符串列表：" + snbt);
-            }
-            for (int i = 0; i < list.size(); i++) {
-                if (!(list.get(i) instanceof NbtString)) {
-                    return new TagQueryResult(false, null, "服务端返回的实体 Tags 含非字符串项：" + snbt);
-                }
-            }
-            return new TagQueryResult(false, list, null);
-        }
-        return new TagQueryResult(false, null, "无法读取服务端实体 Tags：没有可识别的反馈");
     }
 
     private static List<String> tagStrings(NbtCompound entity) {

@@ -64,6 +64,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     /** 最近一条 System chat 文本反馈的时刻，即使当时没有 execute 在收集输出。 */
     private long lastChatOutputNanos;
     private Path serverDirectory;
+    private volatile Path dataPackRoot;
     private volatile MinecraftServerStatus status = MinecraftServerStatus.STOPPED;
     private volatile boolean stopRequested;
     private boolean ready;
@@ -152,6 +153,10 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                 MinecraftServerFiles.deleteGeneratedFiles(directory);
             }
             MinecraftServerFiles.writeServerProperties(applicationDir, settings);
+            if (dataPackRoot != null && MinecraftServerFiles.isDataPack(dataPackRoot)) {
+                MinecraftServerFiles.copyDataPackWithoutFunctions(dataPackRoot,
+                        MinecraftServerFiles.dataPackTargetDirectory(directory, dataPackRoot));
+            }
             recentOutput.clear();
             stopRequested = false;
             ready = false;
@@ -199,6 +204,13 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     @Override
     public void setOutputListener(Consumer<String> listener) {
         outputListener = listener == null ? ignored -> { } : listener;
+    }
+
+    @Override
+    public void setDataPackRoot(Path packRoot) {
+        synchronized (lock) {
+            dataPackRoot = packRoot == null ? null : packRoot.toAbsolutePath().normalize();
+        }
     }
 
     private static String resolveJava(String configuredJava) throws IOException {

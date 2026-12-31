@@ -2,9 +2,13 @@ package io.github.bxwbb.server;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -21,6 +25,96 @@ public final class MinecraftServerFiles {
             SERVER_JAR, SERVER_CHECKSUM, EULA_FILE, SERVER_PROPERTIES);
 
     private MinecraftServerFiles() {
+    }
+
+    /** 传入的数据包根目录是否为真实数据包（包含 data 目录或 pack.mcmeta）。 */
+    public static boolean isDataPack(Path packRoot) {
+        if (packRoot == null) {
+            return false;
+        }
+        Path root = dataPackSourceRoot(packRoot);
+        return Files.isDirectory(root.resolve("data")) || Files.isRegularFile(root.resolve("pack.mcmeta"));
+    }
+
+    /**
+     * 数据包根目录；允许传入 data 目录本身（此时取父目录作为数据包根）。
+     */
+    public static Path dataPackSourceRoot(Path packRoot) {
+        Path root = packRoot.toAbsolutePath().normalize();
+        if (Files.isRegularFile(root.resolve("pack.mcmeta")) || Files.isDirectory(root.resolve("data"))) {
+            return root;
+        }
+        Path name = root.getFileName();
+        if (name != null && name.toString().equals("data") && root.getParent() != null) {
+            return root.getParent();
+        }
+        return root;
+    }
+
+    /** 目标世界的数据包目录；使用 redtrace- 前缀避免覆盖手动服务端已有的数据包。 */
+    public static Path dataPackTargetDirectory(Path serverDirectory, Path packRoot) {
+        Path source = dataPackSourceRoot(packRoot);
+        Path name = source.getFileName();
+        String directoryName = name == null ? "pack" : name.toString();
+        directoryName = directoryName.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (directoryName.isBlank()) {
+            directoryName = "pack";
+        }
+        return serverDirectory.resolve("world").resolve("datapacks").resolve("redtrace-" + directoryName);
+    }
+
+    /**
+     * 把数据包中除函数和函数标签以外的内容复制到服务端世界目录。函数由 RedTrace 在本地调度，
+     * 服务端只需要附魔、维度、谓词、物品修饰器、配方和普通标签等资源。
+     */
+    public static void copyDataPackWithoutFunctions(Path packRoot, Path targetDirectory) throws IOException {
+        Path source = dataPackSourceRoot(packRoot);
+        if (!Files.isDirectory(source)) {
+            throw new IOException("Data pack directory not found: " + source);
+        }
+        Path target = targetDirectory.toAbsolutePath().normalize();
+        deleteTree(target);
+        Files.createDirectories(target);
+        Files.walkFileTree(source, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                if (!dir.equals(source) && isFunctionDirectory(dir)) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                Path relative = source.relativize(dir);
+                if (!relative.toString().isEmpty()) {
+                    Files.createDirectories(target.resolve(relative));
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Path destination = target.resolve(source.relativize(file));
+                if (destination.getParent() != null) {
+                    Files.createDirectories(destination.getParent());
+                }
+                Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private static boolean isFunctionDirectory(Path directory) {
+        Path name = directory.getFileName();
+        return name != null
+                && (name.toString().equals("function") || name.toString().equals("functions"));
+    }
+
+    private static void deleteTree(Path target) throws IOException {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(target)) {
+            for (Path entry : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(entry);
+            }
+        }
     }
 
     /**
