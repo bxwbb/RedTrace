@@ -1,4 +1,4 @@
-# RedTrace 交互式教程 · 第 2 课：execute 条件与结果存储
+# RedTrace 交互式教程 · 第 4 课：execute 条件与结果存储
 #
 # execute 会从左到右检查条件；条件不成立时，run 后面的命令不会执行。
 # 按 C-c C-r 运行，观察哪些 say 会出现。

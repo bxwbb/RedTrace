@@ -253,11 +253,13 @@ The main editor currently has no undo/redo, incremental search or configurable w
 
 ### Interactive tutorial (start menu / `M-x tutorial`)
 
-- The start menu has an `Interactive tutorial...` button that opens the lesson list. The menu shows which of the four lessons are complete and the overall progress; each lesson is an editable, runnable `.mcfunction` example:
-  1. Lesson 1: run your first commands (`C-c C-r`, `*RedTrace Output*`, `C-x o`);
-  2. Lesson 2: `execute` conditions and storing results;
-  3. Lesson 3: function calls, function links and macro arguments;
-  4. Lesson 4: breakpoints and step debugging.
+- The start menu has an `Interactive tutorial...` button that opens the lesson list. The menu shows which of the six lessons are complete and the overall progress; each lesson is an editable, runnable `.mcfunction` example:
+  1. Lesson 1: editor basics - cursor movement, typing/deleting, saving and cancelling, for readers who have never used Emacs;
+  2. Lesson 2: splitting/switching windows, `C-x`/`C-c` prefix keys, `C-x C-f`, Dired and the `M-x` command prompt;
+  3. Lesson 3: run your first commands (`C-c C-r`, `*RedTrace Output*`, `C-x o`);
+  4. Lesson 4: `execute` conditions and storing results;
+  5. Lesson 5: function calls, function links and macro arguments;
+  6. Lesson 6: breakpoints and step debugging.
 - The first time a lesson is opened, RedTrace copies its built-in example from the JAR to `tutorial/<language>/` in the application directory (multi-file lessons keep the `data/.../function/` layout). Reopening a lesson never overwrites your edits. Completion progress is stored in `tutorial/progress` and is kept when the interface language changes.
 - Selecting a lesson opens its entry function. A normal `C-c C-r` run or a debug run records completion, shows `[done]` in the lesson list and updates “%d of %d lessons completed”. `Reset tutorial examples` opens a confirmation page; confirming overwrites the current language's lesson files and clears progress.
 - In a tutorial file, press `C-c C-t`, `C-c t` or run `M-x tutorial` to return to the lesson list; unsaved changes or an active debug session block the shortcut with a message so content is not lost. The examples use `data storage`, so they can be rerun without relying on pre-existing scoreboard objectives.
@@ -1059,7 +1061,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
-- Added the interactive RedTrace tutorial: the start menu now has an `Interactive tutorial...` button with four editable, runnable lessons (running commands, `execute` conditions, functions and macros, breakpoint debugging). Lesson files are generated from built-in resources into `tutorial/<language>/` for the current language, with user-edit preservation, completion progress (`tutorial/progress`), `[done]` markers, a reset confirmation page, and `C-c C-t`/`C-c t`/`M-x tutorial` to return to the lesson list. Added regression tests for the tutorial menu, runnable examples, edit preservation and reset.
+- Added the interactive RedTrace tutorial: the start menu now has an `Interactive tutorial...` button with six editable, runnable lessons. The first two teach editor basics for readers who have never used Emacs (moving, typing and saving; windows, prefix keys, `C-x C-f`, Dired and `M-x`); the remaining four cover running commands, `execute` conditions, functions and macros, and breakpoint debugging. Lesson files are generated from built-in resources into `tutorial/<language>/` for the current language, with user-edit preservation, completion progress (`tutorial/progress`), `[done]` markers, a reset confirmation page, and `C-c C-t`/`C-c t`/`M-x tutorial` to return to the lesson list. Added regression tests for the tutorial menu, runnable examples, edit preservation and reset.
 - Removed the `M-x run` continuous data pack runner (including `C-c a` auto-scroll and the `toggle-datapack-output-auto-scroll` command), and reverted the server command completion-marker protocol, per-tick synchronization cache and asynchronous `tag remove` mirroring introduced for it: debugging and one-shot `C-c C-r` again synchronize from the server before each command that needs it, and `tag remove` again sends the complete command and reads `Tags` back by UUID. Server startup still copies data pack resources.
 - Function recognition is now always strict as a whole: if a function file (the main function, a called function or a macro-expanded function) contains any unparsable command line, including a command RedTrace does not support yet, the function is not recognized and none of its lines execute; the error is reported in `*RedTrace Output*`. A bad called function fails only the calling line, and invalid entry-tag target functions are reported and skipped while the rest of the tag and later ticks continue. Both `M-x run` and debug runs follow this rule. The old “Skip unparsable lines” setting was removed, and a legacy `skip_unparsable_lines` value in `RedTrace.ini` is ignored. Added regression tests for called functions, entry tags, debug runs and continuous runs skipping bad functions.
 - Added auto-scroll to the `M-x run` data pack output window (enabled by default): each refresh moves the view to the newest output. Added the `C-c a` shortcut and the `M-x toggle-datapack-output-auto-scroll` command to toggle it; when disabled, the manually viewed position is preserved. Added output-scroll and shortcut regression tests.

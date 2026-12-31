@@ -1,4 +1,4 @@
-# RedTrace interactive tutorial - Lesson 3: Functions and macros
+# RedTrace interactive tutorial - Lesson 5: Functions and macros
 #
 # Press C-c C-r to run this entry function. It calls two other functions.
 # Put the cursor on a function name in a function line and press C-c g to open it.

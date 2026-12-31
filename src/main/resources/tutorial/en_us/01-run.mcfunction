@@ -1,4 +1,4 @@
-# RedTrace interactive tutorial - Lesson 1: Run your first commands
+# RedTrace interactive tutorial - Lesson 3: Run your first commands
 #
 # Press C-c C-r to run this file. *RedTrace Output* opens on the right.
 # Press C-x o to switch to the output window; press it again to come back.

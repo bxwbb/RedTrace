@@ -35,10 +35,20 @@ class TutorialUiTest {
         session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
     }
 
-    private static void down(EmacsSession session, int count) {
-        for (int i = 0; i < count; i++) {
+    private static void choose(EmacsSession session, String id) {
+        ChoiceMenu menu = session.buffer().menu();
+        int target = -1;
+        for (int i = 0; i < menu.items().size(); i++) {
+            if (menu.items().get(i).id().equals(id)) {
+                target = i;
+                break;
+            }
+        }
+        assertTrue(target >= 0, "menu item missing: " + id);
+        while (menu.selectedIndex() != target) {
             session.handleKey(KeyEvent.special(KeyEvent.Kind.DOWN));
         }
+        enter(session);
     }
 
     @Test
@@ -49,33 +59,33 @@ class TutorialUiTest {
             EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.MAIN));
             session.resize(30, 100);
 
-            down(session, 2);
-            assertEquals("tutorial", session.buffer().menu().selected().id());
-            enter(session);
+            choose(session, "tutorial");
             ChoiceMenu menu = session.buffer().menu();
             assertEquals(StartMenus.TUTORIAL, menu.id());
             assertEquals(List.of(
-                            "tutorial:run", "tutorial:execute", "tutorial:functions",
+                            "tutorial:basics-edit", "tutorial:basics-windows", "tutorial:run",
+                            "tutorial:execute", "tutorial:functions",
                             "tutorial:debug", "tutorial-reset", "back"),
                     menu.items().stream().map(ChoiceMenu.Item::id).toList());
-            assertEquals("0 of 4 lessons completed", menu.subtitle());
+            assertEquals("0 of 6 lessons completed", menu.subtitle());
 
-            enter(session);
+            choose(session, "tutorial:basics-edit");
             assertTrue(session.buffer().isMcFunction());
             Path lesson = session.buffer().path().orElseThrow();
             assertTrue(lesson.startsWith(tempDir.resolve("tutorial").resolve("en_us")), lesson.toString());
-            assertEquals("01-run.mcfunction", lesson.getFileName().toString());
+            assertEquals("00-basics-edit.mcfunction", lesson.getFileName().toString());
             assertTrue(session.buffer().line(0).contains("Lesson 1"));
-            assertTrue(Files.readString(lesson, StandardCharsets.UTF_8).contains("say Hello from RedTrace!"));
+            assertTrue(Files.readString(lesson, StandardCharsets.UTF_8)
+                    .contains("say Lesson 1 complete - editor basics"));
 
             press(session, 'c', 'r');
             assertTrue(session.message().contains("Tutorial lesson completed"), session.message());
             assertTrue(Files.readString(tempDir.resolve("tutorial/progress"), StandardCharsets.UTF_8)
-                    .contains("run"));
+                    .contains("basics-edit"));
 
             press(session, 'c', 't');
             assertEquals(StartMenus.TUTORIAL, session.buffer().menu().id());
-            assertEquals("1 of 4 lessons completed", session.buffer().menu().subtitle());
+            assertEquals("1 of 6 lessons completed", session.buffer().menu().subtitle());
             assertTrue(session.buffer().menu().items().getFirst().label().endsWith("[done]"));
         } finally {
             EditorLocalization.restore(previous);
@@ -100,7 +110,8 @@ class TutorialUiTest {
             Path functions = tempDir.resolve(
                     "tutorial/en_us/03-functions/data/rt_tutorial/function/greet_macro.mcfunction");
             assertTrue(Files.readString(functions, StandardCharsets.UTF_8).contains("$(name)"));
-            assertEquals(Set.of("run", "execute", "functions", "debug"), TutorialRepository.completed());
+            assertEquals(Set.of("basics-edit", "basics-windows", "run", "execute",
+                    "functions", "debug"), TutorialRepository.completed());
         } finally {
             EditorLocalization.restore(previous);
         }
@@ -116,21 +127,19 @@ class TutorialUiTest {
 
             EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
             session.resize(30, 100);
-            enter(session);
+            choose(session, "tutorial:run");
             assertTrue(session.buffer().line(0).equals("# my custom edit"),
                     "重新打开教程不应覆盖用户修改");
 
             press(session, 'c', 't');
-            down(session, 4);
-            assertEquals("tutorial-reset", session.buffer().menu().selected().id());
-            enter(session);
+            choose(session, "tutorial-reset");
             assertEquals(StartMenus.TUTORIAL_RESET, session.buffer().menu().id());
             assertTrue(TutorialRepository.markCompleted("run"));
             enter(session);
 
             assertEquals(StartMenus.TUTORIAL, session.buffer().menu().id());
             assertEquals("Tutorial examples were reset", session.message());
-            assertEquals("0 of 4 lessons completed", session.buffer().menu().subtitle());
+            assertEquals("0 of 6 lessons completed", session.buffer().menu().subtitle());
             assertTrue(TutorialRepository.completed().isEmpty());
             assertTrue(Files.readString(lesson, StandardCharsets.UTF_8)
                     .contains("say Hello from RedTrace!"));

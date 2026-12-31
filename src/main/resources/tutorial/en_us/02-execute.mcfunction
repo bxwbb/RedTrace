@@ -1,4 +1,4 @@
-# RedTrace interactive tutorial - Lesson 2: execute conditions and storing results
+# RedTrace interactive tutorial - Lesson 4: execute conditions and storing results
 #
 # execute checks conditions from left to right; when a condition is false,
 # the command after "run" is skipped.

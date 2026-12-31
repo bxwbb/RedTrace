@@ -1,4 +1,4 @@
-# RedTrace interactive tutorial - Lesson 4: Breakpoints and debugging
+# RedTrace interactive tutorial - Lesson 6: Breakpoints and debugging
 #
 # 1. Move the cursor to the say line below and press C-x space to set a
 #    breakpoint (a marker appears in the gutter).
