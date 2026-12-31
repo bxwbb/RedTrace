@@ -91,7 +91,7 @@ class DebugModeUiTest {
         assertTrue(echo.startsWith("C-c-"), echo);
         assertTrue(prefix.plainLine(22).startsWith("-- NORMAL --"), prefix.plainLine(22));
         assertTrue(echo.contains("C-r Run"), echo);
-        assertTrue(echo.contains("s Next"), echo);
+        assertTrue(echo.contains("s Save"), echo);
         assertTrue(echo.contains("i Into"), echo);
         assertTrue(echo.contains("n Continue"), echo);
         assertFalse(echo.contains("C-s"), echo);
@@ -108,7 +108,7 @@ class DebugModeUiTest {
             assertFalse(session.isDebugMode());
         }
         press(session, 'c', 's');
-        assertEquals("No active debug session", session.message());
+        assertEquals("(No changes need to be saved)", session.message());
         press(session, 'c', 'n');
         assertEquals("No active debug session", session.message());
         assertFalse(session.isDebugMode());
@@ -120,7 +120,7 @@ class DebugModeUiTest {
         }
         press(session, 'c');
         type(session, "s");
-        assertEquals("No active debug session", session.message());
+        assertEquals("(No changes need to be saved)", session.message());
         press(session, 'c');
         type(session, "n");
         assertEquals("No active debug session", session.message());

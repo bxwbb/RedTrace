@@ -239,7 +239,7 @@ class SimulationOutputUiTest {
         String echo = screen.plainLine(23).stripTrailing();
         assertTrue(echo.startsWith("C-c-"), echo);
         assertTrue(echo.contains("C-r Run"), echo);
-        assertTrue(echo.contains("s Next"), echo);
+        assertTrue(echo.contains("s Save"), echo);
         assertTrue(echo.contains("i Into"), echo);
         assertTrue(echo.contains("n Continue"), echo);
         assertFalse(echo.contains("C-s"), echo);

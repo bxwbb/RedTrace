@@ -778,7 +778,7 @@ public final class EmacsSession {
                         clearMark();
                         message = EditorLocalization.t("Quit");
                     }
-                    case 's' -> message = "C-s is undefined; save with C-x C-s";
+                    case 's' -> message = "C-s is undefined; save with C-c s (or C-x C-s)";
                     default -> message = key.describe() + " is undefined";
                 }
             }
@@ -964,7 +964,7 @@ public final class EmacsSession {
             return;
         }
         if (selected.buffer.isModified()) {
-            message = EditorLocalization.t("Unsaved changes; save with C-x C-s or C-x C-w first");
+            message = EditorLocalization.t("Unsaved changes; save with C-c s or C-x C-w first");
             return;
         }
         endTutorialFlow();
@@ -1276,7 +1276,7 @@ public final class EmacsSession {
                     tutorialStep("Tutorial step: press C-n or Down to move the cursor down one line; Enter inserts a new line and does not count",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.downMoveCount() > before.downMoveCount()),
-                    tutorialStep("Tutorial step: start a new line, type a comment beginning with #, then save with C-x C-s",
+                    tutorialStep("Tutorial step: start a new line, type a comment beginning with #, then save with C-c s",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.commentLineCount() > before.commentLineCount()
                                     && now.saveCount() > before.saveCount()),
@@ -3854,7 +3854,13 @@ public final class EmacsSession {
                 runSimulationCommand();
             }
         } else if (key.isCtrl('s') || isPlainCharacter(key, 's')) {
-            debugStepNextCommand();
+            // Windows 的 cmd/终端经常把 Ctrl-S 当成 XOFF 吞掉；普通模式下 C-c s 直接保存，
+            // 调试模式下仍保持原来的 step over 语义。
+            if (debugMode) {
+                debugStepNextCommand();
+            } else {
+                saveCurrentBuffer();
+            }
         } else if (key.isCtrl('i') || isPlainCharacter(key, 'i') || isPlainCharacter(key, '\t')) {
             debugStepIntoCommand();
         } else if (key.isCtrl('n') || isPlainCharacter(key, 'n')) {
@@ -6484,7 +6490,7 @@ public final class EmacsSession {
         }
         if (selected.buffer.isModified()) {
             // 只替换选中窗口的缓冲区视图；先防止丢掉这个窗口里未保存的修改。
-            message = EditorLocalization.t("Unsaved changes; save with C-x C-s or C-x C-w first");
+            message = EditorLocalization.t("Unsaved changes; save with C-c s or C-x C-w first");
             return false;
         }
         try {

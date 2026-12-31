@@ -2332,7 +2332,7 @@ class DebugRunUiTest {
         ctrlXSpace(normal);
         assertFalse(normal.isDebugMode());
         press(normal, 'c', 's');
-        assertEquals("No active debug session", normal.message());
+        assertEquals("(No changes need to be saved)", normal.message());
         press(normal, 'c', 'n');
         assertEquals("No active debug session", normal.message());
         press(normal, 'c', 'r');

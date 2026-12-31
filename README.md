@@ -77,7 +77,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 | 按键 | 功能 |
 | --- | --- |
 | `C-x C-f` | 打开文件或目录（Find file），默认预填当前文件路径（scratch 为当前目录）；`Tab` 补全，`C-p`/`C-n` 翻阅会话内路径历史 |
-| `C-x C-s` / `C-x s` | 保存当前文件（`save-buffer`；单独 `C-s` 不是保存）。第二键 `s` 不带 Ctrl，供 Windows Terminal 使用 |
+| `C-x C-s` / `C-x s` | 保存当前文件（`save-buffer`；单独 `C-s` 不是保存）。第二键 `s` 不带 Ctrl，供 Windows Terminal 使用。普通模式下也可直接按 `C-c s` 保存 |
 | `C-x C-w` | 另存为（`write-file`），在 minibuffer 输入目标路径 |
 | `C-x C-c` | 退出；有未保存修改时在 minibuffer 询问 `yes` / `no` |
 | `C-x space` | 在 `.mcfunction` 文件中设置或清除当前行断点（先按 `C-x`，再按空格） |
@@ -99,7 +99,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 | `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
 | `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式在 Minecraft 服务端可用时异步走服务端路径（不可用时本地同步回退），调试模式下带断点异步暂停 |
 | `C-c C-t` / `C-c t` | 打开交互式教程目录；也可用 `M-x tutorial`。从教程文件返回时会拒绝未保存修改和活动调试会话 |
-| `C-c s` | 调试暂停时的下一步（step over）：执行下一行并在完成后暂停；下一行是函数调用时整段执行，不进入被调函数。第二键是小写 `s`，**不带 Ctrl** |
+| `C-c s` | 普通模式下保存当前文件（用于 cmd/Windows Terminal 中无法输入 `Ctrl+S` 的环境）；调试模式下是下一步（step over）：执行下一行并在完成后暂停，下一行是函数调用时整段执行。第二键是小写 `s`，**不带 Ctrl** |
 | `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
 | `C-c C-n` / `C-c n` | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
 | `C-c C-f` | 调试暂停时释放/重新锁定源文件光标：释放后方向键、`C-n`/`C-p` 等可自由移动文件光标并滚动视口，再次按下回到当前暂停行及其内联执行树 |
@@ -122,7 +122,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 - `M-` 表示先按 `Esc`，再按对应键（例如 `M-f` 是 `Esc` 后按 `f`）；方向键等由终端转义序列解码。
 - `M-x` 已接入可扩展的命令注册表，支持 `find-file`、`save-buffer`、`write-file`、`save-buffers-kill-terminal`、`goto-line`、`set-mark-command`、`kill-region`、`kill-ring-save`、`copy-region-as-kill`、`yank`、`mark-whole-buffer`、`recenter-top-bottom`、`beginning-of-buffer`、`end-of-buffer`、方向/行/单词/翻页移动、`split-window-below`、`split-window-right`、`other-window`、`delete-window`、`delete-other-windows`、`balance-windows`、窗口高度/宽度调整、`load-game-context`、`save-game-context`，以及 `redtrace-debug-mode`、`redtrace-exit-debug-mode`、`toggle-debug-mode`、`redtrace-run-current-function`、`tutorial`、`redtrace-step-over`、`redtrace-step-into`、`redtrace-continue`、`redtrace-toggle-breakpoint`、`mts`、`minecraft_test_server`。未定义命令会在 echo area 提示 `Undefined command: ...`。
 - 普通 `C-c` **不是退出键**，也不会再触发终端的 SIGINT 中断进程：查看器在进入 raw 模式时会关闭 `ISIG`（以及 `IXON` 流控），让 `C-c` 作为普通按键交给编辑器处理。现在 `C-c` 是命令前缀：`C-c C-r` 模拟运行、`C-c C-d` 进入调试模式、`C-c C-q` 退出调试模式；如果只按 `C-c` 会等待第二个键，可用 `C-g` 取消。退出程序请使用 `C-x C-c`。
-- 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Next  i Into  n Continue  C-d Debug  t Tutorial  C-q Exit  C-g Cancel`。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
+- 按下 `C-x` 或 `C-c` 前缀后，底部 echo area 会列出后续可用按键与功能，例如 `C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save` 和 `C-c-  C-r Run  s Save  i Into  n Continue  C-d Debug  t Tutorial  C-q Exit  C-g Cancel`（普通模式；调试模式下 `s` 显示为 `Next`）。其中保存和调试下一步的第二键小写 `s` **不带 Ctrl**：`C-x s` 保存、`C-c s` 下一步；`C-c i` 的第二键是不带 Ctrl 的小写 `i`，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 `C-c` 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 `Ctrl+S`，所以旧的 `C-c C-s` 组合在这类终端不可用；`C-c s` 是下一步的正式快捷键。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；`C-g` 仍可取消任意前缀。
 - `C-x C-f` 的 minibuffer 支持字符输入、`Backspace`、`Delete`、左右移动、`Home/End`、`C-a/C-e/C-b/C-f`；`Enter` 确认，`C-g`/`Esc` 取消。相对路径相对于进程当前工作目录，支持 `~` 展开。
 - Find file 支持 Emacs 风格的 `Tab` 补全：唯一匹配时直接补全；目录会自动在末尾补路径分隔符；多个匹配时先补全公共前缀。到达公共前缀尽头后，第一次 `Tab` 显示 `Complete, but not unique`，再按一次 `Tab` 在 echo area 分页列出候选，继续按 `Tab` 翻页。按候选前缀继续输入可缩小范围；已完成补全时按 `Enter` 打开文件。
 - Find file 每次打开会预填当前缓冲区的完整路径；`*scratch*` 等没有文件路径的缓冲区预填当前工作目录。该 minibuffer 内 `C-p` 向更旧的历史路径回溯、`C-n` 向较新的历史路径/本次原始草稿返回，行为类似 shell 命令历史；最多保留最近 100 条本次会话输入的路径，提交后即使打开失败也会记入历史。连续重复的路径不会进入历史（按绝对规范路径判重），`C-p`/`C-n` 也会跳过与当前草稿或当前显示项相同的相邻条目。
@@ -266,10 +266,10 @@ System.out.println(output.text());   // The game is frozen
 
 - 普通文本文件（包括 `.mcfunction`、`.txt` 等）和 `*scratch*` 都是可编辑缓冲区。输入可打印字符会插入到光标处，`Enter` 在当前光标位置拆行，`Backspace` / `Delete` / `C-d` 删除相邻字符并支持跨行合并；光标可以按前述 Emacs 按键自由移动。目录列表（Dired）和输出缓冲区保持只读。
 - mode line 最左端显示 Vim 风格模式徽标：普通文本为蓝底 `-- NORMAL --`、调试模式为绿底 `-- DEBUG --`、只读目录列表为淡紫底 `-- DIRED --`；这三个徽标文本走语言文件，中文分别显示 `-- 普通模式 --`、`-- 调试模式 --`、`-- 目录模式 --`，颜色不受翻译影响。mode line 最右端显示 `▣` 表示 Minecraft 服务器状态：灰色=未运行、黄色=启动中、绿色=运行；状态由调试服务器的进程生命周期实时更新，且窄窗口中也优先保留该指示灯。选中窗口徽标之后的 mode line 保持原来的反显白底，未选中窗口为暗灰色。`-:**-` 表示缓冲区自打开/上次保存后已修改，`-:---` 表示未修改；右侧 `[RW]` 表示可编辑，`[RO]` 用于只读缓冲区（目录列表、输出窗口等）。echo area 只显示消息或前缀提示。语法高亮会随编辑后的文本立即重新计算。
-- `C-x C-s` 保存当前缓冲区：有文件名时写回当前路径并清除已修改标记，echo area 显示 `Wrote <路径>`；未修改时显示 `(No changes need to be saved)`；`*scratch*` 没有文件名时会转入 `Write file: ` 提示。保存使用 UTF-8，尽量保留打开文件时的 BOM 以及换行风格（LF、CRLF 或 CR）并把内存中的行按原风格写回；保存失败（例如目标是目录或无写权限）时保留修改状态并显示 `Save failed: ...`。
+- 普通模式下按 `C-c s`、`C-x C-s` 或 `C-x s` 都可以保存当前缓冲区（调试模式下 `C-c s` 保持下一步语义）：有文件名时写回当前路径并清除已修改标记，echo area 显示 `Wrote <路径>`；未修改时显示 `(No changes need to be saved)`；`*scratch*` 没有文件名时会转入 `Write file: ` 提示。保存使用 UTF-8，尽量保留打开文件时的 BOM 以及换行风格（LF、CRLF 或 CR）并把内存中的行按原风格写回；保存失败（例如目标是目录或无写权限）时保留修改状态并显示 `Save failed: ...`。
 - `C-x C-w` 打开 `Write file: ` minibuffer，已有路径会预填为当前文件路径，和 `C-x C-f` 一样支持 `Tab` 补全。目标不存在时直接写入并把缓冲区绑定到新路径，原文件保持不变；目标已存在且不是当前路径时，会在 minibuffer 询问 `File exists; overwrite? (yes or no) `，只有输入 `yes`（或 `y`）才覆盖。另存为成功后，当前文件的断点会迁移到新路径。
-- 有未保存修改时，`C-x C-f` / `openFile` 打开其他文件会被拒绝并提示 `Unsaved changes; save with C-x C-s or C-x C-w first`，防止当前单缓冲区模型悄悄丢掉修改；`C-x C-c` 会询问 `Modified buffer; really quit? (yes or no) `，回答 `yes` / `y` 才退出。
-- 单独 `C-s` **不是保存**：按 Emacs 原版它是增量搜索的前缀，本实现暂未提供搜索，因此提示 `C-s is undefined; save with C-x C-s`。**Windows Terminal 的限制**：实测 Windows Terminal 1.25 会在终端层把 `Ctrl+S` 当作 XOFF 吞掉；即使 raw 模式里 `ISIG=false`、`IXON=false`，`Ctrl+S` 也不会作为字节进入 JLine，反而会暂停输出，`Ctrl+Q` 只恢复输出、不会补发这个按键。因此在 Windows Terminal 中保存必须使用不带 Ctrl 的 `C-x s`，或者使用不经过 `Ctrl+S` 的 `C-x C-w` 另存为。`C-c C-d`、`C-c C-q`、`C-x C-c`、`C-x C-w` 不经过 `Ctrl+S`。
+- 有未保存修改时，`C-x C-f` / `openFile` 打开其他文件会被拒绝并提示 `Unsaved changes; save with C-c s or C-x C-w first`，防止当前单缓冲区模型悄悄丢掉修改；`C-x C-c` 会询问 `Modified buffer; really quit? (yes or no) `，回答 `yes` / `y` 才退出。
+- 单独 `C-s` **不是保存**：按 Emacs 原版它是增量搜索的前缀，本实现暂未提供搜索，因此提示 `C-s is undefined; save with C-c s (or C-x C-s)`。**Windows Terminal/cmd 的限制**：实测 Windows Terminal 1.25 会在终端层把 `Ctrl+S` 当作 XOFF 吞掉；即使 raw 模式里 `ISIG=false`、`IXON=false`，`Ctrl+S` 也不会作为字节进入 JLine，反而会暂停输出，`Ctrl+Q` 只恢复输出、不会补发这个按键。因此在这些终端中保存应使用普通模式的 `C-c s`、不带 Ctrl 的 `C-x s`，或者使用不经过 `Ctrl+S` 的 `C-x C-w` 另存为。`C-c C-d`、`C-c C-q`、`C-x C-c`、`C-x C-w` 不经过 `Ctrl+S`。
 - echo area 还显示 `Opened ...`、`Wrote ...`、`Save failed: ...`、`(No changes need to be saved)`、`End of buffer` 等消息。在目录列表中按普通字符、`Backspace`、`Delete` 等只读键会提示 `Buffer is read-only`；在文本缓冲区它们执行正常的编辑/删除操作。
 - 整个终端最底行始终是全局 echo area；每个 Emacs 窗口有自己的 mode line，其最左端显示彩色模式徽标。各窗口长行独立水平滚动，制表符按 8 列展开，wide 字符按两列处理，控制字符（包括 ESC）会显示成 `^X` 形式而不会发给终端。目录列表也可以与普通文件并排/上下显示在不同窗口中。
 - 行号栏有诊断错误（解析错误、参数校验错误和运行期错误）的行号使用红色背景、白色加粗文字，即使该行不是当前行或光标未移动过去也可见；当前错误行也使用红色背景而不是普通的橙色当前行行号。
@@ -286,7 +286,7 @@ System.out.println(output.text());   // The game is frozen
 - 普通模式下的 `C-c C-r`：要求当前选中窗口是已保存的普通 `.mcfunction`。有未保存修改时拒绝并提示 `Save buffer before simulation (C-x s)`；`.txt`、`*scratch*`、Dired、输出缓冲区会提示 `Simulation is only supported in .mcfunction files`。
 - 模拟用 [FunctionSimulator](src/main/java/io/github/bxwbb/simulate/FunctionSimulator.java) 和 `SimulationOptions.defaults()` 执行一次当前文件（默认最多 100000 条命令），沿用当前游戏上下文，不重置 storage；数据包根目录和批处理 CLI 一样默认从文件路径推断。它不设置断点、不暂停等待输入，也不写回 `.mcfunction` 文件。
 - 服务端可用时（已注入服务端生命周期，或配置目录中已安装并校验 `server.jar`），普通模式 `C-c C-r` 会先异步启动 Minecraft 服务端，执行与会话调试相同的 `tick freeze`、gamerule 同步和实体快照加载，然后在后台用服务端镜像执行模拟：非 dummy 计分板按需同步、`tellraw` 先发送再输出格式化文本、`tag`/计分板目标删除等服务端优先命令都走同一路径。成功后显示普通格式的 `RedTrace simulation run` 报告，随后停止并清理服务端。服务端启动失败、启动前退出或模拟中抛出异常时，会停止服务端并回退到本地同步模拟，在 echo area 附加原因。
-- 普通模式 `C-c C-r` 不读取断点、不暂停、不高亮；`C-c s` / `C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西。启动服务端和后台模拟期间会拒绝再次运行、进入调试模式和文本编辑；完成后恢复。
+- 普通模式 `C-c C-r` 不读取断点、不暂停、不高亮；普通模式下 `C-c s` 是保存，`C-c i` / `C-c C-n` 没有活动调试会话时不会启动任何东西；调试模式下 `C-c s` 仍是下一步。启动服务端和后台模拟期间会拒绝再次运行、进入调试模式和文本编辑；完成后恢复。
 - 第一次运行会在源窗口右侧拆出结果窗口，但**选中窗口、光标和焦点仍留在源窗口**。结果窗口不是选中窗口，只是显示只读的 `*RedTrace Output*`；可用 `C-x o` 切过去滚动查看，再 `C-x o` 回来。
 - 重复运行会复用同一个结果窗口并刷新它的内容，不会继续多拆窗口；刷新会新建一个只读报告缓冲区并重置结果窗口的滚动位置。若结果窗口已被关闭（`C-x 0` / `C-x 1`）或已经被换成别的缓冲区，下一次运行会重新在源窗口右侧拆一个新结果窗口。右侧空间不足时提示 `Window is too small to open simulation output on the right`，不会运行也不会拆窗。
 - `*RedTrace Output*` 是不绑定文件的虚拟只读 `EditorBuffer`：没有路径、没有修改标记，mode line 显示 `[RO]`，不能编辑、保存或另存为（只提示 `Buffer is read-only`）；退出编辑器后不保留。可以像普通只读窗口一样用光标/翻页/滚动键阅读，也可以用 `C-x C-f` 替换该窗口的缓冲区。
@@ -1235,6 +1235,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 普通模式下 `C-c s` 现在保存当前文件（调试模式下仍保持 step over / 下一步），解决 cmd 和 Windows Terminal 中 `Ctrl+S` 被 XOFF 吞掉、无法按出 `C-x C-s` 的问题；`C-x C-s` / `C-x s` 继续可用。教程的保存步骤改为提示 `C-c s`，普通/调试前缀提示分别显示 `s Save` / `s Next`，未保存提示和 `C-s is undefined` 提示也优先引导到 `C-c s`。
 - 新增交互式 RedTrace 教程：初始菜单增加 `Interactive tutorial...` 按钮，提供六节“一步一个动作”的示例课。开头两节是面向非 Emacs 用户的编辑器基础（移动/输入/保存、窗口、前缀键、`C-x C-f`、Dired、`M-x`），之后四节为命令运行、`execute` 条件、函数与宏、断点调试。选中课程后在右侧打开只读 `*Tutorial*` 步骤面板，始终显示当前一步和界面说明（文件窗口/mode line/echo area 的位置与含义），不参与 `C-x o` 窗口循环；当前步骤对应区域会以亮底深字显示聚光灯高亮，mode line 和 echo area 等单行区域还会从教程面板拉出实心方块连接线，并以红色圆点指向目标。第 1 课开头依次高亮文件窗口、教程面板、mode line、echo area 并按 Enter 推进，后续步骤自动高亮文件窗口/输出窗口。完成对应操作后自动推进，全部步骤完成才标记该课；示例文件只保留命令，不再把说明写在文件注释里。移动光标步骤不再把 Enter 插入新行误判为向下移动。教程文件按当前语言从内置资源生成到 `tutorial/<语言>/`，支持用户修改、完成进度（`tutorial/progress`）、`[done]` 标记、重置确认页，以及 `C-c C-t`/`C-c t`/`M-x tutorial` 返回课程目录。新增逐键操作自动推进、无关操作不推进、侧边面板可见性、区域聚光灯与连接线、运行示例与重置回归测试。
 - 移除 `M-x run` 持续数据包运行功能（包括 `C-c a` 自动滚动和 `toggle-datapack-output-auto-scroll` 命令），并撤销为它引入的服务端命令完成标记、按 tick 同步缓存和 `tag remove` 异步镜像改动：调试与单次 `C-c C-r` 恢复为每条命令前按需向服务端同步，`tag remove` 恢复为执行完整命令后按 UUID 回读 `Tags`；保留自动启动服务端时的数据包资源复制。
 - 函数识别改为始终整体严格校验：只要函数文件（主函数、被调函数或宏展开后的函数）中含有无法解析的命令行，包括 RedTrace 尚未支持的命令，该函数就不会被识别，也不会执行其中任何一行；错误会在 `*RedTrace Output*` 中报告。被调用函数出错只让调用行失败，入口标签中的无效目标函数会被报错并跳过，同一标签的其他函数和后续 tick 继续执行。`M-x run` 与调试运行均采用这一规则；旧的“跳过无法解析的行”设置已移除，旧 `RedTrace.ini` 中的 `skip_unparsable_lines` 会被忽略。新增调用函数、入口标签、调试运行以及持续运行跳过坏函数的回归测试。

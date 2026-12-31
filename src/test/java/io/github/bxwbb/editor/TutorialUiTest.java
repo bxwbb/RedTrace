@@ -163,7 +163,7 @@ class TutorialUiTest {
             enter(session);
             type(session, "# hello");
             assertStep(session, "Step 6/9");
-            press(session, 'x', 's');
+            press(session, 'c', 's');
             assertStep(session, "Step 7/9");
 
             press(session, 'c', 'r');
