@@ -329,6 +329,7 @@ public final class EmacsSession {
     private EditorBuffer tutorialGuideBuffer;
     private long tutorialSaveCount;
     private long tutorialRunCount;
+    private long tutorialDownMoveCount;
     private long tutorialDebugStopCount;
     private long tutorialDebugFinishCount;
 
@@ -1124,6 +1125,7 @@ public final class EmacsSession {
                 commentLineCount(selected.buffer),
                 tutorialSaveCount,
                 tutorialRunCount,
+                tutorialDownMoveCount,
                 tutorialDebugStopCount,
                 tutorialDebugFinishCount,
                 debugMode,
@@ -1271,9 +1273,9 @@ public final class EmacsSession {
                             TutorialSpotlight.MODE_LINE),
                     tutorialInfoStep("Tutorial tour: this is the echo area. It shows status messages and command prompts. Press Enter to continue.",
                             TutorialSpotlight.ECHO_AREA),
-                    tutorialStep("Tutorial step: press C-n or Down to move the cursor down one line",
+                    tutorialStep("Tutorial step: press C-n or Down to move the cursor down one line; Enter inserts a new line and does not count",
                             TutorialSpotlight.FILE_WINDOW,
-                            (before, now) -> now.lineIndex() > before.lineIndex()),
+                            (before, now) -> now.downMoveCount() > before.downMoveCount()),
                     tutorialStep("Tutorial step: start a new line, type a comment beginning with #, then save with C-x C-s",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.commentLineCount() > before.commentLineCount()
@@ -1377,7 +1379,7 @@ public final class EmacsSession {
 
     private record TutorialFacts(int windowCount, EditorWindow selectedWindow, Path file,
                                  String bufferName, int lineIndex, int commentLineCount,
-                                 long saveCount, long runCount, long debugStopCount,
+                                 long saveCount, long runCount, long downMoveCount, long debugStopCount,
                                  long debugFinishCount, boolean debugMode, boolean debugActive,
                                  boolean paused, boolean breakpointAtCursor) {
     }
@@ -6867,6 +6869,9 @@ public final class EmacsSession {
         }
         selected.lineIndex = clamped;
         selected.charOffset = DisplayWidth.offsetAtVisualColumn(currentLine(), selected.goalColumn);
+        if (deltaLines == 1) {
+            tutorialDownMoveCount++;
+        }
         clearMessageAndEnsureVisible();
     }
 

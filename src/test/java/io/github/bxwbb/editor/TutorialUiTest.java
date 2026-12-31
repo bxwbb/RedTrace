@@ -62,20 +62,22 @@ class TutorialUiTest {
                                         EmacsSession.TutorialSpotlight target) {
         assertEquals(target, session.tutorialSpotlight());
         Screen screen = EmacsRenderer.render(session, 30, 100);
+        String spotlightBackground = "48;2;250;214;120";
         assertTrue(screen.lines().stream()
-                        .anyMatch(line -> line.contains(EmacsRenderer.TUTORIAL_SPOTLIGHT_STYLE)),
-                "当前区域应显示教程聚光灯");
+                        .anyMatch(line -> line.contains(spotlightBackground)),
+                "当前区域应显示教程聚光灯 target=" + target);
     }
 
-    private static boolean hasArrowBand(EmacsSession session, String label) {
+    private static boolean hasConnectorLine(EmacsSession session) {
         Screen screen = EmacsRenderer.render(session, 30, 100);
+        boolean line = false;
+        boolean endpoint = false;
         for (int row = 0; row < screen.lines().size(); row++) {
-            String line = screen.plainLine(row);
-            if (line.contains("▼") && line.contains(label)) {
-                return true;
-            }
+            String text = screen.plainLine(row);
+            line |= text.contains("█");
+            endpoint |= text.contains("●");
         }
-        return false;
+        return line && endpoint;
     }
 
     private static EditorBuffer tutorialPanel(EmacsSession session) {
@@ -135,15 +137,18 @@ class TutorialUiTest {
             enter(session);
             assertStep(session, "Step 3/9");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.MODE_LINE);
-            assertTrue(hasArrowBand(session, "mode line"), "mode line 上方应有大箭头指示");
+            assertTrue(hasConnectorLine(session), "mode line 应有从教程面板引出的连接线");
             enter(session);
             assertStep(session, "Step 4/9");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.ECHO_AREA);
-            assertTrue(hasArrowBand(session, "echo area"), "echo area 上方应有大箭头指示");
+            assertTrue(hasConnectorLine(session), "echo area 应有从教程面板引出的连接线");
             enter(session);
             assertStep(session, "Step 5/9");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
 
+            // 回车是插入新行，不是“向下移动光标”；不应完成移动步骤。
+            enter(session);
+            assertStep(session, "Step 5/9");
             press(session, 'n');
             assertStep(session, "Step 6/9");
 

@@ -95,9 +95,9 @@ public final class EmacsRenderer {
     /** 教程聚光灯：只覆盖目标区域；用亮底深字保证语法色和 mode line 的反色都能看清。 */
     static final String TUTORIAL_SPOTLIGHT_STYLE =
             "\u001b[1;48;2;250;214;120m\u001b[38;2;20;20;20m";
-    /** 细条区域的超重型指示：整行大箭头，黑色箭头配亮黄底。 */
-    static final String TUTORIAL_ARROW_STYLE =
-            "\u001b[1;48;2;255;196;0m\u001b[38;2;20;20;20m";
+    /** 从教程面板指向目标区域的实心连接线；亮洋红方块，故意做得非常醒目。 */
+    static final String TUTORIAL_CONNECTOR_STYLE = "\u001b[1;38;2;255;0;255m";
+    static final String TUTORIAL_CONNECTOR_ENDPOINT_STYLE = "\u001b[1;38;2;255;80;80m";
     private static final String REGION_RESET_BG = "\u001b[49m";
     private static final String MENU_TITLE_STYLE = "\u001b[1;38;2;137;180;250m";
     private static final String MENU_TEXT_STYLE = "\u001b[38;2;205;214;244m";
@@ -296,13 +296,24 @@ public final class EmacsRenderer {
         for (int row = startRow; row < endRow; row++) {
             lines.set(row, overlayTutorialRegion(lines.get(row), startColumn, endColumn));
         }
-        if (target == EmacsSession.TutorialSpotlight.MODE_LINE && startRow > 0) {
-            lines.set(startRow - 1, overlayTutorialArrowBand(
-                    lines.get(startRow - 1), startColumn, endColumn,
-                    EditorLocalization.t("mode line")));
-        } else if (target == EmacsSession.TutorialSpotlight.ECHO_AREA && rows >= 2) {
-            lines.set(rows - 2, overlayTutorialArrowBand(
-                    lines.get(rows - 2), 0, columns, EditorLocalization.t("echo area")));
+        if (target == EmacsSession.TutorialSpotlight.MODE_LINE
+                || target == EmacsSession.TutorialSpotlight.ECHO_AREA) {
+            WindowLayout.Placement source = placementFor(placements, session.tutorialSourceWindow());
+            int targetRow = target == EmacsSession.TutorialSpotlight.MODE_LINE ? startRow : rows - 1;
+            int targetColumn;
+            if (target == EmacsSession.TutorialSpotlight.MODE_LINE) {
+                targetColumn = startColumn + Math.max(0, endColumn - startColumn - 1) / 2;
+            } else if (source != null) {
+                targetColumn = source.column() + Math.max(0, source.columns() - 1) / 2;
+            } else {
+                targetColumn = Math.max(0, columns / 2);
+            }
+            WindowLayout.Placement guide = placementFor(placements, session.tutorialGuideWindow());
+            int anchorRow = guide != null
+                    ? guide.row() + Math.min(2, Math.max(0, guide.rows() - 2)) : 0;
+            int anchorColumn = guide != null
+                    ? Math.max(0, guide.column() - 1) : Math.max(0, columns - 1);
+            drawTutorialConnector(lines, anchorRow, anchorColumn, targetRow, targetColumn, rows, columns);
         }
     }
 
@@ -335,39 +346,35 @@ public final class EmacsRenderer {
         return overlayRow(ansi, start, overlay, end - start);
     }
 
-    /** 在细条区域上方画一整行大箭头，避免用户只看到一条不显眼的线。 */
-    private static String overlayTutorialArrowBand(String ansi, int startColumn, int endColumn,
-                                                   String label) {
-        int width = endColumn - startColumn;
-        if (width <= 0) {
-            return ansi;
+    /**
+     * 用实心方块从教程面板拉一条折线到目标：先在上方横向到目标列，再垂直向下，
+     * 最后在目标行的目标列放一个圆点。连接线故意覆盖沿途内容，因为它只是临时的教程指示层。
+     */
+    private static void drawTutorialConnector(List<String> lines, int anchorRow, int anchorColumn,
+                                              int targetRow, int targetColumn, int rows, int columns) {
+        if (lines.isEmpty() || columns <= 0) {
+            return;
         }
-        String band = tutorialArrowText(label, width);
-        return overlayRow(ansi, startColumn, TUTORIAL_ARROW_STYLE + band + RESET, width);
-    }
-
-    private static String tutorialArrowText(String label, int width) {
-        if (width <= 0) {
-            return "";
-        }
-        int arrowWidth = Math.max(1, DisplayWidth.widthOf("▼"));
-        String labelText = " " + label + " ";
-        int labelWidth = DisplayWidth.widthOf(labelText);
-        if (labelWidth + arrowWidth * 2 > width) {
-            return DisplayWidth.fitWidth("▼".repeat(width / arrowWidth + 1), width);
-        }
-        int spaceForArrows = width - labelWidth;
-        int leftCount = Math.max(0, (spaceForArrows / 2) / arrowWidth);
-        int rightCount = Math.max(0, (spaceForArrows - leftCount * arrowWidth) / arrowWidth);
-        String text = "▼".repeat(leftCount) + labelText + "▼".repeat(rightCount);
-        int used = DisplayWidth.widthOf(text);
-        if (used < width) {
-            int extra = (width - used) / arrowWidth;
-            if (extra > 0) {
-                text += "▼".repeat(extra);
+        int lastRow = lines.size() - 1;
+        anchorRow = Math.max(0, Math.min(lastRow, anchorRow));
+        targetRow = Math.max(0, Math.min(lastRow, targetRow));
+        anchorColumn = Math.max(0, Math.min(columns - 1, anchorColumn));
+        targetColumn = Math.max(0, Math.min(columns - 1, targetColumn));
+        int left = Math.min(anchorColumn, targetColumn);
+        int right = Math.max(anchorColumn, targetColumn);
+        String horizontal = "█".repeat(right - left + 1);
+        lines.set(anchorRow, overlayRow(lines.get(anchorRow), left,
+                TUTORIAL_CONNECTOR_STYLE + horizontal + RESET, right - left + 1));
+        int verticalWidth = Math.min(2, columns - targetColumn);
+        if (verticalWidth > 0 && targetRow > anchorRow) {
+            String vertical = "█".repeat(verticalWidth);
+            for (int row = anchorRow; row < targetRow; row++) {
+                lines.set(row, overlayRow(lines.get(row), targetColumn,
+                        TUTORIAL_CONNECTOR_STYLE + vertical + RESET, verticalWidth));
             }
         }
-        return DisplayWidth.fitWidth(text, width);
+        lines.set(targetRow, overlayRow(lines.get(targetRow), targetColumn,
+                TUTORIAL_CONNECTOR_ENDPOINT_STYLE + "●" + RESET, 1));
     }
 
     /**
