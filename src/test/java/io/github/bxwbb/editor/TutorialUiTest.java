@@ -10,7 +10,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,6 +34,10 @@ class TutorialUiTest {
         session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
     }
 
+    private static void type(EmacsSession session, String text) {
+        text.codePoints().forEach(codePoint -> session.handleKey(KeyEvent.character(codePoint)));
+    }
+
     private static void choose(EmacsSession session, String id) {
         ChoiceMenu menu = session.buffer().menu();
         int target = -1;
@@ -51,8 +54,12 @@ class TutorialUiTest {
         enter(session);
     }
 
+    private static void assertStep(EmacsSession session, String step) {
+        assertTrue(session.message().contains(step), session.message());
+    }
+
     @Test
-    void mainMenuButtonOpensTutorialAndRunningFirstLessonRecordsProgress() throws IOException {
+    void tutorialShowsOneStepAtATimeAndAdvancesAutomatically() throws IOException {
         EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
         try {
             initializeEnglish();
@@ -74,12 +81,35 @@ class TutorialUiTest {
             Path lesson = session.buffer().path().orElseThrow();
             assertTrue(lesson.startsWith(tempDir.resolve("tutorial").resolve("en_us")), lesson.toString());
             assertEquals("00-basics-edit.mcfunction", lesson.getFileName().toString());
-            assertTrue(session.buffer().line(0).contains("Lesson 1"));
-            assertTrue(Files.readString(lesson, StandardCharsets.UTF_8)
-                    .contains("say Lesson 1 complete - editor basics"));
+            assertTrue(session.buffer().line(0).contains("Lesson 1 practice file"));
+            assertStep(session, "Step 1/5");
+
+            press(session, 'n');
+            assertStep(session, "Step 2/5");
+
+            // 无关操作不应推进；之后移动光标会恢复底部步骤提示。
+            press(session, 'x');
+            type(session, "o");
+            assertFalse(session.message().contains("Step 3/5"), session.message());
+            press(session, 'p');
+            assertStep(session, "Step 2/5");
+
+            press(session, 'n');
+            enter(session);
+            type(session, "# hello");
+            assertStep(session, "Step 2/5");
+            press(session, 'x', 's');
+            assertStep(session, "Step 3/5");
 
             press(session, 'c', 'r');
-            assertTrue(session.message().contains("Tutorial lesson completed"), session.message());
+            assertStep(session, "Step 4/5");
+            press(session, 'x');
+            type(session, "o");
+            assertEquals("*RedTrace Output*", session.buffer().displayName());
+            assertStep(session, "Step 5/5");
+            press(session, 'x');
+            type(session, "o");
+            assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
             assertTrue(Files.readString(tempDir.resolve("tutorial/progress"), StandardCharsets.UTF_8)
                     .contains("basics-edit"));
 
@@ -93,7 +123,7 @@ class TutorialUiTest {
     }
 
     @Test
-    void allLessonExamplesAreGeneratedAsRunnableFunctions() throws IOException {
+    void lessonExamplesAreGeneratedAndRunnableWithoutCountingAsCompleted() throws IOException {
         EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
         try {
             initializeEnglish();
@@ -103,15 +133,99 @@ class TutorialUiTest {
                 Path file = TutorialRepository.entryFile(lesson.id());
                 assertTrue(session.openFile(file.toString()), lesson.id());
                 press(session, 'c', 'r');
-                String message = session.message();
-                assertTrue(message.contains("Tutorial lesson completed"), lesson.id() + ": " + message);
-                assertFalse(message.contains("failed command"), lesson.id() + ": " + message);
+                assertFalse(session.message().contains("failed command"),
+                        lesson.id() + ": " + session.message());
             }
             Path functions = tempDir.resolve(
                     "tutorial/en_us/03-functions/data/rt_tutorial/function/greet_macro.mcfunction");
             assertTrue(Files.readString(functions, StandardCharsets.UTF_8).contains("$(name)"));
-            assertEquals(Set.of("basics-edit", "basics-windows", "run", "execute",
-                    "functions", "debug"), TutorialRepository.completed());
+            assertTrue(TutorialRepository.completed().isEmpty(),
+                    "只运行文件不等于完成交互步骤");
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void windowLessonAdvancesThroughSplitSwitchCloseAndOpenFileSteps() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 120);
+            choose(session, "tutorial:basics-windows");
+            assertStep(session, "Step 1/4");
+
+            press(session, 'x');
+            type(session, "2");
+            assertStep(session, "Step 2/4");
+            press(session, 'x');
+            type(session, "o");
+            assertStep(session, "Step 3/4");
+            press(session, 'x');
+            type(session, "1");
+            assertStep(session, "Step 4/4");
+
+            Path runFile = TutorialRepository.entryFile("run");
+            assertTrue(session.openFile(runFile.toString()));
+            session.handleKey(KeyEvent.ctrl('g'));
+            assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
+            assertTrue(TutorialRepository.completed().contains("basics-windows"));
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void debugLessonAdvancesAfterBreakpointAndEnteringDebugMode() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 120);
+            choose(session, "tutorial:debug");
+            assertStep(session, "Step 1/6");
+
+            press(session, 'n');
+            press(session, 'n');
+            press(session, 'n');
+            press(session, 'x');
+            type(session, " ");
+            assertStep(session, "Step 2/6");
+            press(session, 'c', 'd');
+            assertStep(session, "Step 3/6");
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void functionLessonCompletesAfterViewingOutputAndFollowingFunctionLink() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 120);
+            choose(session, "tutorial:functions");
+            assertStep(session, "Step 1/4");
+
+            press(session, 'c', 'r');
+            assertStep(session, "Step 2/4");
+            press(session, 'x');
+            type(session, "o");
+            assertStep(session, "Step 3/4");
+            press(session, 'x');
+            type(session, "o");
+            assertStep(session, "Step 4/4");
+
+            String line = session.buffer().line(2);
+            assertTrue(line.contains("rt_tutorial:greet_macro"), line);
+            session.selectedWindow().lineIndex = 2;
+            session.selectedWindow().charOffset = line.indexOf("rt_tutorial:greet_macro") + 5;
+            press(session, 'c');
+            type(session, "g");
+            assertEquals("greet_macro.mcfunction", session.buffer().displayName(), session.message());
+            assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
         } finally {
             EditorLocalization.restore(previous);
         }

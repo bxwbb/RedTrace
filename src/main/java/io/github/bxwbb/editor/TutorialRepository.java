@@ -75,6 +75,16 @@ final class TutorialRepository {
         return lessonId;
     }
 
+    /** 1 起始的课程序号，用于教程提示中的“第 N / 6 课”。 */
+    static int lessonNumber(String lessonId) {
+        for (int i = 0; i < LESSONS.size(); i++) {
+            if (LESSONS.get(i).id().equals(lessonId)) {
+                return i + 1;
+            }
+        }
+        return 1;
+    }
+
     /** 教程根目录；测试或未初始化应用目录时退回系统临时目录，避免写入源码目录。 */
     static Path tutorialRoot() {
         Path applicationDir = EditorLocalization.applicationDirectory();

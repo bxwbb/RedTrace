@@ -79,6 +79,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiPredicate;
 import java.util.function.BiFunction;
 
 /**
@@ -320,6 +321,13 @@ public final class EmacsSession {
     private static final String DEBUG_CALL_STEP_PROMPT_MESSAGE =
             "Next line calls a function: i Into  s Over  (C-g Cancel)";
     private boolean debugReportDirty;
+    /** 当前正在进行的交互式教程；每一步只显示一条指令，完成动作后自动推进。 */
+    private TutorialFlow tutorialFlow;
+    private String tutorialGuideMessage = "";
+    private long tutorialSaveCount;
+    private long tutorialRunCount;
+    private long tutorialDebugStopCount;
+    private long tutorialDebugFinishCount;
 
     public EmacsSession(EditorBuffer initialBuffer) {
         this(initialBuffer, FileNameCompleter.system(), null);
@@ -686,6 +694,7 @@ public final class EmacsSession {
         }
         if (debugCallStepPromptActive && mode == InputMode.NORMAL) {
             handleDebugCallStepPrompt(key);
+            tutorialTick();
             return;
         }
         switch (mode) {
@@ -695,6 +704,7 @@ public final class EmacsSession {
             case PREFIX_M_G -> handlePrefixMetaGKey(key);
             case NORMAL -> handleNormalKey(key);
         }
+        tutorialTick();
     }
 
     private void handleNormalKey(KeyEvent key) {
@@ -937,25 +947,25 @@ public final class EmacsSession {
             message = EditorLocalization.t("Unsaved changes; save with C-x C-s or C-x C-w first");
             return;
         }
+        endTutorialFlow();
         startMenuHistory.clear();
         showStartMenu(StartMenus.TUTORIAL);
     }
 
     private void openTutorialLesson(String lessonId) {
-        String title = TutorialRepository.title(lessonId);
         try {
             Path file = TutorialRepository.entryFile(lessonId);
             if (!openFile(file.toString())) {
                 return;
             }
-            message = EditorLocalization.t(
-                    "Tutorial lesson opened: %s (save C-x C-s, run C-c C-r, return C-c C-t)", title);
+            startTutorialFlow(lessonId);
         } catch (IOException | RuntimeException exception) {
             message = EditorLocalization.t("Failed to create tutorial files: %s", detailOf(exception));
         }
     }
 
     private void resetTutorialExamples() {
+        endTutorialFlow();
         try {
             TutorialRepository.reset();
         } catch (IOException | RuntimeException exception) {
@@ -971,18 +981,204 @@ public final class EmacsSession {
         message = EditorLocalization.t("Tutorial examples were reset");
     }
 
-    /** 普通或调试运行结束于教程文件时记录完成；返回值表示本次是否新增了完成状态。 */
-    private boolean markTutorialLesson(Path mainFile, boolean successful) {
-        if (!successful || mainFile == null) {
-            return false;
+    /** 进入一节课的交互流程；只有完成所有步骤才记录该课完成。 */
+    private void startTutorialFlow(String lessonId) {
+        List<TutorialStep> steps = tutorialSteps(lessonId);
+        if (steps.isEmpty()) {
+            return;
         }
-        String lessonId = TutorialRepository.lessonIdFor(mainFile);
-        return lessonId != null && TutorialRepository.markCompleted(lessonId);
+        if (debugMode && !debugSessionActive()) {
+            debugMode = false;
+        }
+        tutorialFlow = new TutorialFlow(lessonId, steps);
+        tutorialFlow.before = tutorialFacts();
+        tutorialGuideMessage = "";
+        showTutorialStep();
     }
 
-    private void appendTutorialCompletionMessage() {
-        String note = EditorLocalization.t("Tutorial lesson completed.");
-        message = message == null || message.isBlank() ? note : message + " " + note;
+    private void endTutorialFlow() {
+        tutorialFlow = null;
+        tutorialGuideMessage = "";
+    }
+
+    private void showTutorialStep() {
+        TutorialFlow flow = tutorialFlow;
+        if (flow == null) {
+            return;
+        }
+        TutorialStep step = flow.steps.get(flow.index);
+        String message = EditorLocalization.t("[Tutorial %d/%d | Step %d/%d] %s",
+                TutorialRepository.lessonNumber(flow.lessonId),
+                TutorialRepository.lessons().size(),
+                flow.index + 1, flow.steps.size(),
+                EditorLocalization.t(step.instructionKey()));
+        tutorialGuideMessage = message;
+        this.message = message;
+    }
+
+    /** 每次按键、模拟结束和调试事件后调用；一次最多推进一个步骤。 */
+    private void tutorialTick() {
+        TutorialFlow flow = tutorialFlow;
+        if (flow == null) {
+            return;
+        }
+        TutorialFacts now = tutorialFacts();
+        TutorialStep step = flow.steps.get(flow.index);
+        if (step.completed().test(flow.before, now)) {
+            flow.index++;
+            if (flow.index >= flow.steps.size()) {
+                completeTutorialFlow(flow);
+                return;
+            }
+            flow.before = now;
+            showTutorialStep();
+            return;
+        }
+        // 教程引导像 IDEA 的交互式教程一样常驻底部；但不要覆盖 minibuffer 提示、
+        // 调试分支选择提示，以及用户刚触发的重要操作反馈。
+        if (mode == InputMode.NORMAL && !debugCallStepPromptActive && !debugBranchCallPromptActive
+                && (message == null || message.isEmpty() || message.equals(tutorialGuideMessage))) {
+            message = tutorialGuideMessage;
+        }
+    }
+
+    private void completeTutorialFlow(TutorialFlow flow) {
+        TutorialRepository.markCompleted(flow.lessonId);
+        tutorialFlow = null;
+        String completion = EditorLocalization.t(
+                "Tutorial lesson complete: %s. Press C-c C-t to choose the next lesson.",
+                TutorialRepository.title(flow.lessonId));
+        tutorialGuideMessage = completion;
+        message = completion;
+    }
+
+    private TutorialFacts tutorialFacts() {
+        DebugSession session = debugSession;
+        return new TutorialFacts(
+                windows().size(),
+                selected,
+                selected.buffer.path().orElse(null),
+                selected.buffer.displayName(),
+                selected.lineIndex,
+                commentLineCount(selected.buffer),
+                tutorialSaveCount,
+                tutorialRunCount,
+                tutorialDebugStopCount,
+                tutorialDebugFinishCount,
+                debugMode,
+                session != null,
+                session != null && session.getState() == DebugState.PAUSED,
+                hasBreakpointAt(selected, selected.lineIndex));
+    }
+
+    private static int commentLineCount(EditorBuffer buffer) {
+        int count = 0;
+        for (int i = 0; i < buffer.lineCount(); i++) {
+            if (buffer.line(i).stripLeading().startsWith("#")) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static String fileName(Path file) {
+        return file == null || file.getFileName() == null ? "" : file.getFileName().toString();
+    }
+
+    private static boolean isOutputBuffer(String name) {
+        return SimulationRunner.OUTPUT_BUFFER_NAME.equals(name);
+    }
+
+    private static TutorialStep tutorialStep(String instructionKey,
+                                             BiPredicate<TutorialFacts, TutorialFacts> completed) {
+        return new TutorialStep(instructionKey, completed);
+    }
+
+    private List<TutorialStep> tutorialSteps(String lessonId) {
+        return switch (lessonId) {
+            case TutorialRepository.LESSON_BASICS_EDIT -> List.of(
+                    tutorialStep("Tutorial step: press C-n or Down to move the cursor down one line",
+                            (before, now) -> now.lineIndex() > before.lineIndex()),
+                    tutorialStep("Tutorial step: start a new line, type a comment beginning with #, then save with C-x C-s",
+                            (before, now) -> now.commentLineCount() > before.commentLineCount()
+                                    && now.saveCount() > before.saveCount()),
+                    tutorialStep("Tutorial step: press C-c C-r to run this file",
+                            (before, now) -> now.runCount() > before.runCount()),
+                    tutorialStep("Tutorial step: press C-x o to switch to *RedTrace Output*",
+                            (before, now) -> isOutputBuffer(now.bufferName())
+                                    && !isOutputBuffer(before.bufferName())),
+                    tutorialStep("Tutorial step: press C-x o again to return to the file",
+                            (before, now) -> !isOutputBuffer(now.bufferName())
+                                    && isOutputBuffer(before.bufferName())));
+            case TutorialRepository.LESSON_BASICS_WINDOWS -> List.of(
+                    tutorialStep("Tutorial step: press C-x 2 to split the current window",
+                            (before, now) -> now.windowCount() > before.windowCount()),
+                    tutorialStep("Tutorial step: press C-x o to switch to the other window",
+                            (before, now) -> now.selectedWindow() != before.selectedWindow()),
+                    tutorialStep("Tutorial step: press C-x 1 to keep only the current window",
+                            (before, now) -> now.windowCount() < before.windowCount()),
+                    tutorialStep("Tutorial step: press C-x C-f, complete with Tab, and open 01-run.mcfunction",
+                            (before, now) -> fileName(now.file()).equals("01-run.mcfunction")
+                                    && !fileName(before.file()).equals("01-run.mcfunction")));
+            case TutorialRepository.LESSON_RUN, TutorialRepository.LESSON_EXECUTE -> List.of(
+                    tutorialStep("Tutorial step: press C-c C-r to run the example",
+                            (before, now) -> now.runCount() > before.runCount()),
+                    tutorialStep("Tutorial step: press C-x o to view *RedTrace Output*",
+                            (before, now) -> isOutputBuffer(now.bufferName())
+                                    && !isOutputBuffer(before.bufferName())),
+                    tutorialStep("Tutorial step: press C-x o again to return to the file",
+                            (before, now) -> !isOutputBuffer(now.bufferName())
+                                    && isOutputBuffer(before.bufferName())));
+            case TutorialRepository.LESSON_FUNCTIONS -> List.of(
+                    tutorialStep("Tutorial step: press C-c C-r to run the entry function",
+                            (before, now) -> now.runCount() > before.runCount()),
+                    tutorialStep("Tutorial step: press C-x o to view *RedTrace Output*",
+                            (before, now) -> isOutputBuffer(now.bufferName())
+                                    && !isOutputBuffer(before.bufferName())),
+                    tutorialStep("Tutorial step: press C-x o again to return to the entry function",
+                            (before, now) -> !isOutputBuffer(now.bufferName())
+                                    && isOutputBuffer(before.bufferName())),
+                    tutorialStep("Tutorial step: move to the function rt_tutorial:greet_macro line and press C-c g to open it",
+                            (before, now) -> fileName(now.file()).equals("greet_macro.mcfunction")
+                                    && !fileName(before.file()).equals("greet_macro.mcfunction")));
+            case TutorialRepository.LESSON_DEBUG -> List.of(
+                    tutorialStep("Tutorial step: move to the line say After the function call and press C-x space to set a breakpoint",
+                            (before, now) -> !before.breakpointAtCursor() && now.breakpointAtCursor()),
+                    tutorialStep("Tutorial step: press C-c C-d to enter debug mode",
+                            (before, now) -> !before.debugMode() && now.debugMode()),
+                    tutorialStep("Tutorial step: press C-c C-r to start debugging and wait for the breakpoint",
+                            (before, now) -> now.debugStopCount() > before.debugStopCount()),
+                    tutorialStep("Tutorial step: press C-c s to execute the next line",
+                            (before, now) -> now.debugStopCount() > before.debugStopCount()),
+                    tutorialStep("Tutorial step: press C-c n to continue to the end",
+                            (before, now) -> now.debugFinishCount() > before.debugFinishCount()),
+                    tutorialStep("Tutorial step: press C-c C-q to leave debug mode",
+                            (before, now) -> before.debugMode() && !now.debugMode()));
+            default -> List.of();
+        };
+    }
+
+    private static final class TutorialFlow {
+        private final String lessonId;
+        private final List<TutorialStep> steps;
+        private int index;
+        private TutorialFacts before;
+
+        private TutorialFlow(String lessonId, List<TutorialStep> steps) {
+            this.lessonId = lessonId;
+            this.steps = steps;
+        }
+    }
+
+    private record TutorialStep(String instructionKey,
+                                BiPredicate<TutorialFacts, TutorialFacts> completed) {
+    }
+
+    private record TutorialFacts(int windowCount, EditorWindow selectedWindow, Path file,
+                                 String bufferName, int lineIndex, int commentLineCount,
+                                 long saveCount, long runCount, long debugStopCount,
+                                 long debugFinishCount, boolean debugMode, boolean debugActive,
+                                 boolean paused, boolean breakpointAtCursor) {
     }
 
     private void showStartMenu(String screenId) {
@@ -3102,6 +3298,7 @@ public final class EmacsSession {
 
     /** 关闭会话持有的调试会话与 Minecraft 服务器；用于应用退出时的最后清理。 */
     public void close() {
+        endTutorialFlow();
         synchronized (minecraftClientLaunchLock) {
             minecraftClientClosed = true;
         }
@@ -3808,15 +4005,12 @@ public final class EmacsSession {
             return;
         }
         SimulationRunner.Result result = SimulationRunner.run(mainFile, gameContext, simulationOptions());
-        boolean tutorialCompleted = markTutorialLesson(mainFile, result.fatalMessage() == null);
         presentSimulationResult(outputTarget, result, serverNotice);
-        if (tutorialCompleted) {
-            appendTutorialCompletionMessage();
-        }
     }
 
     private void presentSimulationResult(OutputTarget outputTarget, SimulationRunner.Result result,
                                          String serverNotice) {
+        tutorialRunCount++;
         mergeMacroArguments(result.macroArguments());
         replaceRuntimeFailures(result.diagnostics());
         EditorBuffer reportBuffer = EditorBuffer.outputFormatted(SimulationRunner.OUTPUT_BUFFER_NAME,
@@ -3889,17 +4083,14 @@ public final class EmacsSession {
             String reason = appendServerError(outcome.error(), cleanupError);
             runSimulationLocally(mainFile, EditorLocalization.t(
                     "Minecraft server simulation failed; simulated locally: %s", reason));
+            tutorialTick();
             return;
         }
         OutputTarget target = prepareOutputTarget();
-        boolean tutorialCompleted = markTutorialLesson(mainFile,
-                outcome.result().fatalMessage() == null);
         if (target != null) {
             presentSimulationResult(target, outcome.result(), cleanupError);
         }
-        if (tutorialCompleted) {
-            appendTutorialCompletionMessage();
-        }
+        tutorialTick();
     }
 
     private record OutputTarget(boolean reuseWindow, WindowLayout.Node tree, EditorWindow window) {
@@ -4159,6 +4350,7 @@ public final class EmacsSession {
         if (debugReportDirty) {
             refreshDebugReport();
         }
+        tutorialTick();
     }
 
     /** 把一条已执行命令归结成显示在该源代码行下方的内联摘要。 */
@@ -4291,6 +4483,7 @@ public final class EmacsSession {
     }
 
     private void handleDebugStopped(StopInfo info) {
+        tutorialDebugStopCount++;
         debugPhase = "paused";
         if (debugSession != null) {
             mergeMacroArguments(debugSession.lastMacroArguments());
@@ -4704,14 +4897,15 @@ public final class EmacsSession {
     }
 
     private void handleDebugTerminated(TerminationInfo info) {
+        if (!info.cancelled() && info.error() == null) {
+            tutorialDebugFinishCount++;
+        }
         if (debugSession != null) {
             mergeMacroArguments(debugSession.lastMacroArguments());
         }
         String serverError = releaseMinecraftServerAfterSimulation();
         debugExecutedCommands = info.executedCommands();
         debugFailedCommands = info.failedCommands();
-        boolean tutorialCompleted = markTutorialLesson(debugMainFile,
-                !info.cancelled() && info.error() == null);
         if (info.cancelled()) {
             debugPhase = "cancelled";
             addDebugOutputLine(FormattedText.plain("[中止] 调试会话已取消")
@@ -4748,9 +4942,6 @@ public final class EmacsSession {
                     "Debug simulation finished: commands=%d; see *RedTrace Output*", debugExecutedCommands);
         }
         message = appendServerError(completionMessage, serverError);
-        if (tutorialCompleted) {
-            appendTutorialCompletionMessage();
-        }
     }
 
     /** 终止当前调试会话（退出调试模式或重新运行）；forExit=true 时在结果缓冲区标记取消。 */
@@ -6098,6 +6289,9 @@ public final class EmacsSession {
             EditorBuffer opened = Files.isDirectory(path)
                     ? EditorBuffer.openDirectory(path)
                     : EditorBuffer.open(path);
+            if (tutorialFlow != null && TutorialRepository.lessonIdFor(path) == null) {
+                endTutorialFlow();
+            }
             rememberFileCursor(selected);
             selected.buffer = opened;
             restoreFileCursor(selected, opened);
@@ -6202,6 +6396,7 @@ public final class EmacsSession {
         }
         try {
             selected.buffer.save();
+            tutorialSaveCount++;
             message = EditorLocalization.t("Wrote %s", selected.buffer.path().orElseThrow());
             ensureCursorVisible();
         } catch (IOException exception) {
@@ -6370,6 +6565,7 @@ public final class EmacsSession {
         Path oldPath = selected.buffer.path().orElse(null);
         try {
             selected.buffer.saveAs(target);
+            tutorialSaveCount++;
             if (oldPath != null) {
                 breakpoints.renameFile(oldPath, target);
             }
