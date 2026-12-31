@@ -332,6 +332,11 @@ public final class EmacsSession {
     private long tutorialDownMoveCount;
     private long tutorialDebugStopCount;
     private long tutorialDebugFinishCount;
+    private long tutorialCopyCount;
+    private long tutorialKillCount;
+    private long tutorialYankCount;
+    private long tutorialMarkWholeCount;
+    private long tutorialServerUsageCount;
 
     public EmacsSession(EditorBuffer initialBuffer) {
         this(initialBuffer, FileNameCompleter.system(), null);
@@ -1052,6 +1057,10 @@ public final class EmacsSession {
         tutorialGuideMessage = message;
         this.message = message;
         displayTutorialGuide(tutorialGuideText(flow));
+        // 调试“下一行会调用函数”的选择提示必须留在 echo area 里；教程步骤仍显示在右侧面板中。
+        if (debugCallStepPromptActive || debugBranchCallPromptActive) {
+            this.message = currentDebugCallStepPromptMessage();
+        }
     }
 
     /** 每次按键、模拟结束和调试事件后调用；一次最多推进一个步骤。 */
@@ -1148,12 +1157,15 @@ public final class EmacsSession {
 
     private TutorialFacts tutorialFacts() {
         DebugSession session = debugSession;
+        Region region = activeRegion();
+        boolean regionNonEmpty = region != null && !regionText(region).isEmpty();
         return new TutorialFacts(
                 tutorialEditorWindowCount(),
                 selected,
                 selected.buffer.path().orElse(null),
                 selected.buffer.displayName(),
                 selected.lineIndex,
+                selected.charOffset,
                 commentLineCount(selected.buffer),
                 tutorialSaveCount,
                 tutorialRunCount,
@@ -1163,7 +1175,18 @@ public final class EmacsSession {
                 debugMode,
                 session != null,
                 session != null && session.getState() == DebugState.PAUSED,
-                hasBreakpointAt(selected, selected.lineIndex));
+                hasBreakpointAt(selected, selected.lineIndex),
+                hoverPreview != null || macroHoverPreview != null,
+                markActiveIn(selected),
+                regionNonEmpty,
+                tutorialCopyCount,
+                tutorialKillCount,
+                tutorialYankCount,
+                tutorialMarkWholeCount,
+                Set.copyOf(debugTreeExpanded),
+                debugTreeSelectedPath,
+                debugCallStepPromptActive,
+                tutorialServerUsageCount);
     }
 
     private int tutorialEditorWindowCount() {
@@ -1309,9 +1332,20 @@ public final class EmacsSession {
                             TutorialSpotlight.MODE_LINE),
                     tutorialInfoStep("Tutorial tour: this is the echo area. It shows status messages and command prompts. Press Enter to continue.",
                             TutorialSpotlight.ECHO_AREA),
+                    tutorialInfoStep("Tutorial info: cursor movement. Up/Down/Left/Right or C-p/C-n/C-b/C-f move one line or character; C-a/C-e move to line start/end; M-f/M-b move by word (M- means press Esc first); M-< / M-> move to buffer start/end; C-v/M-v page down/up. Try them freely, then press Enter to continue.",
+                            TutorialSpotlight.FILE_WINDOW),
                     tutorialStep("Tutorial step: press C-n or Down to move the cursor down one line; Enter inserts a new line and does not count",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.downMoveCount() > before.downMoveCount()),
+                    tutorialStep("Tutorial step: press C-p or Up to move the cursor up one line",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.lineIndex() < before.lineIndex()),
+                    tutorialStep("Tutorial step: press C-f or Right to move the cursor right one character",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.charOffset() > before.charOffset()),
+                    tutorialStep("Tutorial step: press C-b or Left to move the cursor left one character",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.charOffset() < before.charOffset()),
                     tutorialStep("Tutorial step: start a new line, type a comment beginning with #, then save with C-c s",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.commentLineCount() > before.commentLineCount()
@@ -1367,21 +1401,48 @@ public final class EmacsSession {
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !isOutputBuffer(now.bufferName())
                                     && isOutputBuffer(before.bufferName())),
+                    tutorialStep("Tutorial step: hover preview. Move the cursor onto the function name rt_tutorial:greet_macro in the function line and wait about 300 ms. A read-only preview of that function appears below the cursor; this step advances by itself when the preview is shown.",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.hoverPreviewVisible()),
                     tutorialStep("Tutorial step: move to the function rt_tutorial:greet_macro line and press C-c g to open it",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> fileName(now.file()).equals("greet_macro.mcfunction")
                                     && !fileName(before.file()).equals("greet_macro.mcfunction")));
             case TutorialRepository.LESSON_DEBUG -> List.of(
-                    tutorialStep("Tutorial step: move to the line say After the function call and press C-x space to set a breakpoint",
+                    tutorialStep("Tutorial step: move to the line say Before the function call and press C-x space to set a breakpoint; a red dot appears in the gutter. Press C-x space again any time to remove it",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !before.breakpointAtCursor() && now.breakpointAtCursor()),
                     tutorialStep("Tutorial step: press C-c C-d to enter debug mode",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !before.debugMode() && now.debugMode()),
-                    tutorialStep("Tutorial step: press C-c C-r to start debugging and wait for the breakpoint",
+                    tutorialStep("Tutorial step: press C-c C-r to start debugging and pause at the breakpoint",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.debugStopCount() > before.debugStopCount()),
-                    tutorialStep("Tutorial step: press C-c s to execute the next line",
+                    tutorialStep("Tutorial step: at the pause, look below the paused line. The pale-blue block is the inline summary of the command just executed, and below it is the tree starting with Game context. Press Enter to expand the Game context node (press Enter again if it is currently expanded).",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.debugTreeExpanded().contains(DebugStorageTree.ROOT_PATH)),
+                    tutorialStep("Tutorial step: press C-n or Down to move the white tree selection from Game context to Storage",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.debugTreeSelectedPath().equals(DebugStorageTree.STORAGE_PATH)),
+                    tutorialStep("Tutorial step: press Enter to expand Storage and reveal the stored data",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.debugTreeExpanded().contains(DebugStorageTree.STORAGE_PATH)),
+                    tutorialStep("Tutorial step: press C-n or Down to select the storage entry rt_demo:demo",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.debugTreeSelectedPath()
+                                    .startsWith(DebugStorageTree.STORAGE_PATH + "/")),
+                    tutorialStep("Tutorial step: press Enter to expand rt_demo:demo and read its count value",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.debugTreeExpanded()
+                                    .contains(DebugStorageTree.STORAGE_PATH + "/rt_demo:demo")),
+                    tutorialStep("Tutorial step: now press C-c s to execute the next line. It is an execute command that calls a function, so RedTrace shows an execute preview tree under the paused line and asks i Into / s Over in the echo area. C-c s is step over (run the next line without entering called functions); C-c i is step into (enter the called function).",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.debugCallStepPromptActive()),
+                    tutorialStep("Tutorial step: read the execute tree, then press i (plain i, no Ctrl) to step into rt_tutorial:debug_step and pause inside it. Pressing s here would step over the whole function. If you press s by mistake, press C-c C-q to exit debug mode, press C-c C-t and reopen this lesson, then retry.",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.debugStopCount() > before.debugStopCount()
+                                    && fileName(now.file()).equals("debug_step.mcfunction")),
+                    tutorialStep("Tutorial step: you are paused inside debug_step.mcfunction. Step over (C-c s) executes the next line of this function and pauses; when no lines remain it returns to the caller. Press C-c s to step over one line.",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.debugStopCount() > before.debugStopCount()),
                     tutorialStep("Tutorial step: press C-c n to continue to the end",
@@ -1390,6 +1451,73 @@ public final class EmacsSession {
                     tutorialStep("Tutorial step: press C-c C-q to leave debug mode",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> before.debugMode() && !now.debugMode()));
+            case TutorialRepository.LESSON_SERVER -> List.of(
+                    tutorialInfoStep("Tutorial info: manual server. In normal mode press M-x and enter mts -s to start the manual Minecraft server. mts -rs cleans runtime files first; you can append -Xms<size> and -Xmx<size>. If the server or EULA is missing, RedTrace asks; Settings -> Minecraft server configures IP, port, Java, proxy, EULA, client directory and the server download.",
+                            TutorialSpotlight.ECHO_AREA),
+                    tutorialStep("Tutorial step: press M-x, type mts and press Enter. RedTrace prints the mts usage in the echo area; this only shows help and does not start a server.",
+                            TutorialSpotlight.ECHO_AREA,
+                            (before, now) -> now.serverUsageCount() > before.serverUsageCount()),
+                    tutorialInfoStep("Tutorial info: join client. While the server is running and is owned by a manual server or an active debug session, use M-x mts -j \"PlayerName\" to launch a separate Minecraft 26.3 client with that offline name and auto-join. The name must be 3-16 letters, digits or underscores. The client is op'd on join and is stopped when it leaves.",
+                            TutorialSpotlight.ECHO_AREA),
+                    tutorialInfoStep("Tutorial info: server commands. M-x mts -c \"say hi\" sends a console command; -u refreshes all entities and scoreboards; -ue refreshes entities; -us refreshes scoreboards. M-x mts alone shows usage.",
+                            TutorialSpotlight.ECHO_AREA),
+                    tutorialInfoStep("Tutorial info: game context. C-c C-l loads a game-context JSON file and C-c C-w saves the current context (or the paused debug state). While paused in the debugger, the Game context tree shows Storage, Scoreboard, Game Rules, Entities, Teams, Dimensions and Referenced Blocks; use C-n/C-p and Enter to navigate and expand.",
+                            TutorialSpotlight.FILE_WINDOW),
+                    tutorialInfoStep("Tutorial info: server status. The right-end mark in every mode line shows server state: gray stopped, yellow starting, green running. The Settings -> Minecraft server menu also controls the server download, EULA, Java path, proxy and client directory.",
+                            TutorialSpotlight.MODE_LINE));
+            case TutorialRepository.LESSON_EDITOR_TOOLS -> List.of(
+                    tutorialInfoStep("Tutorial info: mark and region. Press C-SPC to set a mark, move the cursor to select a region, then M-w copies, C-w cuts and C-y yanks. C-x h marks the whole buffer; C-g cancels the mark.",
+                            TutorialSpotlight.FILE_WINDOW),
+                    tutorialStep("Tutorial step: press C-SPC (Ctrl+Space) to set a mark at the cursor",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> !before.markActive() && now.markActive()),
+                    tutorialStep("Tutorial step: press C-f or Right several times to move the cursor and select a region",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> !before.regionNonEmpty() && now.regionNonEmpty()),
+                    tutorialStep("Tutorial step: press M-w (Alt+w) to copy the selected region; the echo area reports how many characters were copied",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.copyCount() > before.copyCount()),
+                    tutorialStep("Tutorial step: press C-g to cancel the mark",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> before.markActive() && !now.markActive()),
+                    tutorialStep("Tutorial step: press C-x h to select the whole buffer",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.markWholeCount() > before.markWholeCount()),
+                    tutorialStep("Tutorial step: press C-w to cut the whole selection; the buffer becomes empty and the text is stored in the kill ring",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.killCount() > before.killCount()),
+                    tutorialStep("Tutorial step: press C-y to yank the text back; the original file content is restored",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.yankCount() > before.yankCount()),
+                    tutorialStep("Tutorial step: press C-c s to save the restored buffer before leaving this lesson",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.saveCount() > before.saveCount()),
+                    tutorialInfoStep("Tutorial info: Dired. C-x C-f opens a file or directory (Tab completes paths); in a directory, Enter opens the selected file or enters a subdirectory and ^ goes to the parent directory. The directory list is read-only.",
+                            TutorialSpotlight.FILE_WINDOW),
+                    tutorialInfoStep("Tutorial info: diagnostics and links. Press C-c ! (or wait about 300 ms on an error line) to show the diagnostic card; Esc closes it. Function names, function tags, predicates and block/entity-type/item tags are links: C-c g opens the link and hovering shows a read-only preview.",
+                            TutorialSpotlight.FILE_WINDOW),
+                    tutorialInfoStep("Tutorial info: M-x and navigation. M-x runs a named command with Tab completion and C-p/C-n history; M-g g jumps to a line; C-l recenters the view; C-x + balances windows; C-x ^/- resizes height and C-x }/{ resizes width.",
+                            TutorialSpotlight.ECHO_AREA));
+            case TutorialRepository.LESSON_COMMANDS -> List.of(
+                    tutorialInfoStep("Tutorial info: data and NBT. data get/merge/modify/remove work on storage, entity and block targets. SNBT supports compounds, lists, arrays, strings, numbers with b/s/l/f/d suffixes and escapes. NBT paths support multi-select, negative indices and set/merge/append/prepend/insert/compute/remove operations.",
+                            TutorialSpotlight.TUTORIAL_PANEL),
+                    tutorialInfoStep("Tutorial info: scoreboard and world commands. scoreboard objectives/players (set/add/remove/operation/enable), team, effect, tag, summon, tp/teleport, kill, gamerule and random are supported. scoreboard conditions and execute store read and write command results.",
+                            TutorialSpotlight.TUTORIAL_PANEL),
+                    tutorialInfoStep("Tutorial info: output. say, tellraw and title produce chat and title output. tellraw supports text/translate/score/nbt/selector/keybind components and colors/styles; title supports title/subtitle/actionbar/times/clear/reset; output lines carry timestamps and syntax colors.",
+                            TutorialSpotlight.TUTORIAL_PANEL),
+                    tutorialInfoStep("Tutorial info: execute, function and return. execute supports if/unless conditions (data, predicate, function, entity, block, score, items), as/at/positioned/in, store result/success, run and final conditions. Functions support tags, macro arguments, return <int>, return fail, return run <command> and execute store around returns.",
+                            TutorialSpotlight.TUTORIAL_PANEL),
+                    tutorialStep("Tutorial step: press C-c C-r to run the practice file and see data, scoreboard and execute store results",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.runCount() > before.runCount()),
+                    tutorialStep("Tutorial step: press C-x o to view *RedTrace Output* and read the data get / scoreboard get / execute store result lines",
+                            TutorialSpotlight.OUTPUT_WINDOW,
+                            (before, now) -> isOutputBuffer(now.bufferName())
+                                    && !isOutputBuffer(before.bufferName())),
+                    tutorialStep("Tutorial step: press C-x o again to return to the practice file",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> !isOutputBuffer(now.bufferName())
+                                    && isOutputBuffer(before.bufferName())));
             default -> List.of();
         };
     }
@@ -1416,10 +1544,14 @@ public final class EmacsSession {
     }
 
     private record TutorialFacts(int windowCount, EditorWindow selectedWindow, Path file,
-                                 String bufferName, int lineIndex, int commentLineCount,
+                                 String bufferName, int lineIndex, int charOffset, int commentLineCount,
                                  long saveCount, long runCount, long downMoveCount, long debugStopCount,
                                  long debugFinishCount, boolean debugMode, boolean debugActive,
-                                 boolean paused, boolean breakpointAtCursor) {
+                                 boolean paused, boolean breakpointAtCursor,
+                                 boolean hoverPreviewVisible, boolean markActive, boolean regionNonEmpty,
+                                 long copyCount, long killCount, long yankCount, long markWholeCount,
+                                 Set<String> debugTreeExpanded, String debugTreeSelectedPath,
+                                 boolean debugCallStepPromptActive, long serverUsageCount) {
     }
 
     private void showStartMenu(String screenId) {
@@ -2747,6 +2879,7 @@ public final class EmacsSession {
     }
 
     private void showMinecraftTestServerUsage() {
+        tutorialServerUsageCount++;
         message = EditorLocalization.t(
                 "Usage: mts -c \"<command>\" | mts -u (update_all) | mts -ue (update_entity) | mts -us (update_scoreboard) | mts -j \"<player>\" (join_client) | mts -s [-Xms<size> -Xmx<size>] (start_server) | mts -rs [-Xms<size> -Xmx<size>] (reset_start_server)");
     }
@@ -3704,6 +3837,7 @@ public final class EmacsSession {
         markBuffer = selected.buffer;
         markLineIndex = 0;
         markCharOffset = 0;
+        tutorialMarkWholeCount++;
         int last = Math.max(0, selected.buffer.lineCount() - 1);
         selected.lineIndex = last;
         selected.charOffset = selected.buffer.line(last).length();
@@ -3774,6 +3908,7 @@ public final class EmacsSession {
             return;
         }
         boolean systemClipboard = rememberKilledText(text);
+        tutorialCopyCount++;
         message = EditorLocalization.t("Region copied: %d characters", text.length())
                 + (systemClipboard ? "" : " (" + EditorLocalization.t("System clipboard unavailable") + ")");
     }
@@ -3803,6 +3938,7 @@ public final class EmacsSession {
         selected.goalColumn = -1;
         clearMark();
         ensureCursorVisible();
+        tutorialKillCount++;
         message = EditorLocalization.t("Region killed: %d characters", text.length())
                 + (systemClipboard ? "" : " (" + EditorLocalization.t("System clipboard unavailable") + ")");
     }
@@ -3832,6 +3968,7 @@ public final class EmacsSession {
         selected.goalColumn = -1;
         clearMark();
         ensureCursorVisible();
+        tutorialYankCount++;
         message = EditorLocalization.t("Yanked %d characters", text.length());
     }
 
@@ -5826,6 +5963,7 @@ public final class EmacsSession {
                 }
                 macroHoverPreview = new MacroHoverPreview(file, selected.lineIndex, expanded);
                 hoverPreview = null;
+                tutorialTick();
             } catch (RuntimeException exception) {
                 clearHoverPreview();
             }
@@ -5857,6 +5995,7 @@ public final class EmacsSession {
                 lines.set(0, lines.getFirst().substring(1));
             }
             hoverPreview = new HoverPreview(link.token(), link.target(), List.copyOf(lines));
+            tutorialTick();
         } catch (IOException | RuntimeException exception) {
             clearHoverPreview();
         }

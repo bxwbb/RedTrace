@@ -22,6 +22,9 @@ final class TutorialRepository {
     static final String LESSON_EXECUTE = "execute";
     static final String LESSON_FUNCTIONS = "functions";
     static final String LESSON_DEBUG = "debug";
+    static final String LESSON_SERVER = "server";
+    static final String LESSON_EDITOR_TOOLS = "editor-tools";
+    static final String LESSON_COMMANDS = "commands";
 
     private static final String[] LANGUAGES = {"zh_cn", "en_us"};
     private static final Path FALLBACK_DIRECTORY =
@@ -46,7 +49,13 @@ final class TutorialRepository {
             new Lesson(LESSON_FUNCTIONS, "Tutorial 5: Functions and macros",
                     "03-functions", "03-functions/data/rt_tutorial/function/start.mcfunction"),
             new Lesson(LESSON_DEBUG, "Tutorial 6: Breakpoints and debugging",
-                    "04-debug", "04-debug/data/rt_tutorial/function/debug.mcfunction"));
+                    "04-debug", "04-debug/data/rt_tutorial/function/debug.mcfunction"),
+            new Lesson(LESSON_SERVER, "Tutorial 7: Server, client and game context",
+                    "05-server.mcfunction", "05-server.mcfunction"),
+            new Lesson(LESSON_EDITOR_TOOLS, "Tutorial 8: Editor tools and diagnostics",
+                    "06-editor.mcfunction", "06-editor.mcfunction"),
+            new Lesson(LESSON_COMMANDS, "Tutorial 9: Commands and data reference",
+                    "07-commands.mcfunction", "07-commands.mcfunction"));
 
     private static final List<String> FILES = List.of(
             "00-basics-edit.mcfunction",
@@ -57,7 +66,10 @@ final class TutorialRepository {
             "03-functions/data/rt_tutorial/function/greet.mcfunction",
             "03-functions/data/rt_tutorial/function/greet_macro.mcfunction",
             "04-debug/data/rt_tutorial/function/debug.mcfunction",
-            "04-debug/data/rt_tutorial/function/debug_step.mcfunction");
+            "04-debug/data/rt_tutorial/function/debug_step.mcfunction",
+            "05-server.mcfunction",
+            "06-editor.mcfunction",
+            "07-commands.mcfunction");
 
     private TutorialRepository() {
     }

@@ -1,5 +1,7 @@
 package io.github.bxwbb.editor;
 
+import io.github.bxwbb.debug.DebugSession;
+import io.github.bxwbb.debug.DebugState;
 import io.github.bxwbb.i18n.EditorLocalization;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -10,10 +12,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class TutorialUiTest {
     @TempDir
@@ -56,6 +61,11 @@ class TutorialUiTest {
 
     private static void assertStep(EmacsSession session, String step) {
         assertTrue(session.message().contains(step), session.message());
+    }
+
+    private static void assertPanelStep(EmacsSession session, String step) {
+        String panel = text(tutorialPanel(session));
+        assertTrue(panel.contains(step), panel);
     }
 
     private static void assertSpotlight(EmacsSession session,
@@ -101,6 +111,22 @@ class TutorialUiTest {
         return text.toString();
     }
 
+    private static void pumpUntil(EmacsSession session, BooleanSupplier condition, String description)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            session.processDebugEvents();
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        session.processDebugEvents();
+        DebugSession debug = session.debugSession();
+        fail("等待调试状态超时：" + description + "；state="
+                + (debug == null ? "null" : debug.getState()) + "；message=" + session.message());
+    }
+
     @Test
     void tutorialShowsOneStepAtATimeAndAdvancesAutomatically() throws IOException {
         EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
@@ -115,9 +141,10 @@ class TutorialUiTest {
             assertEquals(List.of(
                             "tutorial:basics-edit", "tutorial:basics-windows", "tutorial:run",
                             "tutorial:execute", "tutorial:functions",
-                            "tutorial:debug", "tutorial-reset", "back"),
+                            "tutorial:debug", "tutorial:server", "tutorial:editor-tools",
+                            "tutorial:commands", "tutorial-reset", "back"),
                     menu.items().stream().map(ChoiceMenu.Item::id).toList());
-            assertEquals("0 of 6 lessons completed", menu.subtitle());
+            assertEquals("0 of 9 lessons completed", menu.subtitle());
 
             choose(session, "tutorial:basics-edit");
             assertTrue(session.buffer().isMcFunction());
@@ -125,7 +152,7 @@ class TutorialUiTest {
             assertTrue(lesson.startsWith(tempDir.resolve("tutorial").resolve("en_us")), lesson.toString());
             assertEquals("00-basics-edit.mcfunction", lesson.getFileName().toString());
             assertTrue(session.buffer().line(0).contains("Lesson 1 practice file"));
-            assertStep(session, "Step 1/9");
+            assertStep(session, "Step 1/13");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
             EditorBuffer panel = tutorialPanel(session);
             assertTrue(panel != null, "教程应打开右侧只读步骤面板");
@@ -134,50 +161,59 @@ class TutorialUiTest {
             assertTrue(text(panel).contains("Interface"), text(panel));
             assertTrue(text(panel).contains("Left: file window"), text(panel));
             assertTrue(text(panel).contains("Right: this tutorial panel"), text(panel));
-            assertTrue(text(panel).contains("Step 1/9"), text(panel));
+            assertTrue(text(panel).contains("Step 1/13"), text(panel));
 
             enter(session);
-            assertStep(session, "Step 2/9");
+            assertStep(session, "Step 2/13");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.TUTORIAL_PANEL);
             enter(session);
-            assertStep(session, "Step 3/9");
+            assertStep(session, "Step 3/13");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.MODE_LINE);
             assertTrue(hasConnectorLine(session), "mode line 应有从教程面板引出的连接线");
             enter(session);
-            assertStep(session, "Step 4/9");
+            assertStep(session, "Step 4/13");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.ECHO_AREA);
             assertTrue(hasConnectorLine(session), "echo area 应有从教程面板引出的连接线");
             enter(session);
-            assertStep(session, "Step 5/9");
+            assertStep(session, "Step 5/13");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
+            assertTrue(session.message().contains("cursor movement"), session.message());
+            enter(session);
+            assertStep(session, "Step 6/13");
 
             // 回车是插入新行，不是“向下移动光标”；不应完成移动步骤。
             enter(session);
-            assertStep(session, "Step 5/9");
+            assertStep(session, "Step 6/13");
             press(session, 'n');
-            assertStep(session, "Step 6/9");
+            assertStep(session, "Step 7/13");
 
             // 无关操作不应推进；之后移动光标会恢复底部步骤提示。
             press(session, 'x');
             type(session, "o");
-            assertFalse(session.message().contains("Step 7/9"), session.message());
+            assertFalse(session.message().contains("Step 8/13"), session.message());
             press(session, 'p');
-            assertStep(session, "Step 6/9");
+            assertStep(session, "Step 8/13");
 
-            press(session, 'n');
+            // 四向移动各练一次：上一步是 C-p，接着练习右移和左移。
+            press(session, 'f');
+            assertStep(session, "Step 9/13");
+            press(session, 'b');
+            assertStep(session, "Step 10/13");
+
+            press(session, 'e');
             enter(session);
             type(session, "# hello");
-            assertStep(session, "Step 6/9");
+            assertStep(session, "Step 10/13");
             press(session, 'c', 's');
-            assertStep(session, "Step 7/9");
+            assertStep(session, "Step 11/13");
 
             press(session, 'c', 'r');
-            assertStep(session, "Step 8/9");
+            assertStep(session, "Step 12/13");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.OUTPUT_WINDOW);
             press(session, 'x');
             type(session, "o");
             assertEquals("*RedTrace Output*", session.buffer().displayName());
-            assertStep(session, "Step 9/9");
+            assertStep(session, "Step 13/13");
             assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
             press(session, 'x');
             type(session, "o");
@@ -188,7 +224,7 @@ class TutorialUiTest {
 
             press(session, 'c', 't');
             assertEquals(StartMenus.TUTORIAL, session.buffer().menu().id());
-            assertEquals("1 of 6 lessons completed", session.buffer().menu().subtitle());
+            assertEquals("1 of 9 lessons completed", session.buffer().menu().subtitle());
             assertTrue(session.buffer().menu().items().getFirst().label().endsWith("[done]"));
             assertTrue(tutorialPanel(session) == null, "返回教程目录时关闭步骤面板");
         } finally {
@@ -255,24 +291,79 @@ class TutorialUiTest {
     }
 
     @Test
-    void debugLessonAdvancesAfterBreakpointAndEnteringDebugMode() throws IOException {
+    void debugLessonTeachesGameContextExecutePreviewAndStepCommands() throws Exception {
         EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        EmacsSession session = null;
         try {
             initializeEnglish();
-            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = true;
+            session.setMinecraftServerLifecycle(server);
             session.resize(30, 120);
             choose(session, "tutorial:debug");
-            assertStep(session, "Step 1/6");
+            EmacsSession current = session;
+            assertStep(session, "Step 1/13");
 
             press(session, 'n');
-            press(session, 'n');
-            press(session, 'n');
+            assertEquals(1, session.lineIndex(), "光标应位于 say Before the function call 行");
             press(session, 'x');
             type(session, " ");
-            assertStep(session, "Step 2/6");
+            assertStep(session, "Step 2/13");
             press(session, 'c', 'd');
-            assertStep(session, "Step 3/6");
+            assertStep(session, "Step 3/13");
+            press(session, 'c', 'r');
+            pumpUntil(session, () -> {
+                DebugSession debug = current.debugSession();
+                return debug != null && debug.getState() == DebugState.PAUSED;
+            }, "教程断点暂停");
+            assertStep(session, "Step 4/13");
+
+            // 展开 Game context，逐层进入 Storage 和 rt_demo:demo。
+            enter(session);
+            assertStep(session, "Step 5/13");
+            press(session, 'n');
+            assertStep(session, "Step 6/13");
+            enter(session);
+            assertStep(session, "Step 7/13");
+            press(session, 'n');
+            assertStep(session, "Step 8/13");
+            enter(session);
+            assertStep(session, "Step 9/13");
+
+            // 下一行是 execute ... run function：先出现执行树和 i Into / s Over 提示。
+            press(session, 'c', 's');
+            assertPanelStep(session, "Step 10/13");
+            assertTrue(session.message().contains("i Into"), session.message());
+            type(session, "i");
+            pumpUntil(session, () -> {
+                DebugSession debug = current.debugSession();
+                return debug != null && debug.getState() == DebugState.PAUSED
+                        && current.buffer().displayName().equals("debug_step.mcfunction");
+            }, "教程步入被调函数");
+            assertStep(session, "Step 11/13");
+
+            int lineBeforeStep = current.lineIndex();
+            String fileBeforeStep = current.buffer().displayName();
+            press(session, 'c', 's');
+            pumpUntil(session, () -> {
+                DebugSession debug = current.debugSession();
+                return debug != null && debug.getState() == DebugState.PAUSED
+                        && (current.lineIndex() != lineBeforeStep
+                        || !current.buffer().displayName().equals(fileBeforeStep));
+            }, "教程步过");
+            assertStep(session, "Step 12/13");
+
+            press(session, 'c', 'n');
+            pumpUntil(session, () -> current.debugSession() == null, "教程调试运行结束");
+            assertStep(session, "Step 13/13");
+            press(session, 'c', 'q');
+            assertFalse(session.isDebugMode(), "C-c C-q 后应退出调试模式");
+            assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
         } finally {
+            if (session != null && session.debugSession() != null) {
+                session.debugSession().close();
+            }
             EditorLocalization.restore(previous);
         }
     }
@@ -285,16 +376,26 @@ class TutorialUiTest {
             EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
             session.resize(30, 120);
             choose(session, "tutorial:functions");
-            assertStep(session, "Step 1/4");
+            assertStep(session, "Step 1/5");
 
             press(session, 'c', 'r');
-            assertStep(session, "Step 2/4");
+            assertStep(session, "Step 2/5");
             press(session, 'x');
             type(session, "o");
-            assertStep(session, "Step 3/4");
+            assertStep(session, "Step 3/5");
             press(session, 'x');
             type(session, "o");
-            assertStep(session, "Step 4/4");
+            assertStep(session, "Step 4/5");
+            assertTrue(session.message().contains("hover preview"), session.message());
+            String greetLine = session.buffer().line(2);
+            assertTrue(greetLine.contains("rt_tutorial:greet_macro"), greetLine);
+            session.selectedWindow().lineIndex = 2;
+            session.selectedWindow().charOffset =
+                    greetLine.indexOf("rt_tutorial:greet_macro") + 5;
+            session.tickHover(1_000);
+            session.tickHover(1_000 + EmacsSession.HOVER_PREVIEW_DELAY_MILLIS);
+            assertStep(session, "Step 5/5");
+            assertTrue(session.hoverPreview() != null, "悬停预览应已出现并自动推进步骤");
 
             String line = session.buffer().line(2);
             assertTrue(line.contains("rt_tutorial:greet_macro"), line);
@@ -331,7 +432,7 @@ class TutorialUiTest {
 
             assertEquals(StartMenus.TUTORIAL, session.buffer().menu().id());
             assertEquals("Tutorial examples were reset", session.message());
-            assertEquals("0 of 6 lessons completed", session.buffer().menu().subtitle());
+            assertEquals("0 of 9 lessons completed", session.buffer().menu().subtitle());
             assertTrue(TutorialRepository.completed().isEmpty());
             assertTrue(Files.readString(lesson, StandardCharsets.UTF_8)
                     .contains("say Hello from RedTrace!"));
@@ -372,9 +473,90 @@ class TutorialUiTest {
 
             enter(session);
             enter(session);
-            assertStep(session, "步骤 3/9");
+            assertStep(session, "步骤 3/13");
             assertTrue(session.message().contains("-- 普通模式 --"), session.message());
             assertFalse(session.message().contains("-- NORMAL --"), session.message());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void newServerEditorAndCommandsLessonsAdvanceStepByStep() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            initializeEnglish();
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 120);
+
+            choose(session, "tutorial:server");
+            assertTrue(text(tutorialPanel(session)).contains("Tutorial 7:"),
+                    text(tutorialPanel(session)));
+            assertStep(session, "Step 1/6");
+            enter(session);
+            assertStep(session, "Step 2/6");
+            session.handleKey(KeyEvent.meta('x'));
+            type(session, "mts");
+            enter(session);
+            assertStep(session, "Step 3/6");
+            for (int step = 3; step <= 6; step++) {
+                assertStep(session, "Step " + step + "/6");
+                enter(session);
+            }
+            assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
+            assertTrue(TutorialRepository.completed().contains("server"));
+
+            press(session, 'c', 't');
+            choose(session, "tutorial:editor-tools");
+            assertTrue(text(tutorialPanel(session)).contains("Tutorial 8:"),
+                    text(tutorialPanel(session)));
+            assertStep(session, "Step 1/12");
+            enter(session);
+            assertStep(session, "Step 2/12");
+            press(session, ' ');
+            assertStep(session, "Step 3/12");
+            for (int i = 0; i < 4; i++) {
+                press(session, 'f');
+            }
+            assertStep(session, "Step 4/12");
+            session.handleKey(KeyEvent.meta('w'));
+            assertStep(session, "Step 5/12");
+            press(session, 'g');
+            assertStep(session, "Step 6/12");
+            press(session, 'x');
+            type(session, "h");
+            assertStep(session, "Step 7/12");
+            press(session, 'w');
+            assertStep(session, "Step 8/12");
+            press(session, 'y');
+            assertStep(session, "Step 9/12");
+            press(session, 'c', 's');
+            assertStep(session, "Step 10/12");
+            for (int step = 10; step <= 12; step++) {
+                assertStep(session, "Step " + step + "/12");
+                enter(session);
+            }
+            assertTrue(TutorialRepository.completed().contains("editor-tools"));
+
+            press(session, 'c', 't');
+            choose(session, "tutorial:commands");
+            assertTrue(text(tutorialPanel(session)).contains("Tutorial 9:"),
+                    text(tutorialPanel(session)));
+            for (int step = 1; step <= 4; step++) {
+                assertStep(session, "Step " + step + "/7");
+                enter(session);
+            }
+            assertStep(session, "Step 5/7");
+            press(session, 'c', 'r');
+            assertStep(session, "Step 6/7");
+            assertFalse(session.message().contains("failed command"), session.message());
+            press(session, 'x');
+            type(session, "o");
+            assertStep(session, "Step 7/7");
+            press(session, 'x');
+            type(session, "o");
+            assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
+            assertTrue(TutorialRepository.completed().contains("commands"));
         } finally {
             EditorLocalization.restore(previous);
         }
