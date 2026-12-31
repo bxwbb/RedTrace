@@ -92,6 +92,9 @@ public final class EmacsRenderer {
             HOVER_POPUP_BG_STYLE + "\u001b[1;38;2;243;139;168m";
     private static final String WHITE_TEXT = "\u001b[38;2;255;255;255m";
     static final String REGION_SELECTION_BG = "\u001b[48;2;88;91;112m";
+    /** 教程聚光灯：只覆盖目标区域；用亮底深字保证语法色和 mode line 的反色都能看清。 */
+    static final String TUTORIAL_SPOTLIGHT_STYLE =
+            "\u001b[1;48;2;250;214;120m\u001b[38;2;20;20;20m";
     private static final String REGION_RESET_BG = "\u001b[49m";
     private static final String MENU_TITLE_STYLE = "\u001b[1;38;2;137;180;250m";
     private static final String MENU_TEXT_STYLE = "\u001b[38;2;205;214;244m";
@@ -197,6 +200,7 @@ public final class EmacsRenderer {
         if (session.mode() == EmacsSession.InputMode.MINIBUFFER) {
             EchoResult echo = renderMinibuffer(session, columns);
             lines.add(echo.text());
+            applyTutorialSpotlight(session, lines, placements, rows, columns);
             cursorRow = rows - 1;
             cursorColumn = Math.max(0, Math.min(columns - 1, echo.cursorColumn()));
         } else {
@@ -206,6 +210,7 @@ public final class EmacsRenderer {
                 default -> DisplayWidth.sanitizeSingleLine(session.message());
             };
             lines.add(DisplayWidth.renderRange(echoText, 0, columns));
+            applyTutorialSpotlight(session, lines, placements, rows, columns);
 
             WindowLayout.Placement selectedPlacement = placements.stream()
                     .filter(placement -> placement.window() == session.selectedWindow())
@@ -234,6 +239,89 @@ public final class EmacsRenderer {
         }
 
         return new Screen(lines, cursorRow, cursorColumn);
+    }
+
+    /** 在当前教程步骤所属的屏幕区域上覆盖聚光灯；只改渲染结果，不改变光标或缓冲区。 */
+    private static void applyTutorialSpotlight(EmacsSession session, List<String> lines,
+                                               List<WindowLayout.Placement> placements,
+                                               int rows, int columns) {
+        EmacsSession.TutorialSpotlight target = session.tutorialSpotlight();
+        if (target == null || target == EmacsSession.TutorialSpotlight.NONE) {
+            return;
+        }
+        int startRow;
+        int endRow;
+        int startColumn;
+        int endColumn;
+        if (target == EmacsSession.TutorialSpotlight.ECHO_AREA) {
+            startRow = rows - 1;
+            endRow = rows;
+            startColumn = 0;
+            endColumn = columns;
+        } else if (target == EmacsSession.TutorialSpotlight.MODE_LINE) {
+            WindowLayout.Placement placement = placementFor(placements, session.tutorialSourceWindow());
+            if (placement == null) {
+                return;
+            }
+            startRow = placement.row() + placement.rows() - 1;
+            endRow = startRow + 1;
+            startColumn = placement.column();
+            endColumn = placement.column() + placement.columns();
+        } else {
+            EditorWindow window = switch (target) {
+                case FILE_WINDOW -> session.tutorialSourceWindow();
+                case TUTORIAL_PANEL -> session.tutorialGuideWindow();
+                case OUTPUT_WINDOW -> session.tutorialOutputWindow();
+                default -> null;
+            };
+            WindowLayout.Placement placement = placementFor(placements, window);
+            if (placement == null) {
+                return;
+            }
+            startRow = placement.row();
+            endRow = placement.row() + placement.rows() - 1;
+            startColumn = placement.column();
+            endColumn = placement.column() + placement.columns();
+        }
+        startRow = Math.max(0, startRow);
+        endRow = Math.min(lines.size(), endRow);
+        startColumn = Math.max(0, Math.min(columns, startColumn));
+        endColumn = Math.max(startColumn, Math.min(columns, endColumn));
+        if (endColumn <= startColumn) {
+            return;
+        }
+        for (int row = startRow; row < endRow; row++) {
+            lines.set(row, overlayTutorialRegion(lines.get(row), startColumn, endColumn));
+        }
+    }
+
+    private static WindowLayout.Placement placementFor(List<WindowLayout.Placement> placements,
+                                                       EditorWindow window) {
+        if (window == null) {
+            return null;
+        }
+        for (WindowLayout.Placement placement : placements) {
+            if (placement.window() == window) {
+                return placement;
+            }
+        }
+        return null;
+    }
+
+    /** 覆盖目标列范围；范围内统一为亮底深字，范围外原样保留。 */
+    private static String overlayTutorialRegion(String ansi, int startColumn, int endColumn) {
+        AttributedString original = AttributedString.fromAnsi(ansi);
+        int totalColumns = original.columnLength();
+        int start = Math.max(0, Math.min(startColumn, totalColumns));
+        int end = Math.max(start, Math.min(endColumn, totalColumns));
+        if (end <= start) {
+            return ansi;
+        }
+        AttributedString region = original.columnSubSequence(start, end);
+        String plain = AttributedString.stripAnsi(
+                region.toAnsi(0x1000000, AttributedCharSequence.ForceMode.None));
+        String overlay = TUTORIAL_SPOTLIGHT_STYLE + plain + RESET;
+        return overlayRow(ansi, start, overlay, end - start);
     }
 
     /**

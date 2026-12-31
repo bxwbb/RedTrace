@@ -324,6 +324,7 @@ public final class EmacsSession {
     /** 当前正在进行的交互式教程；每一步只显示一条指令，完成动作后自动推进。 */
     private TutorialFlow tutorialFlow;
     private String tutorialGuideMessage = "";
+    private EditorWindow tutorialSourceWindow;
     private EditorWindow tutorialGuideWindow;
     private EditorBuffer tutorialGuideBuffer;
     private long tutorialSaveCount;
@@ -704,6 +705,12 @@ public final class EmacsSession {
             quitRequested = true;
             return;
         }
+        if (mode == InputMode.NORMAL && key.kind() == KeyEvent.Kind.ENTER
+                && tutorialFlow != null
+                && tutorialFlow.steps.get(tutorialFlow.index).waitForEnter()) {
+            advanceTutorialAfterConfirm();
+            return;
+        }
         if (debugCallStepPromptActive && mode == InputMode.NORMAL) {
             handleDebugCallStepPrompt(key);
             tutorialTick();
@@ -1003,6 +1010,7 @@ public final class EmacsSession {
             debugMode = false;
         }
         tutorialFlow = new TutorialFlow(lessonId, steps);
+        tutorialSourceWindow = selected;
         tutorialFlow.before = tutorialFacts();
         tutorialGuideMessage = "";
         showTutorialStep();
@@ -1010,8 +1018,23 @@ public final class EmacsSession {
 
     private void endTutorialFlow() {
         tutorialFlow = null;
+        tutorialSourceWindow = null;
         tutorialGuideMessage = "";
         closeTutorialGuide();
+    }
+
+    private void advanceTutorialAfterConfirm() {
+        TutorialFlow flow = tutorialFlow;
+        if (flow == null) {
+            return;
+        }
+        flow.index++;
+        if (flow.index >= flow.steps.size()) {
+            completeTutorialFlow(flow);
+            return;
+        }
+        flow.before = tutorialFacts();
+        showTutorialStep();
     }
 
     private void showTutorialStep() {
@@ -1060,12 +1083,34 @@ public final class EmacsSession {
     private void completeTutorialFlow(TutorialFlow flow) {
         TutorialRepository.markCompleted(flow.lessonId);
         tutorialFlow = null;
+        tutorialSourceWindow = null;
         String completion = EditorLocalization.t(
                 "Tutorial lesson complete: %s. Press C-c C-t to choose the next lesson.",
                 TutorialRepository.title(flow.lessonId));
         tutorialGuideMessage = completion;
         message = completion;
         displayTutorialGuide(completion);
+    }
+
+    /** 当前教程步骤要高亮的屏幕区域；渲染器据此绘制聚光灯。 */
+    TutorialSpotlight tutorialSpotlight() {
+        TutorialFlow flow = tutorialFlow;
+        if (flow == null) {
+            return TutorialSpotlight.NONE;
+        }
+        return flow.steps.get(flow.index).spotlight();
+    }
+
+    EditorWindow tutorialSourceWindow() {
+        return tutorialSourceWindow;
+    }
+
+    EditorWindow tutorialGuideWindow() {
+        return tutorialGuideWindow;
+    }
+
+    EditorWindow tutorialOutputWindow() {
+        return outputWindow;
     }
 
     private TutorialFacts tutorialFacts() {
@@ -1206,70 +1251,104 @@ public final class EmacsSession {
         return SimulationRunner.OUTPUT_BUFFER_NAME.equals(name);
     }
 
-    private static TutorialStep tutorialStep(String instructionKey,
+    private static TutorialStep tutorialStep(String instructionKey, TutorialSpotlight spotlight,
                                              BiPredicate<TutorialFacts, TutorialFacts> completed) {
-        return new TutorialStep(instructionKey, completed);
+        return new TutorialStep(instructionKey, completed, spotlight, false);
+    }
+
+    private static TutorialStep tutorialInfoStep(String instructionKey, TutorialSpotlight spotlight) {
+        return new TutorialStep(instructionKey, (before, now) -> false, spotlight, true);
     }
 
     private List<TutorialStep> tutorialSteps(String lessonId) {
         return switch (lessonId) {
             case TutorialRepository.LESSON_BASICS_EDIT -> List.of(
+                    tutorialInfoStep("Tutorial tour: this is the file window. Edit and save your commands here. Press Enter to continue.",
+                            TutorialSpotlight.FILE_WINDOW),
+                    tutorialInfoStep("Tutorial tour: this is the tutorial panel. It always shows the current step. Press Enter to continue.",
+                            TutorialSpotlight.TUTORIAL_PANEL),
+                    tutorialInfoStep("Tutorial tour: this is the mode line. It shows -- NORMAL -- and whether the file is saved. Press Enter to continue.",
+                            TutorialSpotlight.MODE_LINE),
+                    tutorialInfoStep("Tutorial tour: this is the echo area. It shows status messages and command prompts. Press Enter to continue.",
+                            TutorialSpotlight.ECHO_AREA),
                     tutorialStep("Tutorial step: press C-n or Down to move the cursor down one line",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.lineIndex() > before.lineIndex()),
                     tutorialStep("Tutorial step: start a new line, type a comment beginning with #, then save with C-x C-s",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.commentLineCount() > before.commentLineCount()
                                     && now.saveCount() > before.saveCount()),
                     tutorialStep("Tutorial step: press C-c C-r to run this file",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.runCount() > before.runCount()),
                     tutorialStep("Tutorial step: press C-x o to switch to *RedTrace Output*",
+                            TutorialSpotlight.OUTPUT_WINDOW,
                             (before, now) -> isOutputBuffer(now.bufferName())
                                     && !isOutputBuffer(before.bufferName())),
                     tutorialStep("Tutorial step: press C-x o again to return to the file",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !isOutputBuffer(now.bufferName())
                                     && isOutputBuffer(before.bufferName())));
             case TutorialRepository.LESSON_BASICS_WINDOWS -> List.of(
                     tutorialStep("Tutorial step: press C-x 2 to split the current window",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.windowCount() > before.windowCount()),
                     tutorialStep("Tutorial step: press C-x o to switch to the other window",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.selectedWindow() != before.selectedWindow()),
                     tutorialStep("Tutorial step: press C-x 1 to keep only the current window",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.windowCount() < before.windowCount()),
                     tutorialStep("Tutorial step: press C-x C-f, complete with Tab, and open 01-run.mcfunction",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> fileName(now.file()).equals("01-run.mcfunction")
                                     && !fileName(before.file()).equals("01-run.mcfunction")));
             case TutorialRepository.LESSON_RUN, TutorialRepository.LESSON_EXECUTE -> List.of(
                     tutorialStep("Tutorial step: press C-c C-r to run the example",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.runCount() > before.runCount()),
                     tutorialStep("Tutorial step: press C-x o to view *RedTrace Output*",
+                            TutorialSpotlight.OUTPUT_WINDOW,
                             (before, now) -> isOutputBuffer(now.bufferName())
                                     && !isOutputBuffer(before.bufferName())),
                     tutorialStep("Tutorial step: press C-x o again to return to the file",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !isOutputBuffer(now.bufferName())
                                     && isOutputBuffer(before.bufferName())));
             case TutorialRepository.LESSON_FUNCTIONS -> List.of(
                     tutorialStep("Tutorial step: press C-c C-r to run the entry function",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.runCount() > before.runCount()),
                     tutorialStep("Tutorial step: press C-x o to view *RedTrace Output*",
+                            TutorialSpotlight.OUTPUT_WINDOW,
                             (before, now) -> isOutputBuffer(now.bufferName())
                                     && !isOutputBuffer(before.bufferName())),
                     tutorialStep("Tutorial step: press C-x o again to return to the entry function",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !isOutputBuffer(now.bufferName())
                                     && isOutputBuffer(before.bufferName())),
                     tutorialStep("Tutorial step: move to the function rt_tutorial:greet_macro line and press C-c g to open it",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> fileName(now.file()).equals("greet_macro.mcfunction")
                                     && !fileName(before.file()).equals("greet_macro.mcfunction")));
             case TutorialRepository.LESSON_DEBUG -> List.of(
                     tutorialStep("Tutorial step: move to the line say After the function call and press C-x space to set a breakpoint",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !before.breakpointAtCursor() && now.breakpointAtCursor()),
                     tutorialStep("Tutorial step: press C-c C-d to enter debug mode",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !before.debugMode() && now.debugMode()),
                     tutorialStep("Tutorial step: press C-c C-r to start debugging and wait for the breakpoint",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.debugStopCount() > before.debugStopCount()),
                     tutorialStep("Tutorial step: press C-c s to execute the next line",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.debugStopCount() > before.debugStopCount()),
                     tutorialStep("Tutorial step: press C-c n to continue to the end",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.debugFinishCount() > before.debugFinishCount()),
                     tutorialStep("Tutorial step: press C-c C-q to leave debug mode",
+                            TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> before.debugMode() && !now.debugMode()));
             default -> List.of();
         };
@@ -1287,8 +1366,13 @@ public final class EmacsSession {
         }
     }
 
+    enum TutorialSpotlight {
+        NONE, FILE_WINDOW, TUTORIAL_PANEL, MODE_LINE, ECHO_AREA, OUTPUT_WINDOW
+    }
+
     private record TutorialStep(String instructionKey,
-                                BiPredicate<TutorialFacts, TutorialFacts> completed) {
+                                BiPredicate<TutorialFacts, TutorialFacts> completed,
+                                TutorialSpotlight spotlight, boolean waitForEnter) {
     }
 
     private record TutorialFacts(int windowCount, EditorWindow selectedWindow, Path file,

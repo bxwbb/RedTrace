@@ -58,6 +58,15 @@ class TutorialUiTest {
         assertTrue(session.message().contains(step), session.message());
     }
 
+    private static void assertSpotlight(EmacsSession session,
+                                        EmacsSession.TutorialSpotlight target) {
+        assertEquals(target, session.tutorialSpotlight());
+        Screen screen = EmacsRenderer.render(session, 30, 100);
+        assertTrue(screen.lines().stream()
+                        .anyMatch(line -> line.contains(EmacsRenderer.TUTORIAL_SPOTLIGHT_STYLE)),
+                "当前区域应显示教程聚光灯");
+    }
+
     private static EditorBuffer tutorialPanel(EmacsSession session) {
         return session.windows().stream()
                 .map(window -> window.buffer)
@@ -98,7 +107,8 @@ class TutorialUiTest {
             assertTrue(lesson.startsWith(tempDir.resolve("tutorial").resolve("en_us")), lesson.toString());
             assertEquals("00-basics-edit.mcfunction", lesson.getFileName().toString());
             assertTrue(session.buffer().line(0).contains("Lesson 1 practice file"));
-            assertStep(session, "Step 1/5");
+            assertStep(session, "Step 1/9");
+            assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
             EditorBuffer panel = tutorialPanel(session);
             assertTrue(panel != null, "教程应打开右侧只读步骤面板");
             assertTrue(panel.isReadOnly());
@@ -106,31 +116,46 @@ class TutorialUiTest {
             assertTrue(text(panel).contains("Interface"), text(panel));
             assertTrue(text(panel).contains("Left: file window"), text(panel));
             assertTrue(text(panel).contains("Right: this tutorial panel"), text(panel));
-            assertTrue(text(panel).contains("Step 1/5"), text(panel));
+            assertTrue(text(panel).contains("Step 1/9"), text(panel));
+
+            enter(session);
+            assertStep(session, "Step 2/9");
+            assertSpotlight(session, EmacsSession.TutorialSpotlight.TUTORIAL_PANEL);
+            enter(session);
+            assertStep(session, "Step 3/9");
+            assertSpotlight(session, EmacsSession.TutorialSpotlight.MODE_LINE);
+            enter(session);
+            assertStep(session, "Step 4/9");
+            assertSpotlight(session, EmacsSession.TutorialSpotlight.ECHO_AREA);
+            enter(session);
+            assertStep(session, "Step 5/9");
+            assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
 
             press(session, 'n');
-            assertStep(session, "Step 2/5");
+            assertStep(session, "Step 6/9");
 
             // 无关操作不应推进；之后移动光标会恢复底部步骤提示。
             press(session, 'x');
             type(session, "o");
-            assertFalse(session.message().contains("Step 3/5"), session.message());
+            assertFalse(session.message().contains("Step 7/9"), session.message());
             press(session, 'p');
-            assertStep(session, "Step 2/5");
+            assertStep(session, "Step 6/9");
 
             press(session, 'n');
             enter(session);
             type(session, "# hello");
-            assertStep(session, "Step 2/5");
+            assertStep(session, "Step 6/9");
             press(session, 'x', 's');
-            assertStep(session, "Step 3/5");
+            assertStep(session, "Step 7/9");
 
             press(session, 'c', 'r');
-            assertStep(session, "Step 4/5");
+            assertStep(session, "Step 8/9");
+            assertSpotlight(session, EmacsSession.TutorialSpotlight.OUTPUT_WINDOW);
             press(session, 'x');
             type(session, "o");
             assertEquals("*RedTrace Output*", session.buffer().displayName());
-            assertStep(session, "Step 5/5");
+            assertStep(session, "Step 9/9");
+            assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
             press(session, 'x');
             type(session, "o");
             assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
