@@ -11,7 +11,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -30,9 +29,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
     private static final Pattern ANSI = Pattern.compile("\u001B\\[[0-?]*[ -/]*[@-~]");
     private static final int RECENT_OUTPUT_LINES = 12;
     private static final long COMMAND_OUTPUT_QUIET_MILLIS = 250;
-    private static final long COMMAND_MARKER_FALLBACK_QUIET_MILLIS = 1_500;
     private static final long READY_COMMANDS_TIMEOUT_MILLIS = 15_000;
-    static final String COMMAND_MARKER_PREFIX = "rtm_";
 
     @FunctionalInterface
     interface ProcessLauncher {
@@ -44,8 +41,6 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         long lastOutputNanos;
         boolean serverExited;
         boolean collectChat;
-        String completionMarker;
-        boolean completionMarkerSeen;
     }
 
     private final Consumer<String> noticeSink;
@@ -278,15 +273,8 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                 if (consoleOutput != null) {
                     synchronized (commandSignal) {
                         lastChatOutputNanos = System.nanoTime();
-                        if (activeCommand != null) {
-                            boolean completionMarker = activeCommand.completionMarker != null
-                                    && consoleOutput.contains(activeCommand.completionMarker);
-                            if (completionMarker) {
-                                activeCommand.completionMarkerSeen = true;
-                            } else if (!activeCommand.completionMarkerSeen
-                                    && (systemChat || activeCommand.collectChat)) {
-                                activeCommand.lines.add(consoleOutput);
-                            }
+                        if (activeCommand != null && (systemChat || activeCommand.collectChat)) {
+                            activeCommand.lines.add(consoleOutput);
                             activeCommand.lastOutputNanos = System.nanoTime();
                         }
                         commandSignal.notifyAll();
@@ -356,7 +344,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         synchronized (commandLock) {
             try {
                 if (!commands.isEmpty()) {
-                    output = executeWithMarkerInternal(commands, READY_COMMANDS_TIMEOUT_MILLIS,
+                    output = executeCommandsInternal(commands, READY_COMMANDS_TIMEOUT_MILLIS,
                             false, false);
                 }
             } catch (IOException ignored) {
@@ -457,36 +445,7 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
 
     private MinecraftServerCommandOutput executeInternal(String normalized, long timeoutMillis,
                                                           boolean requireRunning) throws IOException {
-        return executeCommandsInternal(List.of(normalized), timeoutMillis, requireRunning, false, null);
-    }
-
-    @Override
-    public MinecraftServerCommandOutput executeWithCompletionMarker(List<String> commands,
-                                                                    long timeoutMillis) throws IOException {
-        return executeWithMarkerInternal(normalizeCommands(commands), timeoutMillis, true, false);
-    }
-
-    @Override
-    public MinecraftServerCommandOutput executeWithChatAndCompletionMarker(List<String> commands,
-                                                                           long timeoutMillis) throws IOException {
-        return executeWithMarkerInternal(normalizeCommands(commands), timeoutMillis, true, true);
-    }
-
-    private MinecraftServerCommandOutput executeWithMarkerInternal(List<String> normalizedCommands,
-                                                                   long timeoutMillis,
-                                                                   boolean requireRunning,
-                                                                   boolean collectChat) throws IOException {
-        if (normalizedCommands == null || normalizedCommands.isEmpty()) {
-            throw new IllegalArgumentException("commands must not be empty");
-        }
-        String marker = COMMAND_MARKER_PREFIX
-                + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-        List<String> commandsWithMarker = new ArrayList<>(normalizedCommands);
-        commandsWithMarker.add("scoreboard players list " + marker);
-        MinecraftServerCommandOutput output = executeCommandsInternal(commandsWithMarker,
-                timeoutMillis, requireRunning, collectChat, marker);
-        return new MinecraftServerCommandOutput(String.join("\n", normalizedCommands),
-                output.lines(), output.timedOut());
+        return executeCommandsInternal(List.of(normalized), timeoutMillis, requireRunning, false);
     }
 
     @Override
@@ -499,14 +458,13 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
         for (String command : commands) {
             normalized.add(normalizeCommand(command));
         }
-        return executeCommandsInternal(normalized, timeoutMillis, true, true, null);
+        return executeCommandsInternal(normalized, timeoutMillis, true, true);
     }
 
     private MinecraftServerCommandOutput executeCommandsInternal(List<String> normalizedCommands,
                                                                  long timeoutMillis,
                                                                  boolean requireRunning,
-                                                                 boolean collectChat,
-                                                                 String completionMarker) throws IOException {
+                                                                 boolean collectChat) throws IOException {
         if (normalizedCommands == null || normalizedCommands.isEmpty()) {
             throw new IllegalArgumentException("commands must not be empty");
         }
@@ -527,7 +485,6 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
             }
             CommandExchange exchange = new CommandExchange();
             exchange.collectChat = collectChat;
-            exchange.completionMarker = completionMarker;
             synchronized (commandSignal) {
                 activeCommand = exchange;
                 exchange.lastOutputNanos = System.nanoTime();
@@ -545,14 +502,9 @@ public final class MinecraftServerProcess implements MinecraftServerLifecycle {
                 boolean timedOut = false;
                 synchronized (commandSignal) {
                     long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
-                    long quietNanos = TimeUnit.MILLISECONDS.toNanos(completionMarker == null
-                            ? COMMAND_OUTPUT_QUIET_MILLIS
-                            : COMMAND_MARKER_FALLBACK_QUIET_MILLIS);
+                    long quietNanos = TimeUnit.MILLISECONDS.toNanos(COMMAND_OUTPUT_QUIET_MILLIS);
                     while (true) {
                         long now = System.nanoTime();
-                        if (exchange.completionMarkerSeen) {
-                            break;
-                        }
                         if (exchange.serverExited) {
                             timedOut = exchange.lines.isEmpty();
                             break;

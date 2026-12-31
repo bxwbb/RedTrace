@@ -7,9 +7,8 @@ import java.util.List;
  * 通过 Minecraft 服务端控制台的标准输入/输出执行命令并读取反馈。
  *
  * <p>命令会串行发送。普通执行的返回值只包含控制台记录的 {@code System chat:} 文本反馈；
- * {@link #executeWithChat(List, long)} 还可以收集聊天广播行；支持完成标记的实现可以用
- * {@link #executeWithCompletionMarker(List, long)} 在收到唯一标记后立即返回，不必等待静默窗口。
- * 这里不包含结构化的命令返回码，没有文本反馈且不支持标记的命令会等待到超时并返回空输出。</p>
+ * {@link #executeWithChat(List, long)} 还可以收集聊天广播行。这里不包含结构化的命令返回码，
+ * 没有文本反馈的命令会等待到超时并返回空输出。</p>
  */
 public interface MinecraftServerCommandConsole {
     long DEFAULT_COMMAND_TIMEOUT_MILLIS = 5_000;
@@ -31,24 +30,6 @@ public interface MinecraftServerCommandConsole {
     default MinecraftServerCommandOutput executeWithChat(List<String> commands, long timeoutMillis)
             throws IOException {
         return execute(String.join("\n", commands), timeoutMillis);
-    }
-
-    /**
-     * 执行一批命令，并在返回前等待一条唯一的服务端反馈完成标记，而不是等待固定静默窗口。
-     * 返回结果不包含标记行；默认实现退化为普通执行，以兼容测试替身和不支持标记的通道。
-     */
-    default MinecraftServerCommandOutput executeWithCompletionMarker(
-            List<String> commands, long timeoutMillis) throws IOException {
-        if (commands.size() == 1) {
-            return execute(commands.getFirst(), timeoutMillis);
-        }
-        return executeWithChat(commands, timeoutMillis);
-    }
-
-    /** 与 {@link #executeWithCompletionMarker} 相同，但同时收集聊天广播行。 */
-    default MinecraftServerCommandOutput executeWithChatAndCompletionMarker(
-            List<String> commands, long timeoutMillis) throws IOException {
-        return executeWithChat(commands, timeoutMillis);
     }
 
     /**

@@ -145,15 +145,21 @@ class MinecraftServerDebugLifecycleUiTest {
     }
 
     @Test
-    void debugTagRemoveUpdatesLocalTagsAndMirrorsWithoutWaiting() throws Exception {
+    void debugTagRemoveExecutesOnServerAndRefreshesTagsByUuid() throws Exception {
         EditorLocalization.Snapshot snapshot = EditorLocalization.snapshot();
         try {
             EditorLocalization.initialize(tempDir, Locale.US);
+            String playerUuid = "00000001-0000-0002-0000-000300000004";
             FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
             server.readyOnStart = true;
             server.readyOutputLines = List.of(
                     "Steve has the following entity data: {id:\"minecraft:player\","
                             + "UUID:[I;1,2,3,4],Tags:[\"remove_me\",\"keep\"]}");
+            server.executeOutputLinesByCommand.put(
+                    "tag @a remove remove_me", List.of("Removed tag 'remove_me' from Steve"));
+            server.executeOutputLinesByCommand.put(
+                    "data get entity " + playerUuid + " Tags",
+                    List.of("Steve has the following entity data: [\"from_server\",\"keep\"]"));
             Path file = write("remove-tag.mcfunction", "tag @a remove remove_me\n");
             EmacsSession session = session(file, server);
 
@@ -161,12 +167,14 @@ class MinecraftServerDebugLifecycleUiTest {
             press(session, 'c', 'r');
             pumpUntil(session, () -> session.debugSession() == null);
 
-            assertEquals(List.of(), server.executedCommands,
-                    "tag remove 不应等待服务端反馈或回读 Tags");
-            assertEquals(List.of("tag @a remove remove_me"), server.sentCommands);
+            assertEquals(List.of(
+                    "tag @a remove remove_me",
+                    "data get entity " + playerUuid + " Tags"), server.executedCommands);
+            assertEquals(List.of(), server.sentCommands);
             GameContext loaded = session.gameContextSnapshot();
             assertEquals(1, loaded.entities().size());
             String snbt = loaded.entities().getFirst().toSnbt();
+            assertTrue(snbt.contains("from_server"), snbt);
             assertTrue(snbt.contains("keep"), snbt);
             assertTrue(!snbt.contains("remove_me"), snbt);
             assertTrue(session.message().startsWith("Debug simulation finished"), session.message());
