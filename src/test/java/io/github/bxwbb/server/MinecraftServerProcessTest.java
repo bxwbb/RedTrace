@@ -252,6 +252,32 @@ class MinecraftServerProcessTest {
     }
 
     @Test
+    void completionMarkerReturnsWithoutWaitingForQuietAndHidesTheMarkerLine() throws Exception {
+        installFakeServer();
+        FakeLauncher launcher = new FakeLauncher();
+        MinecraftServerProcess server = new MinecraftServerProcess(ignored -> { }, launcher, 500, 200);
+        server.start(tempDir, settings());
+        launcher.process.sayReady();
+        awaitStatus(server, MinecraftServerStatus.RUNNING);
+        launcher.process.commandResponses.put("help", "Line one\nLine two");
+
+        MinecraftServerCommandOutput help = server.executeWithCompletionMarker(
+                List.of("help"), 4_000);
+        assertEquals(List.of("Line one", "Line two"), help.lines());
+        assertFalse(help.timedOut());
+
+        long started = System.nanoTime();
+        MinecraftServerCommandOutput silent = server.executeWithCompletionMarker(
+                List.of("silent"), 4_000);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        assertTrue(silent.lines().isEmpty(), silent.lines().toString());
+        assertFalse(silent.timedOut(), "完成标记应让无文本反馈的命令立即结束");
+        assertTrue(elapsedMillis < 1_000,
+                "完成标记应避免等待 250ms 静默窗口或完整超时，实际 " + elapsedMillis + "ms");
+        server.stop();
+    }
+
+    @Test
     void executeWithChatCollectsEntitySayLinesWithoutLeakingIntoOrdinaryExecute() throws Exception {
         installFakeServer();
         FakeLauncher launcher = new FakeLauncher();
@@ -351,7 +377,10 @@ class MinecraftServerProcessTest {
                         "tick freeze",
                         "gamerule keep_inventory true",
                         "gamerule random_tick_speed 5"),
-                launcher.process.receivedCommands);
+                launcher.process.receivedCommands.stream()
+                        .filter(command -> !command.startsWith("scoreboard players list "
+                                + MinecraftServerProcess.COMMAND_MARKER_PREFIX))
+                        .toList());
         awaitCondition(() -> !readyOutputs.isEmpty());
         MinecraftServerCommandOutput readyOutput = readyOutputs.getFirst();
         assertEquals(List.of(
@@ -639,6 +668,13 @@ class MinecraftServerProcessTest {
                         if (!ignoreStop) {
                             exit(0);
                         }
+                        continue;
+                    }
+                    if (stripped.startsWith("scoreboard players list "
+                            + MinecraftServerProcess.COMMAND_MARKER_PREFIX)) {
+                        String holder = stripped.substring("scoreboard players list ".length());
+                        writeLine("[00:00:00] [Server thread/INFO]: System chat: "
+                                + holder + " has no scores to show");
                         continue;
                     }
                     String response = commandResponses.get(stripped);

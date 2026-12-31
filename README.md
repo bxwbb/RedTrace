@@ -219,6 +219,7 @@ System.out.println(output.text());   // The game is frozen
 ```
 
 - `execute(String)` 默认等待 5 秒；`execute(String, long timeoutMillis)` 可自定义超时。
+- `executeWithCompletionMarker(List<String>, long)` / `executeWithChatAndCompletionMarker(List<String>, long)` 会在批次末尾追加一个唯一的 `scoreboard players list rtm_<8位随机值>` 查询作为完成标记；服务端输出该标记行后立即返回，不等待 250ms 静默窗口，标记行本身不会出现在 `lines` 中。数据包持续运行、调试、服务端计分板同步、实体刷新、块探测和就绪命令均使用该协议；测试替身或不支持标记的实现自动退化为普通执行。
 - 命令可以带或不带开头的 `/`；命令串行发送，一次只执行一条。
 - `send(String)` 只发送命令并等待写入完成，不等待或返回文本反馈；如果服务器仍在启动，会等待其进入 `RUNNING` 后再写入。它和 `execute` 共用串行队列，保证发送顺序。
 - `MinecraftServerLifecycle.setReadyCommands(List<String>)` 可在 `start` 前设置服务器就绪后依次执行的命令；这些命令全部发送并收集完反馈后才进入 `RUNNING`。手动启动用它发送 `tick freeze`；调试启动用它发送 `tick freeze`、当前上下文的全部 gamerule、`execute as @a run data get entity @s UUID` 和 `execute as @e run data get entity @s`。
@@ -226,7 +227,7 @@ System.out.println(output.text());   // The game is frozen
 - `execute` 开始前会等待此前 `send` 命令的文本反馈排空，避免把镜像命令的反馈误收为自身输出。
 - `MinecraftServerCommandOutput` 包含规范化后的 `command`、不可变的 `lines`、`timedOut`，以及 `text()`（按行拼接）和 `hasOutput()`。
 - 只收集服务端日志中 `System chat:` 后面的文本反馈；它不包含 Minecraft 内部的命令返回码。
-- 没有文本反馈的命令会等待到超时，返回空输出并设置 `timedOut=true`；有反馈的命令在最后一条反馈后的短暂静默后返回。多行反馈会合并到 `lines`。
+- 普通 `execute` / `executeWithChat` 对没有文本反馈的命令会等待到超时，返回空输出并设置 `timedOut=true`；有反馈的命令在最后一条反馈后的短暂静默后返回。使用完成标记的调用在收到标记后立即返回；标记查询本身无文本时会由服务端返回持有者名并触发完成。多行反馈会合并到 `lines`。
 
 ### 函数与谓词超链接
 
@@ -1235,6 +1236,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 为 Minecraft 服务端控制台命令增加完成标记与提前返回协议：查询批次末尾追加唯一的 `scoreboard players list rtm_<8位随机值>`，收到服务端反馈中的该标记后立即结束，不再等待 250ms 输出静默窗口；无文本反馈的命令也能快速完成并返回空 `lines`。持续数据包运行、调试、实体/计分板同步、块探测、服务端镜像回读、手动服务端就绪命令和自动启动就绪命令均已接入；测试替身默认退化为原行为。新增真实进程标记回显、空输出立即返回和标记行过滤回归测试。
 - 优化 `M-x run` 的服务端同步：每个 tick 开始刷新一次实体列表并清空本 tick 的计分项缓存；tick 内按“持有者 + 计分项”懒加载，同 tick 后续读取直接复用本地缓存，下一 tick 再重新刷新。`tag remove` 改为直接修改本地实体 `Tags` 列表并在成功后异步镜像，不再等待服务端回显或回读；自动启动服务端前把数据包中除函数和函数标签外的内容复制到 `world/datapacks/redtrace-<包名>`。新增 tick 缓存、标签直接修改、数据包复制和启动复制回归测试。
 - 函数识别改为始终整体严格校验：只要函数文件（主函数、被调函数或宏展开后的函数）中含有无法解析的命令行，包括 RedTrace 尚未支持的命令，该函数就不会被识别，也不会执行其中任何一行；错误会在 `*RedTrace Output*` 中报告。被调用函数出错只让调用行失败，入口标签中的无效目标函数会被报错并跳过，同一标签的其他函数和后续 tick 继续执行。`M-x run` 与调试运行均采用这一规则；旧的“跳过无法解析的行”设置已移除，旧 `RedTrace.ini` 中的 `skip_unparsable_lines` 会被忽略。新增调用函数、入口标签、调试运行以及持续运行跳过坏函数的回归测试。
 - 为 `M-x run` 的数据包输出窗口增加自动滚动（默认开启）：每次刷新把视图移到最新输出；新增 `C-c a` 快捷键和 `M-x toggle-datapack-output-auto-scroll` 命令切换自动滚动，关闭后保留手动查看位置。新增输出滚动与快捷键回归测试。

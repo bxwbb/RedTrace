@@ -1515,7 +1515,7 @@ public final class EmacsSession {
                     }
                     MinecraftServerCommandOutput output;
                     try {
-                        output = lifecycle.executeWithChat(commands,
+                        output = lifecycle.executeWithChatAndCompletionMarker(commands,
                                 MINECRAFT_SERVER_USE_COMMANDS_TIMEOUT_MILLIS);
                     } catch (IOException | RuntimeException exception) {
                         boolean current;
@@ -1736,7 +1736,8 @@ public final class EmacsSession {
                 if (lifecycle == null) {
                     throw new IOException("Minecraft server is not running");
                 }
-                return Optional.of(lifecycle.execute(command).lines());
+                return Optional.of(lifecycle.executeWithCompletionMarker(
+                        List.of(command), MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS).lines());
             }
 
             @Override
@@ -1823,8 +1824,9 @@ public final class EmacsSession {
         if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
             return Optional.empty();
         }
-        MinecraftServerCommandOutput output = lifecycle.execute(
-                blockDimensionCommand(dimension, "data get block " + x + " " + y + " " + z));
+        MinecraftServerCommandOutput output = lifecycle.executeWithCompletionMarker(
+                List.of(blockDimensionCommand(dimension, "data get block " + x + " " + y + " " + z)),
+                MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS);
         if (output.timedOut()) {
             return Optional.empty();
         }
@@ -1871,8 +1873,10 @@ public final class EmacsSession {
                 lifecycle.send(prefix + "if block " + x + " " + y + " " + z + " "
                         + predicate.cacheKey() + " run scoreboard players set "
                         + BLOCK_PROBE_HOLDER + " " + BLOCK_PROBE_OBJECTIVE + " 1");
-                MinecraftServerCommandOutput output = lifecycle.execute(
-                        "scoreboard players get " + BLOCK_PROBE_HOLDER + " " + BLOCK_PROBE_OBJECTIVE);
+        MinecraftServerCommandOutput output = lifecycle.executeWithCompletionMarker(
+                List.of("scoreboard players get " + BLOCK_PROBE_HOLDER + " "
+                        + BLOCK_PROBE_OBJECTIVE),
+                MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS);
                 Integer score = scoreFromServerFeedback(output.lines(), BLOCK_PROBE_OBJECTIVE);
                 return score == null ? Optional.empty() : Optional.of(score != 0);
             } finally {
@@ -1967,7 +1971,8 @@ public final class EmacsSession {
         }
         long timeout = Math.max(MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS,
                 5_000L + holders.size() * 10L);
-        MinecraftServerCommandOutput output = lifecycle.executeWithChat(commands, timeout);
+        MinecraftServerCommandOutput output =
+                lifecycle.executeWithChatAndCompletionMarker(commands, timeout);
         requireServerSyncCompleted(output);
         Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
         Set<String> clearKeys = new HashSet<>();
@@ -2059,7 +2064,8 @@ public final class EmacsSession {
         }
         long timeout = Math.max(MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS,
                 5_000L + holders.size() * 10L);
-        MinecraftServerCommandOutput output = lifecycle.executeWithChat(commands, timeout);
+        MinecraftServerCommandOutput output =
+                lifecycle.executeWithChatAndCompletionMarker(commands, timeout);
         requireServerSyncCompleted(output);
         Map<String, Map<String, Integer>> scores = new LinkedHashMap<>();
         Set<String> clearKeys = new HashSet<>();
@@ -2102,12 +2108,14 @@ public final class EmacsSession {
     /** 读取服务端实体列表；缺少 id 时按 UUID 补回玩家类型。 */
     private List<NbtCompound> fetchServerEntities(MinecraftServerLifecycle lifecycle)
             throws IOException {
-        MinecraftServerCommandOutput entitiesOutput =
-                lifecycle.execute(MINECRAFT_ENTITY_QUERY_COMMAND);
+        MinecraftServerCommandOutput entitiesOutput = lifecycle.executeWithCompletionMarker(
+                List.of(MINECRAFT_ENTITY_QUERY_COMMAND),
+                MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS);
         requireServerSyncCompleted(entitiesOutput);
         if (hasEntityDataWithoutId(entitiesOutput)) {
-            MinecraftServerCommandOutput playersOutput =
-                    lifecycle.execute(MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND);
+            MinecraftServerCommandOutput playersOutput = lifecycle.executeWithCompletionMarker(
+                    List.of(MINECRAFT_PLAYER_ENTITY_QUERY_COMMAND),
+                    MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS);
             requireServerSyncCompleted(playersOutput);
             List<String> combinedLines = new ArrayList<>(entitiesOutput.lines());
             combinedLines.addAll(playersOutput.lines());
@@ -2146,7 +2154,8 @@ public final class EmacsSession {
             }
             long timeout = Math.max(MinecraftServerCommandConsole.DEFAULT_COMMAND_TIMEOUT_MILLIS,
                     5_000L + holders.size() * 10L);
-            MinecraftServerCommandOutput output = lifecycle.executeWithChat(commands, timeout);
+            MinecraftServerCommandOutput output =
+                    lifecycle.executeWithChatAndCompletionMarker(commands, timeout);
             requireServerSyncCompleted(output);
             parseScoreboardListFeedback(output.lines(), holders, objectives, scores, clearKeys);
         }
