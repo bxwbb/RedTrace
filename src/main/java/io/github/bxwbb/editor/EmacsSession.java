@@ -330,6 +330,17 @@ public final class EmacsSession {
     private long tutorialSaveCount;
     private long tutorialRunCount;
     private long tutorialDownMoveCount;
+    private long tutorialUpMoveCount;
+    private long tutorialRightMoveCount;
+    private long tutorialLeftMoveCount;
+    private long tutorialWordForwardCount;
+    private long tutorialWordBackwardCount;
+    private long tutorialPageDownCount;
+    private long tutorialPageUpCount;
+    private long tutorialLineStartCount;
+    private long tutorialLineEndCount;
+    private long tutorialBufferStartCount;
+    private long tutorialBufferEndCount;
     private long tutorialDebugStopCount;
     private long tutorialDebugFinishCount;
     private long tutorialCopyCount;
@@ -1170,6 +1181,17 @@ public final class EmacsSession {
                 tutorialSaveCount,
                 tutorialRunCount,
                 tutorialDownMoveCount,
+                tutorialUpMoveCount,
+                tutorialRightMoveCount,
+                tutorialLeftMoveCount,
+                tutorialWordForwardCount,
+                tutorialWordBackwardCount,
+                tutorialPageDownCount,
+                tutorialPageUpCount,
+                tutorialLineStartCount,
+                tutorialLineEndCount,
+                tutorialBufferStartCount,
+                tutorialBufferEndCount,
                 tutorialDebugStopCount,
                 tutorialDebugFinishCount,
                 debugMode,
@@ -1319,6 +1341,53 @@ public final class EmacsSession {
         return new TutorialStep(instructionKey, (before, now) -> false, spotlight, true);
     }
 
+    /** 当前光标是否停在当前行的指定检查点文字开头。 */
+    private boolean tutorialCursorAtMarker(String marker) {
+        if (selected == null || selected.lineIndex < 0
+                || selected.lineIndex >= selected.buffer.lineCount()) {
+            return false;
+        }
+        int column = selected.buffer.line(selected.lineIndex).indexOf(marker);
+        return column >= 0 && selected.charOffset == column;
+    }
+
+    /** 当前光标是否停在包含指定标记的行的行尾。 */
+    private boolean tutorialCursorAtLineEndWithMarker(String marker) {
+        if (selected == null || selected.lineIndex < 0
+                || selected.lineIndex >= selected.buffer.lineCount()) {
+            return false;
+        }
+        String line = selected.buffer.line(selected.lineIndex);
+        return line.contains(marker) && selected.charOffset == line.length();
+    }
+
+    /** 当前光标是否停在包含指定标记的行的行首。 */
+    private boolean tutorialCursorAtLineStartWithMarker(String marker) {
+        return selected != null && selected.lineIndex >= 0
+                && selected.lineIndex < selected.buffer.lineCount()
+                && selected.charOffset == 0
+                && selected.buffer.line(selected.lineIndex).contains(marker);
+    }
+
+    /** 当前光标是否停在当前行指定单词的开头。 */
+    private boolean tutorialCursorAtWordStart(String word) {
+        if (selected == null || selected.lineIndex < 0
+                || selected.lineIndex >= selected.buffer.lineCount()) {
+            return false;
+        }
+        int column = selected.buffer.line(selected.lineIndex).indexOf(word);
+        return column >= 0 && selected.charOffset == column;
+    }
+
+    private boolean tutorialCursorAtBufferEnd() {
+        if (selected == null || selected.buffer.lineCount() == 0) {
+            return false;
+        }
+        int last = selected.buffer.lineCount() - 1;
+        return selected.lineIndex == last
+                && selected.charOffset == selected.buffer.line(last).length();
+    }
+
     private List<TutorialStep> tutorialSteps(String lessonId) {
         return switch (lessonId) {
             case TutorialRepository.LESSON_BASICS_EDIT -> List.of(
@@ -1332,8 +1401,6 @@ public final class EmacsSession {
                             TutorialSpotlight.MODE_LINE),
                     tutorialInfoStep("Tutorial tour: this is the echo area. It shows status messages and command prompts. Press Enter to continue.",
                             TutorialSpotlight.ECHO_AREA),
-                    tutorialInfoStep("Tutorial info: cursor movement. Up/Down/Left/Right or C-p/C-n/C-b/C-f move one line or character; C-a/C-e move to line start/end; M-f/M-b move by word (M- means press Esc first); M-< / M-> move to buffer start/end; C-v/M-v page down/up. Try them freely, then press Enter to continue.",
-                            TutorialSpotlight.FILE_WINDOW),
                     tutorialStep("Tutorial step: press C-n or Down to move the cursor down one line; Enter inserts a new line and does not count",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> now.downMoveCount() > before.downMoveCount()),
@@ -1361,6 +1428,59 @@ public final class EmacsSession {
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !isOutputBuffer(now.bufferName())
                                     && isOutputBuffer(before.bufferName())));
+            case TutorialRepository.LESSON_CURSOR -> List.of(
+                    tutorialStep("Tutorial step: cursor quest 1/13: press C-n or Down to reach the line with [1DOWN], then use C-f/C-b to stop exactly on the checkpoint",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.downMoveCount() > before.downMoveCount()
+                                    && tutorialCursorAtMarker("[1DOWN]")),
+                    tutorialStep("Tutorial step: cursor quest 2/13: press C-p or Up to reach the line with [2UP], then use C-f/C-b to stop exactly on the checkpoint",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.upMoveCount() > before.upMoveCount()
+                                    && tutorialCursorAtMarker("[2UP]")),
+                    tutorialStep("Tutorial step: cursor quest 3/13: press C-f or Right and stop on the [3RIGHT] checkpoint",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.rightMoveCount() > before.rightMoveCount()
+                                    && tutorialCursorAtMarker("[3RIGHT]")),
+                    tutorialStep("Tutorial step: cursor quest 4/13: press C-b or Left and stop on the [4LEFT] checkpoint",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.leftMoveCount() > before.leftMoveCount()
+                                    && tutorialCursorAtMarker("[4LEFT]")),
+                    tutorialStep("Tutorial step: cursor quest 5/13: move to the long line and press C-e or End to reach the end of that line, just after [5EOL]",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.lineEndCount() > before.lineEndCount()
+                                    && tutorialCursorAtLineEndWithMarker("[5EOL]")),
+                    tutorialStep("Tutorial step: cursor quest 6/13: press C-a or Home to return to the start of the long line",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.lineStartCount() > before.lineStartCount()
+                                    && tutorialCursorAtLineStartWithMarker("[6BOL]")),
+                    tutorialStep("Tutorial step: cursor quest 7/13: press M-f repeatedly to jump forward by words and stop on the section sign § after TENGOAL",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.wordForwardCount() > before.wordForwardCount()
+                                    && tutorialCursorAtMarker("§")),
+                    tutorialStep("Tutorial step: cursor quest 8/13: press M-b repeatedly to jump backward by words and stop at the start of TENGOAL",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.wordBackwardCount() > before.wordBackwardCount()
+                                    && tutorialCursorAtWordStart("TENGOAL")),
+                    tutorialStep("Tutorial step: cursor quest 9/13: press M-< (Esc then <) to jump to the buffer start, line 1 column 1",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.bufferStartCount() > before.bufferStartCount()
+                                    && now.lineIndex() == 0 && now.charOffset() == 0),
+                    tutorialStep("Tutorial step: cursor quest 10/13: press M-> (Esc then >) to jump to the buffer end, at the end of the last line",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.bufferEndCount() > before.bufferEndCount()
+                                    && tutorialCursorAtBufferEnd()),
+                    tutorialStep("Tutorial step: cursor quest 11/13: press M-< again to return to the top before the page jump",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.bufferStartCount() > before.bufferStartCount()
+                                    && now.lineIndex() == 0 && now.charOffset() == 0),
+                    tutorialStep("Tutorial step: cursor quest 12/13: press C-v or PageDown to jump to the lower page, then use C-n/C-p to stop on the [11PAGEDOWN] checkpoint",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.pageDownCount() > before.pageDownCount()
+                                    && tutorialCursorAtMarker("[11PAGEDOWN]")),
+                    tutorialStep("Tutorial step: cursor quest 13/13: press M-v or PageUp to jump back to the upper page, then use C-n/C-p to stop on the [12PAGEUP] checkpoint",
+                            TutorialSpotlight.FILE_WINDOW,
+                            (before, now) -> now.pageUpCount() > before.pageUpCount()
+                                    && tutorialCursorAtMarker("[12PAGEUP]")));
             case TutorialRepository.LESSON_BASICS_WINDOWS -> List.of(
                     tutorialStep("Tutorial step: press C-x 2 to split the current window",
                             TutorialSpotlight.FILE_WINDOW,
@@ -1545,7 +1665,13 @@ public final class EmacsSession {
 
     private record TutorialFacts(int windowCount, EditorWindow selectedWindow, Path file,
                                  String bufferName, int lineIndex, int charOffset, int commentLineCount,
-                                 long saveCount, long runCount, long downMoveCount, long debugStopCount,
+                                 long saveCount, long runCount, long downMoveCount,
+                                 long upMoveCount, long rightMoveCount, long leftMoveCount,
+                                 long wordForwardCount, long wordBackwardCount,
+                                 long pageDownCount, long pageUpCount,
+                                 long lineStartCount, long lineEndCount,
+                                 long bufferStartCount, long bufferEndCount,
+                                 long debugStopCount,
                                  long debugFinishCount, boolean debugMode, boolean debugActive,
                                  boolean paused, boolean breakpointAtCursor,
                                  boolean hoverPreviewVisible, boolean markActive, boolean regionNonEmpty,
@@ -7005,6 +7131,7 @@ public final class EmacsSession {
             ensureCursorVisible();
             return;
         }
+        tutorialRightMoveCount++;
         clearMessageAndEnsureVisible();
     }
 
@@ -7020,18 +7147,21 @@ public final class EmacsSession {
             ensureCursorVisible();
             return;
         }
+        tutorialLeftMoveCount++;
         clearMessageAndEnsureVisible();
     }
 
     public void moveBeginningOfLine() {
         selected.goalColumn = -1;
         selected.charOffset = 0;
+        tutorialLineStartCount++;
         clearMessageAndEnsureVisible();
     }
 
     public void moveEndOfLine() {
         selected.goalColumn = -1;
         selected.charOffset = currentLine().length();
+        tutorialLineEndCount++;
         clearMessageAndEnsureVisible();
     }
 
@@ -7054,6 +7184,12 @@ public final class EmacsSession {
         selected.charOffset = DisplayWidth.offsetAtVisualColumn(currentLine(), selected.goalColumn);
         if (deltaLines == 1) {
             tutorialDownMoveCount++;
+        } else if (deltaLines == -1) {
+            tutorialUpMoveCount++;
+        } else if (deltaLines > 1) {
+            tutorialPageDownCount++;
+        } else if (deltaLines < -1) {
+            tutorialPageUpCount++;
         }
         clearMessageAndEnsureVisible();
     }
@@ -7073,6 +7209,7 @@ public final class EmacsSession {
             return;
         }
         applyPosition(position);
+        tutorialWordForwardCount++;
     }
 
     public void moveWordBackward() {
@@ -7090,12 +7227,14 @@ public final class EmacsSession {
             return;
         }
         applyPosition(position);
+        tutorialWordBackwardCount++;
     }
 
     public void moveBufferStart() {
         selected.lineIndex = 0;
         selected.charOffset = 0;
         selected.goalColumn = -1;
+        tutorialBufferStartCount++;
         clearMessageAndEnsureVisible();
     }
 
@@ -7103,6 +7242,7 @@ public final class EmacsSession {
         selected.lineIndex = selected.buffer.lineCount() - 1;
         selected.charOffset = currentLine().length();
         selected.goalColumn = -1;
+        tutorialBufferEndCount++;
         clearMessageAndEnsureVisible();
     }
 

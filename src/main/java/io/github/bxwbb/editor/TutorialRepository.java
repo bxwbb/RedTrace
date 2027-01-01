@@ -17,6 +17,7 @@ import java.util.Set;
  */
 final class TutorialRepository {
     static final String LESSON_BASICS_EDIT = "basics-edit";
+    static final String LESSON_CURSOR = "cursor";
     static final String LESSON_BASICS_WINDOWS = "basics-windows";
     static final String LESSON_RUN = "run";
     static final String LESSON_EXECUTE = "execute";
@@ -40,25 +41,28 @@ final class TutorialRepository {
     private static final List<Lesson> LESSONS = List.of(
             new Lesson(LESSON_BASICS_EDIT, "Tutorial 1: Editor basics - move, type and save",
                     "00-basics-edit.mcfunction", "00-basics-edit.mcfunction"),
-            new Lesson(LESSON_BASICS_WINDOWS, "Tutorial 2: Windows, prefix keys and M-x",
+            new Lesson(LESSON_CURSOR, "Tutorial 2: Cursor quest - master cursor movement",
+                    "01-cursor-quest.mcfunction", "01-cursor-quest.mcfunction"),
+            new Lesson(LESSON_BASICS_WINDOWS, "Tutorial 3: Windows, prefix keys and M-x",
                     "00-basics-windows.mcfunction", "00-basics-windows.mcfunction"),
-            new Lesson(LESSON_RUN, "Tutorial 3: Run your first commands",
+            new Lesson(LESSON_RUN, "Tutorial 4: Run your first commands",
                     "01-run.mcfunction", "01-run.mcfunction"),
-            new Lesson(LESSON_EXECUTE, "Tutorial 4: Execute and conditions",
+            new Lesson(LESSON_EXECUTE, "Tutorial 5: Execute and conditions",
                     "02-execute.mcfunction", "02-execute.mcfunction"),
-            new Lesson(LESSON_FUNCTIONS, "Tutorial 5: Functions and macros",
+            new Lesson(LESSON_FUNCTIONS, "Tutorial 6: Functions and macros",
                     "03-functions", "03-functions/data/rt_tutorial/function/start.mcfunction"),
-            new Lesson(LESSON_DEBUG, "Tutorial 6: Breakpoints and debugging",
+            new Lesson(LESSON_DEBUG, "Tutorial 7: Breakpoints and debugging",
                     "04-debug", "04-debug/data/rt_tutorial/function/debug.mcfunction"),
-            new Lesson(LESSON_SERVER, "Tutorial 7: Server, client and game context",
+            new Lesson(LESSON_SERVER, "Tutorial 8: Server, client and game context",
                     "05-server.mcfunction", "05-server.mcfunction"),
-            new Lesson(LESSON_EDITOR_TOOLS, "Tutorial 8: Editor tools and diagnostics",
+            new Lesson(LESSON_EDITOR_TOOLS, "Tutorial 9: Editor tools and diagnostics",
                     "06-editor.mcfunction", "06-editor.mcfunction"),
-            new Lesson(LESSON_COMMANDS, "Tutorial 9: Commands and data reference",
+            new Lesson(LESSON_COMMANDS, "Tutorial 10: Commands and data reference",
                     "07-commands.mcfunction", "07-commands.mcfunction"));
 
     private static final List<String> FILES = List.of(
             "00-basics-edit.mcfunction",
+            "01-cursor-quest.mcfunction",
             "00-basics-windows.mcfunction",
             "01-run.mcfunction",
             "02-execute.mcfunction",
@@ -87,7 +91,7 @@ final class TutorialRepository {
         return lessonId;
     }
 
-    /** 1 起始的课程序号，用于教程提示中的“第 N / 6 课”。 */
+    /** 1 起始的课程序号，用于教程提示中的“第 N / M 课”。 */
     static int lessonNumber(String lessonId) {
         for (int i = 0; i < LESSONS.size(); i++) {
             if (LESSONS.get(i).id().equals(lessonId)) {
