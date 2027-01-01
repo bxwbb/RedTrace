@@ -49,30 +49,39 @@ public final class EmacsTerminal {
                 }
             });
 
+            // 输入轮询要比 100ms 的后台 tick/重绘周期更密：光标移动和教程检查点必须在按键后
+            // 立即处理并刷新画面，不能等到下一次定时刷新。
+            final long inputPollMillis = 16;
+            final long idleRefreshMillis = 100;
+            long lastTickMillis = 0;
+            renderFrame(session, terminal, display);
+            long lastRenderMillis = System.currentTimeMillis();
             while (!session.isQuitRequested()) {
-                session.processDebugEvents();
-                session.tickHover(System.currentTimeMillis());
-                session.tickServerDownload();
-                session.tickMinecraftServer();
-                session.tickMinecraftClientProgress();
-                Size size = terminal.getSize();
-                int rows = size.getRows() > 0 ? size.getRows() : 24;
-                int columns = size.getColumns() > 0 ? size.getColumns() : 80;
-
-                if (rows >= 3 && columns >= 20) {
-                    Screen screen = EmacsRenderer.render(session, rows, columns);
-                    List<AttributedString> rendered = new ArrayList<>(screen.lines().size());
-                    for (String line : screen.lines()) {
-                        rendered.add(AttributedString.fromAnsi(line));
-                    }
-                    display.resize(rows, columns);
-                    display.update(rendered, screen.jlineCursorPosition(columns));
-                    terminal.flush();
+                long nowMillis = System.currentTimeMillis();
+                if (nowMillis - lastTickMillis >= idleRefreshMillis) {
+                    session.processDebugEvents();
+                    session.tickHover(nowMillis);
+                    session.tickServerDownload();
+                    session.tickMinecraftServer();
+                    session.tickMinecraftClientProgress();
+                    lastTickMillis = nowMillis;
                 }
 
-                KeyEvent key = decoder.poll(100);
-                if (key != null) {
+                KeyEvent key = decoder.poll(inputPollMillis);
+                boolean keyHandled = key != null;
+                if (keyHandled) {
                     session.handleKey(key);
+                    if (session.isQuitRequested()) {
+                        break;
+                    }
+                }
+
+                long renderNowMillis = System.currentTimeMillis();
+                if (!keyHandled && renderNowMillis - lastRenderMillis < idleRefreshMillis) {
+                    continue;
+                }
+                if (renderFrame(session, terminal, display)) {
+                    lastRenderMillis = renderNowMillis;
                 }
             }
             return 0;
@@ -92,5 +101,23 @@ public final class EmacsTerminal {
                 }
             }
         }
+    }
+
+    private static boolean renderFrame(EmacsSession session, Terminal terminal, Display display) {
+        Size size = terminal.getSize();
+        int rows = size.getRows() > 0 ? size.getRows() : 24;
+        int columns = size.getColumns() > 0 ? size.getColumns() : 80;
+        if (rows < 3 || columns < 20) {
+            return false;
+        }
+        Screen screen = EmacsRenderer.render(session, rows, columns);
+        List<AttributedString> rendered = new ArrayList<>(screen.lines().size());
+        for (String line : screen.lines()) {
+            rendered.add(AttributedString.fromAnsi(line));
+        }
+        display.resize(rows, columns);
+        display.update(rendered, screen.jlineCursorPosition(columns));
+        terminal.flush();
+        return true;
     }
 }
