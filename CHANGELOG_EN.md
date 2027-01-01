@@ -2,6 +2,11 @@
 
 ### Unreleased
 
+- (No new changes yet.)
+
+### v1.4.0
+
+- Fixed the release scripts still looking for the changelog in the READMEs: `.github/scripts/check_release.py` and `release_notes.py` now read the standalone `CHANGELOG.md` / `CHANGELOG_EN.md` files, so release validation and release-notes generation keep working.
 - Added a built-in read-only internal wiki: the start menu's `Internal wiki...` item or `M-x wiki` opens an English/Chinese manual (quick start, shortcuts, editing/regions/saving, windows/Dired/navigation, running/output, debugging, server/client/context, commands and data reference, and the tutorial/wiki itself). Pages link to each other with `[wiki:page]`; move to a link line and press Enter, and `[wiki:index]` returns home. Pages are read-only, headings are bold and colored, links are cyan and underlined, and content follows the interface language without writing to the application directory.
 - Greatly simplified both READMEs: user-manual material (shortcuts, editing/windows, debugging, server, tutorial and the full command reference) moved into the internal wiki, leaving the README focused on the overview, quick start, developer APIs, project layout, tests and contributing. The wiki gained five pages — Language, configuration and terminal; Output command reference; World command reference; Data and execute reference; SNBT and NBT paths — for 14 pages per language. Changelog and test coverage details now live in standalone `CHANGELOG*.md` and `docs/TEST_COVERAGE*.md` files.
 - Fixed Lesson 8's manual-server step not advancing after the server was started: the step now advances automatically when the manual server reaches `RUNNING` and still accepts Enter to skip; the background server tick drives the tutorial refresh, so no extra key press is required.

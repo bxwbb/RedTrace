@@ -29,7 +29,7 @@ import java.nio.file.Path;
 /** RedTrace 命令行入口。 */
 public final class BatchMain {
 
-    public static final String VERSION = "1.3.0";
+    public static final String VERSION = "1.4.0";
 
     private BatchMain() {
     }

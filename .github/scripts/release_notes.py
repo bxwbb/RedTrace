@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build user-facing GitHub Release notes from the README changelog."""
+"""Build user-facing GitHub Release notes from the CHANGELOG files."""
 
 from pathlib import Path
 import os
@@ -44,7 +44,7 @@ def version_tags(path: Path) -> list[str]:
 
 
 def previous_tag(root: Path, tag: str) -> str | None:
-    tags = version_tags(root / "README.md") or version_tags(root / "README_EN.md")
+    tags = version_tags(root / "CHANGELOG.md") or version_tags(root / "CHANGELOG_EN.md")
     try:
         index = tags.index(tag)
     except ValueError:
@@ -63,11 +63,11 @@ def main() -> int:
     if not tag.startswith("v"):
         tag = "v" + tag
     root = Path(__file__).resolve().parents[2]
-    zh = extract_section(root / "README.md", tag)
-    en = extract_section(root / "README_EN.md", tag)
+    zh = extract_section(root / "CHANGELOG.md", tag)
+    en = extract_section(root / "CHANGELOG_EN.md", tag)
     if zh is None and en is None:
         print(
-            f"CHANGELOG section '### {tag}' not found in README.md or README_EN.md; "
+            f"CHANGELOG section '### {tag}' not found in CHANGELOG.md or CHANGELOG_EN.md; "
             "archive the Unreleased changelog as this version before tagging.",
             file=sys.stderr,
         )

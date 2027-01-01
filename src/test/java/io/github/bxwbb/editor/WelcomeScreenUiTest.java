@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WelcomeScreenUiTest {
     @Test
     void welcomeShowsCharacterLogoFooterAndNoLineNumberGutter() {
-        EmacsSession session = new EmacsSession(WelcomeScreen.create("1.3.0"));
+        EmacsSession session = new EmacsSession(WelcomeScreen.create("1.4.0"));
         session.resize(45, 130);
         Screen screen = EmacsRenderer.render(session, 45, 130);
         assertEquals("*RedTrace Welcome*", session.buffer().displayName());
@@ -19,7 +19,7 @@ class WelcomeScreenUiTest {
                 org.jline.utils.AttributedString.stripAnsi(line)).toList());
         assertTrue(rendered.contains("bh#8@$$$$$'"), "应显示 title.txt 字符画");
         assertTrue(rendered.contains("Welcome to RedTrace"));
-        assertTrue(rendered.contains("Minecraft Java Edition 26.3 | RedTrace 1.3.0"));
+        assertTrue(rendered.contains("Minecraft Java Edition 26.3 | RedTrace 1.4.0"));
         assertTrue(rendered.contains("C-x C-f  Open file"));
         assertTrue(rendered.contains("Enter  Start *scratch*"));
         assertFalse(screen.plainLine(0).stripLeading().matches("^\\d+\\s.*"),
@@ -28,7 +28,7 @@ class WelcomeScreenUiTest {
 
     @Test
     void narrowTerminalClipsCharacterArtInsteadOfWrappingIt() {
-        EmacsSession session = new EmacsSession(WelcomeScreen.create("1.3.0"));
+        EmacsSession session = new EmacsSession(WelcomeScreen.create("1.4.0"));
         session.resize(12, 60);
         EmacsRenderer.render(session, 12, 60);
         assertEquals(1, EmacsRenderer.wrappedRowCount(session.selectedWindow(), 0));
@@ -37,7 +37,7 @@ class WelcomeScreenUiTest {
 
     @Test
     void enterDismissesWelcomeIntoEditableScratchBuffer() {
-        EmacsSession session = new EmacsSession(WelcomeScreen.create("1.3.0"));
+        EmacsSession session = new EmacsSession(WelcomeScreen.create("1.4.0"));
         session.resize(45, 130);
         session.handleKey(KeyEvent.special(KeyEvent.Kind.ENTER));
         assertFalse(session.buffer().isWelcome());

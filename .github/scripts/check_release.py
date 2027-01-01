@@ -44,9 +44,9 @@ def main() -> int:
     if batch_version != version:
         failures.append(f"BatchMain.VERSION={batch_version!r}, tag requires {version!r}")
 
-    for readme in ("README.md", "README_EN.md"):
-        if not has_changelog_section(root / readme, tag):
-            failures.append(f"{readme} has no non-empty '### {tag}' changelog section")
+    for changelog in ("CHANGELOG.md", "CHANGELOG_EN.md"):
+        if not has_changelog_section(root / changelog, tag):
+            failures.append(f"{changelog} has no non-empty '### {tag}' changelog section")
 
     expected = {
         f"RedTrace-{version}-cli-all.jar",

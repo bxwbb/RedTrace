@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-**Current version: v1.3.0**
+**Current version: v1.4.0**
 
 > **Simulation target: Minecraft: Java Edition 26.3**
 
@@ -42,13 +42,13 @@ Requirements: JDK 21. The repository includes the Gradle wrapper.
 # Build the runnable editor fat jar and the lightweight API jar
 .\gradlew.bat shadowJar apiJar
 # Editor JAR: includes JLine and the built-in editor/CLI; runnable with java -jar
-java -jar build\libs\RedTrace-1.3.0-cli-all.jar examples\hello.mcfunction
+java -jar build\libs\RedTrace-1.4.0-cli-all.jar examples\hello.mcfunction
 # API JAR: embeddable debugger core without the editor or JLine
-# build\libs\RedTrace-1.3.0-api.jar
+# build\libs\RedTrace-1.4.0-api.jar
 
 # Batch runner (minimal example / complete traced example)
 .\gradlew.bat runBatch --args="examples/hello.mcfunction"
-java -cp build\libs\RedTrace-1.3.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
+java -cp build\libs\RedTrace-1.4.0-cli-all.jar io.github.bxwbb.cli.BatchMain --trace examples\pack\data\demo\function\main.mcfunction
 
 # Tests
 .\gradlew.bat test
@@ -64,7 +64,7 @@ On Linux/macOS use `./gradlew` and `/` path separators.
 
 ```kotlin
 dependencies {
-    implementation(files("libs/RedTrace-1.3.0-api.jar"))
+    implementation(files("libs/RedTrace-1.4.0-api.jar"))
 }
 ```
 

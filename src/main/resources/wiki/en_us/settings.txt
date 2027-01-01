@@ -6,7 +6,7 @@
 
 On startup the editor reads or creates RedTrace.ini next to the jar and loads JSON language files from the sibling language/ directory:
 
-RedTrace-1.3.0-cli-all.jar
+RedTrace-1.4.0-cli-all.jar
 RedTrace.ini
 language/
   zh_cn.json
