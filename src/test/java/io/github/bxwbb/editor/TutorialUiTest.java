@@ -731,4 +731,35 @@ class TutorialUiTest {
             EditorLocalization.restore(previous);
         }
     }
+
+    @Test
+    void serverLessonAdvancesWhenManualServerBecomesReady() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        EmacsSession session = null;
+        try {
+            initializeEnglish();
+            session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            FakeMinecraftServerLifecycle server = new FakeMinecraftServerLifecycle();
+            server.readyOnStart = false;
+            session.setMinecraftServerLifecycle(server);
+            session.resize(30, 120);
+            choose(session, "tutorial:server");
+            assertStep(session, "Step 1/6");
+
+            session.handleKey(KeyEvent.meta('x'));
+            type(session, "mts -s");
+            enter(session);
+            assertPanelStep(session, "Step 1/6");
+            assertTrue(server.startCalls > 0, "mts -s 应已请求启动服务端");
+
+            server.ready();
+            session.tickMinecraftServer();
+            assertStep(session, "Step 2/6");
+        } finally {
+            if (session != null) {
+                session.close();
+            }
+            EditorLocalization.restore(previous);
+        }
+    }
 }

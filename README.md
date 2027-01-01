@@ -310,7 +310,7 @@ System.out.println(output.text());   // The game is frozen
   5. 第 5 课：`execute` 条件与结果存储（3 步）——运行包含 `if`/`unless data` 与 `execute store result` 的示例并查看输出；
   6. 第 6 课：函数与宏（5 步）——运行入口函数、查看输出、返回，然后把光标停在 `rt_tutorial:greet_macro` 上等待约 300ms；悬停预览出现后本步自动推进，最后按 `C-c g` 打开函数；
   7. 第 7 课：断点与调试（13 步）——在第一条 `say` 行（也就是 `execute ... run function` 上一行）按 `C-x space` 设置断点（行号栏出现红色圆点）、`C-c C-d` 进入调试模式、`C-c C-r` 启动并暂停在断点；暂停后按 `Enter` 展开 Game context，按 `C-n`/`C-p` 逐层选中 `Storage` 和 `rt_demo:demo` 并展开查看 `count`；按 `C-c s` 触发下一行 `execute ... run function` 的 execute 预演执行树和 `i Into / s Over` 提示（提示保留在 echo area），再按 `i` 步入 `debug_step.mcfunction`；在函数内按 `C-c s` 步过一行，按 `C-c n` 继续到结束，最后 `C-c C-q` 退出调试；
-  8. 第 8 课：服务端、客户端与游戏上下文（6 步）——说明如何用 `M-x` 输入 `mts -s`/`mts -rs` 手动启动服务端（含 `-Xms`/`-Xmx`、EULA/下载与 `Settings -> Minecraft server` 设置）；随后实际按 `M-x` 运行 `mts` 查看用法（只显示帮助，不启动服务端）；再说明 `mts -j "PlayerName"` 加入客户端、`mts -c`/`-u`/`-ue`/`-us` 服务端命令、`C-c C-l`/`C-c C-w` 载入/保存游戏上下文，以及 mode line 最右端灰/黄/绿的服务端状态；
+  8. 第 8 课：服务端、客户端与游戏上下文（6 步）——说明如何用 `M-x` 输入 `mts -s`/`mts -rs` 手动启动服务端（含 `-Xms`/`-Xmx`、EULA/下载与 `Settings -> Minecraft server` 设置）；**服务端启动并进入 `RUNNING` 后第 1 步会自动进入下一步**，暂时不想启动也可按 `Enter` 跳过；随后实际按 `M-x` 运行 `mts` 查看用法（只显示帮助，不启动服务端）；再说明 `mts -j "PlayerName"` 加入客户端、`mts -c`/`-u`/`-ue`/`-us` 服务端命令、`C-c C-l`/`C-c C-w` 载入/保存游戏上下文，以及 mode line 最右端灰/黄/绿的服务端状态；
   9. 第 9 课：编辑器工具与诊断（12 步）——实际用 `C-SPC` 设 mark、移动光标选中区域、`M-w` 复制、`C-g` 取消、`C-x h` 全选、`C-w` 剪切、`C-y` 粘贴回来并 `C-c s` 保存；随后说明 `C-x C-f` 的 Dired（`Enter` 打开、`^` 返回上级、目录只读）、`C-c !` 诊断卡片与 `Esc` 关闭、函数/标签/谓词/方块/实体/物品链接的 `C-c g` 与悬停预览、`M-x` 补全/历史、`M-g g`、`C-l`、`C-x +`/`C-x ^`/`C-x -`/`C-x }`/`C-x {` 等导航与窗口尺寸操作；
   10. 第 10 课：命令与数据速查（7 步）——先用 4 步说明 `data`/NBT、计分板与世界命令、`say`/`tellraw`/`title` 输出、`execute`/`function`/`return` 与宏参数；然后实际按 `C-c C-r` 运行包含 `data merge`/`data get`、`scoreboard` 和 `execute store` 的练习文件，`C-x o` 查看结果，再返回文件窗口。
 - “光标闯关”的地图文件以只读缓冲区打开：mode line 显示 `[RO]`，尝试编辑只会提示缓冲区只读，不会破坏检查点；从教程目录进入或通过 `C-x C-f`/`M-x find-file` 手动打开都保持只读。该课不使用整窗聚光高亮，让地图、光标和检查点保留原有语法高亮，避免教程高亮盖住目标。
@@ -1244,6 +1244,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 修复第 8 课“手动服务端”步骤启动服务端后不自动前进：该步现在同时接受“手动服务端进入 `RUNNING` 自动推进”和原有的“按 Enter 跳过”；服务端就绪由后台服务端 tick 驱动教程刷新，不需要再按一次键。
 - 修复全屏重绘偶发残留上一帧零散字符：升级 JLine 3.30.4 → 4.7.1（包含 Windows 虚拟终端换行路径与全屏同步输出修复），并禁用 JLine 的插入/删除行滚动优化，避免高频刷新时终端中间帧留下残影。
 - 移除操作步骤的整窗聚光高亮（文件窗口、输出窗口和教程面板），尤其第 7 课调试代码、Game context 树和 execute 执行树不再被黄色覆盖，恢复并保留原始语法高亮、选区、光标和树样式；只保留第 1 课界面导览的 4 个区域高亮，以及 mode line/echo area 说明步骤的高亮和连接线。
 - 降低按键到画面刷新的延迟：终端主循环从每 100ms 检查输入改为每 16ms 检查，并在按键处理后立即重绘；悬停/诊断/服务器后台 tick 仍保持约 100ms。光标闯关的检查点判定仍在按键处理结束时立即执行，不再等下一轮定时刷新。

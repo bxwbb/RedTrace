@@ -1208,7 +1208,8 @@ public final class EmacsSession {
                 Set.copyOf(debugTreeExpanded),
                 debugTreeSelectedPath,
                 debugCallStepPromptActive,
-                tutorialServerUsageCount);
+                tutorialServerUsageCount,
+                manualMinecraftServerRunning());
     }
 
     private int tutorialEditorWindowCount() {
@@ -1339,6 +1340,13 @@ public final class EmacsSession {
 
     private static TutorialStep tutorialInfoStep(String instructionKey, TutorialSpotlight spotlight) {
         return new TutorialStep(instructionKey, (before, now) -> false, spotlight, true);
+    }
+
+    /** 说明步骤，但允许在完成某个动作后自动推进；按 Enter 仍可跳过。 */
+    private static TutorialStep tutorialInfoOrActionStep(
+            String instructionKey, TutorialSpotlight spotlight,
+            BiPredicate<TutorialFacts, TutorialFacts> completed) {
+        return new TutorialStep(instructionKey, completed, spotlight, true);
     }
 
     /** 当前光标是否停在当前行的指定检查点文字开头。 */
@@ -1572,8 +1580,9 @@ public final class EmacsSession {
                             TutorialSpotlight.NONE,
                             (before, now) -> before.debugMode() && !now.debugMode()));
             case TutorialRepository.LESSON_SERVER -> List.of(
-                    tutorialInfoStep("Tutorial info: manual server. In normal mode press M-x and enter mts -s to start the manual Minecraft server. mts -rs cleans runtime files first; you can append -Xms<size> and -Xmx<size>. If the server or EULA is missing, RedTrace asks; Settings -> Minecraft server configures IP, port, Java, proxy, EULA, client directory and the server download.",
-                            TutorialSpotlight.ECHO_AREA),
+                    tutorialInfoOrActionStep("Tutorial info: manual server. To try it now, press M-x and enter mts -s to start the manual Minecraft server; when the server reaches RUNNING this step advances automatically. mts -rs cleans runtime files first; you can append -Xms<size> and -Xmx<size>. If the server or EULA is missing, RedTrace asks; Settings -> Minecraft server configures IP, port, Java, proxy, EULA, client directory and the server download. If you do not want to start it now, press Enter to skip ahead.",
+                            TutorialSpotlight.ECHO_AREA,
+                            (before, now) -> now.manualServerRunning()),
                     tutorialStep("Tutorial step: press M-x, type mts and press Enter. RedTrace prints the mts usage in the echo area; this only shows help and does not start a server.",
                             TutorialSpotlight.ECHO_AREA,
                             (before, now) -> now.serverUsageCount() > before.serverUsageCount()),
@@ -1676,8 +1685,9 @@ public final class EmacsSession {
                                  boolean paused, boolean breakpointAtCursor,
                                  boolean hoverPreviewVisible, boolean markActive, boolean regionNonEmpty,
                                  long copyCount, long killCount, long yankCount, long markWholeCount,
-                                 Set<String> debugTreeExpanded, String debugTreeSelectedPath,
-                                 boolean debugCallStepPromptActive, long serverUsageCount) {
+                Set<String> debugTreeExpanded, String debugTreeSelectedPath,
+                                 boolean debugCallStepPromptActive, long serverUsageCount,
+                                 boolean manualServerRunning) {
     }
 
     private void showStartMenu(String screenId) {
@@ -3247,6 +3257,17 @@ public final class EmacsSession {
         return commandText.isEmpty() ? null : commandText;
     }
 
+    /** 当前是否有一个已就绪的手动 Minecraft 服务端（用于教程自动推进）。 */
+    private boolean manualMinecraftServerRunning() {
+        MinecraftServerLifecycle lifecycle = serverLifecycle;
+        if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
+            return false;
+        }
+        synchronized (minecraftServerStateLock) {
+            return minecraftServerOwner == MinecraftServerOwner.MANUAL;
+        }
+    }
+
     private boolean canUseMinecraftServerCommand() {
         MinecraftServerLifecycle lifecycle = serverLifecycle;
         if (lifecycle == null || lifecycle.status() != MinecraftServerStatus.RUNNING) {
@@ -3789,6 +3810,8 @@ public final class EmacsSession {
                 }
             }
         }
+        // 服务端启动/就绪可能由后台进程异步完成，教程需要在没有按键的情况下自动前进。
+        tutorialTick();
     }
 
     private boolean simulationThreadActive() {
