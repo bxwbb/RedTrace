@@ -20,6 +20,9 @@ public final class EmacsTerminal {
 
     public static int run(EmacsSession session, Terminal terminal) throws IOException {
         Display display = new Display(terminal, true);
+        // 全屏编辑器的内容刷新很频繁；禁用 JLine 的插入/删除行“滚动优化”，避免 Windows
+        // 终端在高频刷新时因中间滚动状态留下上一帧的字符残影。
+        display.setScrollOptimization(false);
         Attributes originalAttributes = terminal.enterRawMode();
         Attributes rawAttributes = new Attributes(originalAttributes);
         // JLine 的 enterRawMode 不一定会关闭 ISIG。ISIG 打开时 C-c 会成为 SIGINT 直接杀掉 JVM，

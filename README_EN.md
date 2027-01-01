@@ -1075,6 +1075,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Fixed occasional scattered characters left from the previous frame during full-screen redraws: upgraded JLine 3.30.4 → 4.7.1 (which includes the Windows virtual terminal wrap-path and full-screen synchronized-output fixes) and disabled JLine's insert/delete-line scroll optimization so high-frequency refreshes cannot leave intermediate-frame artifacts.
 - Removed whole-window spotlight overlays from action steps (file window, output window and tutorial panel). In particular, Lesson 7's debug code, Game context tree and execute trees are no longer covered in yellow, so syntax highlighting, regions, the cursor and tree styles keep their original colors. Only Lesson 1's four interface-tour highlights and the mode line/echo area explanation highlights with connectors remain.
 - Reduced key-to-display latency: the terminal loop now checks input every 16ms instead of every 100ms and redraws immediately after handling a key, while hover/diagnostic/server background ticks remain at about 100ms. Cursor Quest checkpoint evaluation still runs immediately at the end of key handling instead of waiting for the next periodic refresh.
 - The Cursor Quest map now opens as a read-only buffer (the mode line shows `[RO]`, both from the tutorial list and via `C-x C-f`) so editing cannot break the checkpoints; the lesson no longer draws a whole-window tutorial spotlight, preserving the map text, cursor and syntax highlighting.
