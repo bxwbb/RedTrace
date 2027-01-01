@@ -638,6 +638,14 @@ class TutorialUiTest {
                     session.buffer().line(1));
             assertTrue(session.message().contains("第一条 say 命令行"), session.message());
             assertFalse(session.message().contains("Before the function call"), session.message());
+            String treePrompt = EditorLocalization.t(
+                    "Tutorial step: at the pause, look below the paused line. The pale-blue block is the inline summary of the command just executed, and below it is the tree starting with Game context. Press Enter to expand the Game context node (press Enter again if it is currently expanded).");
+            assertTrue(treePrompt.contains("以“游戏上下文”开头"), treePrompt);
+            assertFalse(treePrompt.contains("Game context"), treePrompt);
+            String storagePrompt = EditorLocalization.t(
+                    "Tutorial step: press C-n or Down to move the white tree selection from Game context to Storage");
+            assertTrue(storagePrompt.contains("“游戏上下文”") && storagePrompt.contains("“存储”"),
+                    storagePrompt);
         } finally {
             EditorLocalization.restore(previous);
         }
