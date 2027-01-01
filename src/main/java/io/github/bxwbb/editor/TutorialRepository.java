@@ -28,6 +28,11 @@ final class TutorialRepository {
     static final String LESSON_COMMANDS = "commands";
 
     private static final String[] LANGUAGES = {"zh_cn", "en_us"};
+    /**
+     * 只读教程课：示例文件是闯关地图或固定参考数据，编辑会破坏流程。
+     * 这些课打开时缓冲区带 [RO]，鼠标/键盘无法修改，但仍可运行、移动和搜索。
+     */
+    private static final Set<String> READ_ONLY_LESSONS = Set.of(LESSON_CURSOR);
     private static final Path FALLBACK_DIRECTORY =
             Path.of(System.getProperty("java.io.tmpdir"), "redtrace-tutorial").toAbsolutePath().normalize();
 
@@ -236,5 +241,15 @@ final class TutorialRepository {
             }
         }
         return null;
+    }
+
+    static boolean isReadOnlyLesson(String lessonId) {
+        return READ_ONLY_LESSONS.contains(lessonId);
+    }
+
+    /** 文件属于只读教程课时，无论从教程目录还是 C-x C-f 打开都使用只读缓冲区。 */
+    static boolean isReadOnlyFile(Path file) {
+        String lessonId = lessonIdFor(file);
+        return lessonId != null && isReadOnlyLesson(lessonId);
     }
 }

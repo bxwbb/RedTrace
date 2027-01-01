@@ -148,6 +148,7 @@ class TutorialUiTest {
 
             choose(session, "tutorial:basics-edit");
             assertTrue(session.buffer().isMcFunction());
+            assertTrue(session.buffer().isEditable(), "第 1 课仍应可编辑并保存");
             Path lesson = session.buffer().path().orElseThrow();
             assertTrue(lesson.startsWith(tempDir.resolve("tutorial").resolve("en_us")), lesson.toString());
             assertEquals("00-basics-edit.mcfunction", lesson.getFileName().toString());
@@ -262,6 +263,16 @@ class TutorialUiTest {
             session.resize(30, 120);
             choose(session, "tutorial:cursor");
             assertStep(session, "Step 1/13");
+            assertTrue(session.buffer().isReadOnly(), "光标闯关地图应以只读缓冲区打开");
+            assertFalse(session.buffer().isEditable());
+            String mapFirstLine = session.buffer().line(0);
+            type(session, "X");
+            assertEquals(mapFirstLine, session.buffer().line(0), "只读地图不应被编辑");
+            assertTrue(session.message().contains("read-only"), session.message());
+            assertFalse(session.buffer().isModified());
+            assertEquals(EmacsSession.TutorialSpotlight.NONE, session.tutorialSpotlight(),
+                    "光标闯关不应使用整窗聚光高亮");
+            assertNoSpotlight(session);
 
             // 第 1 关：向下到达 [1DOWN]，再横向对齐检查点。
             for (int i = 0; i < 6; i++) {
@@ -273,6 +284,7 @@ class TutorialUiTest {
                 press(session, 'f');
             }
             assertStep(session, "Step 2/13");
+            assertNoSpotlight(session);
 
             // 第 2 关：向上到达 [2UP]。
             press(session, 'p');
@@ -339,6 +351,13 @@ class TutorialUiTest {
             moveCursorTo(session, 16, 8);
             assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
             assertTrue(TutorialRepository.completed().contains("cursor"));
+
+            // 即使是手动 C-x C-f 打开这张地图，也必须是只读的。
+            EmacsSession manual = new EmacsSession(
+                    EditorBuffer.open(TutorialRepository.entryFile("run")));
+            manual.resize(30, 120);
+            assertTrue(manual.openFile(TutorialRepository.entryFile("cursor").toString()));
+            assertTrue(manual.buffer().isReadOnly());
         } finally {
             EditorLocalization.restore(previous);
         }
@@ -357,6 +376,15 @@ class TutorialUiTest {
         while (session.selectedWindow().charOffset > charOffset) {
             press(session, 'b');
         }
+    }
+
+    private static void assertNoSpotlight(EmacsSession session) {
+        assertEquals(EmacsSession.TutorialSpotlight.NONE, session.tutorialSpotlight());
+        Screen screen = EmacsRenderer.render(session, 30, 120);
+        String spotlightBackground = "48;2;250;214;120";
+        assertFalse(screen.lines().stream()
+                        .anyMatch(line -> line.contains(spotlightBackground)),
+                "光标闯关不应绘制整窗聚光高亮");
     }
 
     @Test

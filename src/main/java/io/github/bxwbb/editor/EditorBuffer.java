@@ -117,6 +117,15 @@ public final class EditorBuffer {
     }
 
     public static EditorBuffer open(Path path) throws IOException {
+        return open(path, false);
+    }
+
+    /** 只读地打开一个文本文件；用于不能误编辑的教程地图等。 */
+    public static EditorBuffer openReadOnly(Path path) throws IOException {
+        return open(path, true);
+    }
+
+    private static EditorBuffer open(Path path, boolean readOnly) throws IOException {
         Path normalized = path.toAbsolutePath().normalize();
         if (!Files.exists(normalized)) {
             throw new NoSuchFileException(normalized.toString(), null, "文件不存在");
@@ -133,7 +142,8 @@ public final class EditorBuffer {
         content = content.replace("\r\n", "\n").replace('\r', '\n');
         String[] split = content.split("\n", -1);
         String name = normalized.getFileName() == null ? normalized.toString() : normalized.getFileName().toString();
-        return new EditorBuffer(normalized, name, List.of(split), false, List.of(), separator, bom);
+        return new EditorBuffer(normalized, name, List.of(split), false, List.of(), separator, bom,
+                readOnly);
     }
 
     private static String detectLineSeparator(String content) {

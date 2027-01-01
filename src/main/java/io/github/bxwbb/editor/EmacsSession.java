@@ -1430,55 +1430,55 @@ public final class EmacsSession {
                                     && isOutputBuffer(before.bufferName())));
             case TutorialRepository.LESSON_CURSOR -> List.of(
                     tutorialStep("Tutorial step: cursor quest 1/13: press C-n or Down to reach the line with [1DOWN], then use C-f/C-b to stop exactly on the checkpoint",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.downMoveCount() > before.downMoveCount()
                                     && tutorialCursorAtMarker("[1DOWN]")),
                     tutorialStep("Tutorial step: cursor quest 2/13: press C-p or Up to reach the line with [2UP], then use C-f/C-b to stop exactly on the checkpoint",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.upMoveCount() > before.upMoveCount()
                                     && tutorialCursorAtMarker("[2UP]")),
                     tutorialStep("Tutorial step: cursor quest 3/13: press C-f or Right and stop on the [3RIGHT] checkpoint",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.rightMoveCount() > before.rightMoveCount()
                                     && tutorialCursorAtMarker("[3RIGHT]")),
                     tutorialStep("Tutorial step: cursor quest 4/13: press C-b or Left and stop on the [4LEFT] checkpoint",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.leftMoveCount() > before.leftMoveCount()
                                     && tutorialCursorAtMarker("[4LEFT]")),
                     tutorialStep("Tutorial step: cursor quest 5/13: move to the long line and press C-e or End to reach the end of that line, just after [5EOL]",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.lineEndCount() > before.lineEndCount()
                                     && tutorialCursorAtLineEndWithMarker("[5EOL]")),
                     tutorialStep("Tutorial step: cursor quest 6/13: press C-a or Home to return to the start of the long line",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.lineStartCount() > before.lineStartCount()
                                     && tutorialCursorAtLineStartWithMarker("[6BOL]")),
                     tutorialStep("Tutorial step: cursor quest 7/13: press M-f repeatedly to jump forward by words and stop on the section sign § after TENGOAL",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.wordForwardCount() > before.wordForwardCount()
                                     && tutorialCursorAtMarker("§")),
                     tutorialStep("Tutorial step: cursor quest 8/13: press M-b repeatedly to jump backward by words and stop at the start of TENGOAL",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.wordBackwardCount() > before.wordBackwardCount()
                                     && tutorialCursorAtWordStart("TENGOAL")),
                     tutorialStep("Tutorial step: cursor quest 9/13: press M-< (Esc then <) to jump to the buffer start, line 1 column 1",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.bufferStartCount() > before.bufferStartCount()
                                     && now.lineIndex() == 0 && now.charOffset() == 0),
                     tutorialStep("Tutorial step: cursor quest 10/13: press M-> (Esc then >) to jump to the buffer end, at the end of the last line",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.bufferEndCount() > before.bufferEndCount()
                                     && tutorialCursorAtBufferEnd()),
                     tutorialStep("Tutorial step: cursor quest 11/13: press M-< again to return to the top before the page jump",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.bufferStartCount() > before.bufferStartCount()
                                     && now.lineIndex() == 0 && now.charOffset() == 0),
                     tutorialStep("Tutorial step: cursor quest 12/13: press C-v or PageDown to jump to the lower page, then use C-n/C-p to stop on the [11PAGEDOWN] checkpoint",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.pageDownCount() > before.pageDownCount()
                                     && tutorialCursorAtMarker("[11PAGEDOWN]")),
                     tutorialStep("Tutorial step: cursor quest 13/13: press M-v or PageUp to jump back to the upper page, then use C-n/C-p to stop on the [12PAGEUP] checkpoint",
-                            TutorialSpotlight.FILE_WINDOW,
+                            TutorialSpotlight.NONE,
                             (before, now) -> now.pageUpCount() > before.pageUpCount()
                                     && tutorialCursorAtMarker("[12PAGEUP]")));
             case TutorialRepository.LESSON_BASICS_WINDOWS -> List.of(
@@ -6800,7 +6800,9 @@ public final class EmacsSession {
             Path path = resolveInputPath(input);
             EditorBuffer opened = Files.isDirectory(path)
                     ? EditorBuffer.openDirectory(path)
-                    : EditorBuffer.open(path);
+                    : (TutorialRepository.isReadOnlyFile(path)
+                    ? EditorBuffer.openReadOnly(path)
+                    : EditorBuffer.open(path));
             if (tutorialFlow != null && TutorialRepository.lessonIdFor(path) == null) {
                 endTutorialFlow();
             }
