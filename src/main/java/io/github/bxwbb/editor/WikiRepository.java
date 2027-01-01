@@ -20,8 +20,13 @@ final class WikiRepository {
             new Page("run", "Running commands and output"),
             new Page("debug", "Debugging workflow"),
             new Page("server", "Server, client and game context"),
+            new Page("settings", "Language, configuration and terminal"),
             new Page("reference", "Commands and data reference"),
-            new Page("tutorial", "Tutorial and this wiki"));
+            new Page("tutorial", "Tutorial and this wiki"),
+            new Page("commands-output", "Output command reference"),
+            new Page("commands-world", "World command reference"),
+            new Page("commands-data", "Data and execute reference"),
+            new Page("nbt", "SNBT and NBT paths"));
 
     private WikiRepository() {
     }

@@ -89,8 +89,9 @@ class WikiUiTest {
             choose(session, "wiki");
             assertEquals(StartMenus.WIKI, session.buffer().menu().id());
             assertEquals(List.of("wiki:quickstart", "wiki:keys", "wiki:editing", "wiki:windows",
-                            "wiki:run", "wiki:debug", "wiki:server", "wiki:reference",
-                            "wiki:tutorial", "back"),
+                            "wiki:run", "wiki:debug", "wiki:server", "wiki:settings",
+                            "wiki:reference", "wiki:tutorial", "wiki:commands-output",
+                            "wiki:commands-world", "wiki:commands-data", "wiki:nbt", "back"),
                     session.buffer().menu().items().stream().map(ChoiceMenu.Item::id).toList());
             assertEquals("Quick start and common workflows",
                     session.buffer().menu().items().getFirst().label());
@@ -136,6 +137,15 @@ class WikiUiTest {
             enter(session);
             assertEquals(lineCount, session.buffer().lineCount());
             assertTrue(session.message().contains("No wiki link on this line"), session.message());
+
+            session.selectedWindow().lineIndex = lineContaining(session, "[wiki:index]");
+            enter(session);
+            assertEquals(StartMenus.WIKI, session.buffer().menu().id());
+            choose(session, "wiki:reference");
+            session.selectedWindow().lineIndex = lineContaining(session, "[wiki:commands-data]");
+            enter(session);
+            assertTrue(session.buffer().displayName().contains("Data and execute reference"),
+                    session.buffer().displayName());
         } finally {
             EditorLocalization.restore(previous);
         }

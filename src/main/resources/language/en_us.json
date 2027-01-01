@@ -496,5 +496,10 @@
     "Unknown wiki page: %s":  "Unknown wiki page: %s",
     "Wiki page: %s (move to a [wiki:name] link line and press Enter; M-x wiki returns to the home)":  "Wiki page: %s (move to a [wiki:name] link line and press Enter; M-x wiki returns to the home)",
     "Failed to load wiki page: %s":  "Failed to load wiki page: %s",
-    "No wiki link on this line":  "No wiki link on this line"
+    "No wiki link on this line":  "No wiki link on this line",
+    "Language, configuration and terminal":  "Language, configuration and terminal",
+    "Output command reference":  "Output command reference",
+    "World command reference":  "World command reference",
+    "Data and execute reference":  "Data and execute reference",
+    "SNBT and NBT paths":  "SNBT and NBT paths"
 }

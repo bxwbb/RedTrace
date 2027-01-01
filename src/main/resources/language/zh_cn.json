@@ -496,5 +496,10 @@
     "Unknown wiki page: %s":  "未知的 wiki 页面：%s",
     "Wiki page: %s (move to a [wiki:name] link line and press Enter; M-x wiki returns to the home)":  "Wiki 页面：%s（把光标移到 [wiki:名称] 链接行按 Enter；M-x wiki 返回目录）",
     "Failed to load wiki page: %s":  "加载 wiki 页面失败：%s",
-    "No wiki link on this line":  "这一行没有 [wiki:...] 链接"
+    "No wiki link on this line":  "这一行没有 [wiki:...] 链接",
+    "Language, configuration and terminal":  "语言、配置与终端",
+    "Output command reference":  "输出命令参考",
+    "World command reference":  "世界命令参考",
+    "Data and execute reference":  "数据与 execute 参考",
+    "SNBT and NBT paths":  "SNBT 与 NBT 路径"
 }

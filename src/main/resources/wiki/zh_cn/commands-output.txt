@@ -1,0 +1,88 @@
+== 输出命令参考 ==
+[wiki:index] 返回 wiki 目录
+[wiki:reference] 返回命令与数据速查
+
+== say ==
+
+say 你好，世界
+say
+
+把 say 后的整行当作消息；消息开头的空白分隔符会被去掉，行尾空白保留。空消息也允许。按 Java 版 /say 的默认聊天格式 [%sender] %content 显示，模拟器没有执行者模型，因此固定使用 [Unknow]  作为普通样式的发送者前缀，例如 say 你好 输出 [Unknow] 你好。消息内容支持 Java 版 § 格式码（样式只作用于消息，不作用于 [Unknow]  前缀）；say 不会像 tellraw 那样解析 JSON 文本组件，也不会替换 @a 等选择器，因此 say {"text":"hi"} 会原样显示这个 JSON 文本。
+
+== tellraw ==
+
+tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
+tellraw @a [{"text":"part 1 "},{"text":"part 2"}]
+
+tellraw 的语法是目标选择器加一个 JSON 文本组件；目标选择器会解析实体列表并确定接收者，匹配不到目标时该命令返回失败 0 并输出警告，成功返回匹配的接收者数量。RedTrace 只输出一次可见文本与可呈现的样式，不模拟逐接收者独立的消息；组件中的 text、extra 与 children（递归）按顺序拼接，根组件可以是对象、数组、字符串或标量。JSON 组件使用与 SNBT 相同的解析器，因此也接受单引号/不带引号的键等 SNBT 扩展写法；语法无效时该条命令失败并记录错误。聊天输出直接显示可见文本，不再添加 [聊天] 前缀（批处理 CLI 和编辑器 *RedTrace Output* 输出窗口均如此）。
+
+在服务端路径中（调试模式，或普通模式服务端可用时），先按执行顺序把待执行的完整 tellraw 命令发送给服务端（不等待控制台反馈），再用 INFO 级时间戳输出本地模拟的可见文本与颜色、粗体、斜体等样式；服务端反馈不参与本地文本的生成。若服务端发送失败，则不输出模拟文本并报告同步错误；发送成功后若本地解析失败，仍按普通命令错误处理。
+
+当前支持的文本组件（同时接受传统字段形式和带 type 的写法）：
+
+- text：字符串、数字、布尔值或嵌套组件；extra / children 在主体后按顺序递归拼接。根组件可以是字符串、数字、布尔值、数组或对象。
+- translate / translatable：支持 with 参数列表、fallback，以及 %s、%1$s、%2$s、%% 格式化；内置少量常见聊天翻译键（如 chat.type.text、multiplayer.player.joined），找不到翻译时回退到 fallback 或键名本身。未提供 with 时保留键名文本，并会继续解析其中的 § 格式码和继承组件样式（例如测试用的彩色翻译键）。
+- score：{"score":{"name":"Alice","objective":"points"}} 从当前调试/模拟记分板读取；分数不存在时输出空字符串。score 的 name 按字面持有者处理，不做实体选择器解析。
+- selector：接受选择器字符串（如 @s、@a）；文本组件中的选择器当前仍保留字面文本，不展开为实体名称，separator 等显示规则不模拟。
+- keybind：接受按键绑定 id（如 key.jump）；没有客户端按键布局，因此输出按键绑定 id 本身。
+- nbt：支持 storage 来源，如 {"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "}（也支持 path 字段和带 type:"nbt" 的写法）。interpret:true 会把选中的字符串当作文本组件递归求值；interpret:false 时字符串输出原始文本，其他 NBT 标签输出 SNBT。多选结果用 separator 连接（默认 , ）；不带命名空间的 storage id 默认补 minecraft:。
+- storage：{"type":"storage","storage":"demo:data","path":"message","interpret":true} 等价于 storage 来源的 NBT 文本组件。
+
+color（16 种具名颜色或 #RRGGBB）会转换为终端 ANSI 前景色；bold、italic、underlined/underline、strikethrough、obfuscated 会转换为对应终端样式，并从父组件继承到 extra/children 子组件，子组件可覆盖。组件的颜色/格式会作为内部 § 代码的基础样式；在 Java 版规则下，§r 重置颜色与格式，颜色码会清除此前格式，之后的格式码可继续叠加。font、insertion、clickEvent/click_event、hoverEvent/hover_event 等仅交互/字体字段仍被忽略。批处理 CLI 与编辑器右侧输出窗口会渲染这些 ANSI 样式；源窗口内联摘要显示去掉代码/样式后的可见文本。未知组件类型会产生命令错误。
+
+== title ==
+
+支持 Java 版 /title <targets> ... 的以下形式：
+
+title @a times <fadeIn> <stay> <fadeOut>
+title @a title <文本组件>
+title @a subtitle <文本组件>
+title @a actionbar <文本组件>
+title @a clear
+title @a reset
+
+- times 接受三个非负整数（tick），更新该目标参数的标题时间；默认淡入 10、停留 70、淡出 20 tick。
+- title、subtitle、actionbar 接受文本组件或纯字符串，并应用组件样式及 Java 版 § 格式码。标题的 subtitle 与 actionbar 共用同一组当前时间参数。
+- clear 清除标题；reset 重置标题并把该目标的时间参数恢复为默认值。
+- 目标选择器会解析实体列表并用于确认接收者；title times/reset 状态仍以原始目标参数文本为键。匹配不到目标时命令返回失败 0 并输出警告，成功返回接收者数量。
+- title 也支持放在 execute ... run 后面；它本身不调用函数。
+
+命令不会伪装成普通聊天消息，而是输出带独立深紫背景的事件行；[事件] 用黄色粗体和深紫背景强调，普通元数据为浅灰文字，标题文本保留自己的颜色/字体样式并整体铺上事件背景。示例：
+
+[0:0:0#0] [事件] 设置标题时间（目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick）
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） Hello World
+[0:0:0#0] [事件] 发送标题（类型=subtitle，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） Sub
+[0:0:0#0] [事件] 清除标题（目标=@a）
+[0:0:0#0] [事件] 重置标题与时间（目标=@a）
+
+事件消息的 ANSI 背景色为 #3B2E5A（SGR 48;2;59;46;90），与无背景的普通 say/tellraw 聊天输出明显区分；该事件行和普通聊天文本一样可在批量 CLI 与编辑器右侧输出窗口查看，但源窗口内联摘要仍显示去掉样式的可见文本。
+
+== 输出时间戳 ==
+
+每条模拟输出记录（say/tellraw 聊天、title 事件、[数据]、[警告]、[错误]、[中止]，以及批量 CLI 的 --trace 与诊断）前面都会加上日志式时间：
+
+[0:0:0#0] [Unknow] 你好
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=10，停留=70，淡出=20，持续时间=100 tick） Hello
+[0:0:0#0] [数据] n = 3
+
+- 格式为 [时:分:秒#刻]，每秒 20 刻；当前所有命令在同一刻执行，所以默认时钟的当前输出固定为 [0:0:0#0]
+- 时间戳是粗体文字，按输出级别使用不同背景：信息为蓝色 #1565C0 底白字，警告为黄色 #F9E2AF 底深色字，错误为红色 #B71C1C 底白字；后接一个空格再接实际输出。聊天、标题事件、[数据]、--trace 归为信息；[中止]/取消以及 [警告] 归为警告；[错误]、语法诊断与执行失败归为错误。title 事件行的时间戳后仍保留其独立的深紫事件背景
+- 时钟通过 SimulationClock 接口和 MinecraftContext.clock(SimulationClock) 注入，默认 SimulationClock.fixedZero()；可用 SimulationClock.fromGameTicks(LongSupplier) 或自定义实现为之后的延迟调度、不同刻执行预留接口
+- 报告标题、帮助/版本、参数用法提示和编辑器界面状态不是模拟输出记录，不添加时间戳
+
+== Java 版格式化代码 ==
+
+say 和 tellraw 的可见文本支持 Minecraft Java 版的传统 § 格式化代码，并会把代码从可见文本中剥离、转为终端 ANSI 样式：
+
+- 颜色：§0–§9、§a–§f；§x§R§R§G§G§B§B 六位 RGB 颜色
+- §k 混淆（保留原文，终端报告使用闪烁样式，是否闪烁由终端决定）
+- §l 粗体、§m 删除线、§n 下划线、§o 斜体
+- §r 重置颜色和全部格式
+
+遵循 Java 版语义：颜色码会清除此前已生效的粗体/斜体等格式，格式码的作用只持续到下一个颜色码之前。例如 §lX§cY 中的 Y 不再加粗；需要红色粗体时应先写颜色码再写格式码，例如 §c§lXY。§r 会同时重置颜色和全部格式。只实现 Java 版代码；基岩版独有的代码（如 §g）不会被识别为格式码，而是作为原字符保留在可见文本中。批处理 CLI 与编辑器右侧输出窗口会渲染这些 ANSI 样式；源窗口的内联调试摘要显示去掉代码后的可见文本。
+
+== 相关页面 ==
+[wiki:reference] 命令与数据速查
+[wiki:commands-data] 数据与 execute 参考
+[wiki:keys] 快捷键总表
+[wiki:run] 运行命令与输出

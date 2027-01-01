@@ -68,3 +68,58 @@ M-x tutorial       Open the interactive tutorial list
 C-c C-t / C-c t    Open the interactive tutorial list
 M-x wiki           Open the internal wiki home (alias internal-wiki)
 M-x mts            Show Minecraft server command usage
+
+== Detailed reference ==
+
+== Key bindings ==
+
+| Key | Action |
+| --- | --- |
+| C-x C-f | Find file/directory: prefilled with the current file path (current directory for scratch); Tab completes, C-p/C-n browse session path history and skip consecutive duplicates |
+| C-x C-s / C-x s | Save the current file (plain C-s is not save). In normal mode C-c s also saves |
+| C-x C-w | Write to another file |
+| C-x C-c | Quit; asks yes / no if there are unsaved changes |
+| C-x space | Toggle a breakpoint on the current .mcfunction line |
+| C-x 2 / C-x 3 | Split the selected window below / to the right |
+| C-x o | Select the next window |
+| C-x 0 / C-x 1 | Delete the selected window / keep only the selected window |
+| C-x ^ / C-x - | Grow / shrink the selected window vertically |
+| C-x } / C-x { | Widen / narrow the selected window |
+| C-x + | Balance all windows |
+| C-SPC | Set the mark at point; moving the cursor forms an Emacs region highlighted with a dark slate background on the actual text (multi-line, soft-wrapped continuation rows and read-only output included, syntax foreground colors preserved), plus [MARK] in the mode line |
+| M-g g / M-g M-g | goto-line: enter a 1-based line number in the minibuffer and press Enter; point moves to that line start and scrolls it into view. Empty input uses the current line; invalid/non-positive input reports an error, out-of-range lines clamp to the last buffer line, and C-g/Esc cancels |
+| C-x h | Put mark at buffer start and point at buffer end, marking the whole buffer |
+| M-w | Copy the region to the internal kill ring and the system clipboard (AWT with a retained owner, retries and read-back confirmation; if AWT fails, falls back to Windows PowerShell Set-Clipboard, or pbcopy/wl-copy/xclip/xsel); copies logical plain buffer text without ANSI colors or terminal wrapping, and works in read-only output buffers |
+| C-w | Kill the region (editable buffers only); read-only buffers report Buffer is read-only and stay unchanged |
+| C-y | Yank the most recently copied/killed text at point, including multi-line text (falls back to system clipboard when the kill ring is empty) |
+| C-g | Cancel the mark, the current prefix or a minibuffer prompt |
+| M-x | Open the bottom M-x  command minibuffer: enter an Emacs command name and press Enter; Tab completes command names (unique match, common prefix, paginated candidates), C-p/C-n browse this session's command history, and empty input repeats the last command |
+| C-c C-r | Run the saved .mcfunction and show output on the right; normal mode uses the Minecraft server path asynchronously when a server is available (falling back to a local synchronous run), while debug mode runs with breakpoints and starts the Minecraft server |
+| C-c C-t / C-c t | Open the interactive tutorial menu; also available as M-x tutorial. Returning from a tutorial file is refused when there are unsaved changes or an active debug session |
+| M-x wiki | Open the built-in internal wiki home (operation flows and shortcuts); alias M-x internal-wiki, or use Internal wiki... in the start menu |
+| C-c s | Save the current file in normal mode (useful in cmd/Windows Terminal where Ctrl+S is swallowed); in debug mode, step over while paused |
+| C-c i | Step into while paused |
+| C-c C-n / C-c n | Continue to the next breakpoint or completion |
+| C-c C-f | While paused, release or lock the source-file cursor: arrows, C-n/C-p and other movement keys can move the cursor and scroll the viewport; press again to return to the paused line and its inline tree |
+| C-c ! | Show the diagnostic card at the current .mcfunction line, with source text, error column, reason, suggestion and hint; stopping the cursor on an error line opens it automatically. Esc closes it and suppresses automatic reopening until the cursor leaves that line |
+| C-c C-d | Enter debug mode (-- DEBUG --) |
+| C-c C-q | Leave debug mode, cancel the active debug session, clear highlights and restore the blue -- NORMAL -- |
+| C-f / C-b | Move forward / backward one character |
+| C-n / C-p | Move down / up a line |
+| C-a / C-e | Beginning / end of line |
+| M-f / M-b | Move forward / backward one word |
+| M-< / M-> | Beginning / end of buffer |
+| C-v / M-v | Page down / up |
+| C-l | Recenter the current line |
+| Arrow keys, Home / End, PageUp / PageDown | Equivalent cursor and page movement |
+| Enter | Newline in text buffers; open a file/directory in Dired; toggle tree nodes while debugging |
+| Backspace / Delete / C-d | Delete adjacent text or join lines |
+
+M- means Esc followed by the key. C-c is a command prefix and is not an exit or SIGINT key in the editor. The echo area lists available second keys after C-x or C-c.
+
+M-x is backed by an extensible command registry and currently includes find-file, save-buffer, write-file, save-buffers-kill-terminal, goto-line, set-mark-command, kill-region, kill-ring-save, copy-region-as-kill, yank, mark-whole-buffer, recenter-top-bottom, beginning-of-buffer, end-of-buffer, character/line/word/page movement, split-window-below, split-window-right, other-window, delete-window, delete-other-windows, balance-windows, window height/width adjustments, load-game-context, save-game-context, and redtrace-debug-mode, redtrace-exit-debug-mode, toggle-debug-mode, redtrace-run-current-function, tutorial, redtrace-step-over, redtrace-step-into, redtrace-continue, redtrace-toggle-breakpoint, mts, minecraft_test_server. Unknown commands report Undefined command: ... in the echo area.
+
+== Related pages ==
+[wiki:quickstart] Quick start and common workflows
+[wiki:reference] Commands and data reference
+[wiki:tutorial] Tutorial and this wiki

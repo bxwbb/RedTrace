@@ -1,0 +1,281 @@
+== 世界命令参考 ==
+[wiki:index] 返回 wiki 目录
+[wiki:reference] 返回命令与数据速查
+
+== 注释规则 ==
+注释只在行首第一个字符就是 # 时生效；前导空白后的 # 和行中其他位置的 # 不是注释。
+
+== 目标选择器 ==
+
+命令目标参数现在是实体选择器，基于 GameContext.entities 中的纯数据实体列表：
+
+@e
+@a
+@p
+@r
+@s
+@e[type=minecraft:pig,distance=..5,limit=1,sort=nearest]
+@e[x=0,y=64,z=0,dx=10,dy=5,dz=10,nbt={data:{owner:"Alice"}}]
+@a[gamemode=!survival,gamemode=!adventure]
+@e[scores={myscore=10,bar=1..5}]
+
+- 变量：@e 所有实体、@a 所有玩家（id 为 minecraft:player；从服务端刷新时会按 UUID 补回玩家类型）、@p 最近玩家、@r 随机玩家、@s 当前执行者
+- distance=<range>：到选择器原点的三维欧氏距离，支持 ..5、3..、2..8、精确值；负数/非法范围报错
+- x/y/z：选择器原点坐标，可写绝对数字或 ~ 相对当前执行位置；dx/dy/dz：以该原点为角的包围盒（包含边界）
+- type=<实体ID> / type=!<实体ID>：按实体 id 匹配，可省略 minecraft: 命名空间；type=!#namespace:path / type=#namespace:path 读取 data/<namespace>/tags/entity_type/<path>.json（兼容 entity_types）并递归展开嵌套标签、支持 required:false。minecraft: 命名空间还内置 26.3 客户端 JAR 中的 49 个原版实体类型标签（包括 impact_projectiles）；同 ID 的数据包标签默认追加到原版标签，设置 replace:true 时整体替换。type 可重复写多个条件，全部同时满足才匹配
+- nbt=<SNBT复合标签> / nbt=!<SNBT>：按 NBT 子集匹配（复用 NbtMatcher：复合标签要求模式键都存在并递归匹配；列表/数组长度与顺序一致；标量类型和值严格相等）。nbt 可重复写多个条件，全部同时满足才匹配
+- gamemode=<模式> / gamemode=!<模式>：只匹配玩家，模式支持 survival、creative、adventure、spectator，读取玩家 NBT 的 playerGameType（0/1/2/3；缺失按 survival 处理，非数字或越界值不匹配）；非玩家目标无论使用正向还是反向条件都会被过滤。gamemode 可重复写多个条件，且必须全部同时满足，例如 @a[gamemode=!survival,gamemode=!adventure] 选中既非生存也非冒险的玩家。当前实现 Java 版语法，不支持基岩版 m 和 default
+- scores={<记分项>=<范围>,...}：按实体在当前计分板中的分数过滤。每个值支持精确分数 10、10..12、5..、..15 和完整的 ..；范围为闭区间且上下界必须是 32 位整数。每个记分项条件都必须满足，同一记分项可以重复出现（重复条件全部生效）；没有该记分项分数的实体不会匹配（不会按 0 处理）。不存在的记分项只是没有实体匹配，不产生命令错误；scores={} 不做额外过滤。一个选择器只能出现一个 scores 选项，所有记分项必须写在同一个 {...} 中；重复 scores、无效/反向范围和基岩版 ! 取反都会产生命令错误。使用 scores 的选择器会被识别为计分板读取，并在需要时先同步服务端分数
+- limit=<正整数> 与 sort=nearest|furthest|random|arbitrary；@p/@r 默认 limit=1，@p 默认最近排序，@r 默认随机
+- team=<团队名> / team=!<团队名>：按当前团队集合中的成员关系过滤，团队名区分大小写，可同时与 type/tag/nbt/scores/距离等组合；team 可重复写多个正反条件，全部同时满足才匹配。team=red 只匹配 red 团队的成员；team=!red 匹配所有不在 red 团队的实体（包括未加入任何团队的实体和其他团队的成员）；引用不存在的团队只是没有实体匹配，不产生命令错误。使用 team 选择器需要团队上下文，缺失时会产生命令错误
+- tag=<标签> / tag=!<标签>：匹配实体 NBT Tags 字符串列表中的记分板标签（可同时与 type/nbt/scores/距离等组合）；tag 可重复写多个正反条件，全部同时满足才匹配；暂不支持 name、level、advancements、predicate、x_rotation、y_rotation、haspermission 等参数，会输出明确的“尚未实现”命令错误
+- 示例：execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn 会选所有不在 no_hostil 类型标签中、没有 spawn_afijo_setup 标签且不满足 Invulnerable:1b 的实体，并各执行一次目标函数
+- 选择器没有匹配任何实体时，命令返回失败 0（不记录命令错误、不计入 Failed），并产生 [警告] 没有找到匹配目标选择器的实体：<选择器>；调试输出使用警告级别，不触发错误暂停
+- 顶层没有显式执行者时，默认执行者是实体列表中第一个玩家（位置取其 Pos）；列表里没有玩家时使用世界原点、无执行实体。execute as/at/in/positioned（含 positioned as）可以派生执行来源
+- 目标选择器当前接入 tellraw、title、scoreboard players、execute as/at/positioned as/if entity/unless entity；say 仍是固定 [Unknow] 发送者
+- 实体记分板持有者键为 UUID 的字符串形式；没有 UUID 时使用 @e[实体列表下标]。真实玩家名（不以 @ 开头）仍作为记分板虚拟持有者/玩家名文本使用
+
+== tag ==
+
+tag @e[type=pig] add farm
+tag @e[tag=farm] remove farm
+tag @e[type=pig] list
+
+Java 版语法 tag <targets> add|remove|list [<name>]：
+
+- 目标选择器基于当前 GameContext.entities 求值；普通模拟直接修改选中实体 NBT 的 Tags 字符串列表，因此后续 tag / type / nbt 选择器、仿真上下文快照、上下文文件保存和调试树都会看到新值
+- add <name>：给尚未拥有该标签且当前标签数少于 1024 的实体添加；返回实际获得新标签的实体数量；所有目标已拥有该标签或已达 1024 上限时失败并返回 0
+- remove <name>：在服务端路径中（调试模式，或普通模式服务端可用时），先发送完整的 tag <targets> remove <name> 命令，再按本地执行来源和 <targets> 从上下文中选出实体、收集 UUID，逐个执行 data get entity <uuid> Tags 并用服务端返回的 Tags 替换对应实体；Found no elements matching Tags 视为空标签并从实体删除 Tags 字段，No entity was found 视为实体已不在服务端并从游戏上下文删除该实体（后续命令适配器也采用这一约定）。没有同步服务端通道时保留本地直接修改逻辑。命令仍按本地修改前的标签状态计算成功数量；移除后列表为空会删除 Tags 字段，没有实体被移除时失败并返回 0
+- list：逐实体输出 "<实体名或 @e[下标]> has the following tags: <标签列表>"，返回所有选中实体的标签总数；没有任何标签时失败并返回 0
+- 标签名必须是单个不含空白的字符串；add <name> 不会重复添加同名标签
+
+== summon ==
+
+summon minecraft:acacia_boat
+summon acacia_boat 10 64 -3
+summon minecraft:acacia_boat ~ ~1 ~ {CustomName:'"Probe"',NoAI:1b}
+
+Java 版语法 summon <entity> [<pos>] [<nbt>]：
+
+- <entity>：实体类型 ID，可省略 minecraft: 命名空间；省略 <pos> 时使用当前执行来源的位置（execute positioned / at 解析后的坐标）。命令成功时 result=1
+- <nbt>：必须是 SNBT 复合标签；格式错误或不是复合标签会生成命令错误
+- 服务端路径按固定顺序执行：先用 execute positioned <解析后的坐标> summon <实体类型> run data get entity @s（非主世界时加上 execute in <维度>）生成实体并读取初始 NBT，从返回的 NBT 中记住实体的 UUID；summon 没有写 NBT 时，直接把这一步返回的 NBT 补上 id（实体类型）后存入游戏上下文的实体列表。写了 NBT 时，再发送 data merge entity <UUID> <原始 SNBT>，然后执行 data get entity <UUID> 读取最终 NBT，补上 id 后追加到游戏上下文。原始 summon 不会再次经通用镜像发送，避免重复生成
+- 实体生成在尚未加载的区块时，首次 data merge entity / data get entity 会返回 No entity was found。此时 RedTrace 用 forceload query 确认该区块未被其他来源强制加载，再临时 forceload add，等待实体可回读后重新应用 data merge entity 并执行 data get entity，最后 forceload remove 恢复原状态；已经被强制加载的区块不会被取消加载
+- execute summon <entity> 也受支持：按当前执行来源的维度与位置生成实体，并把后续 @s 执行者切换为新实体，因此可以在同一命令的 run 或结尾条件中使用 @s。步进预演遇到 execute summon 会保守标记为需要实际执行，不按旧的执行者推断
+- 没有同步服务端执行通道（普通本地模拟）时，退化为生成最小实体 NBT（id、Pos、Motion、Rotation、随机 UUID），应用 NBT 后保存到游戏上下文
+- Minecraft 26.3 的 /data merge entity 不会改写已经生成实体的 UUID；若 summon 的 NBT 中写了 UUID，最终保存的是服务端实际 UUID（与直接用 /summon 指定 UUID 的行为不同）
+
+== tp / teleport ==
+
+tp 是 teleport 的别名，支持以下 Java 版语法：
+
+teleport <destination>
+teleport <targets> <destination>
+teleport <location>
+teleport <targets> <location>
+teleport <targets> <location> <rotation>
+teleport <targets> <location> facing <facingLocation>
+teleport <targets> <location> facing entity <facingEntity> [<facingAnchor>]
+
+<rotation> := <yaw> <pitch>
+<facingAnchor> := eyes | feet
+
+- <destination>、<targets> 与 <facingEntity> 支持目标选择器、玩家名/UUID、离线玩家名和实体 CustomName/name。<targets> 选择器可以匹配多个实体；<destination> 和 <facingEntity> 必须恰好选中一个实体。目标选择器没有匹配实体时按既有规则输出警告并失败 0，不中止后续命令；目标不唯一、目标字符串无效等产生命令错误
+- <location> 与 <facingLocation> 是坐标参数，~ 相对于当前执行来源的位置，而不是被传送实体的位置
+- teleport <destination> 把当前执行实体传送到 destination 实体的位置，并复制该实体的 Rotation（没有 Rotation 时按 0 0）；teleport <targets> <destination> 对每个目标执行同样的位置与旋转复制
+- teleport <location> 传送当前执行实体，并把旋转设置为当前命令执行来源的旋转（execute at <entity> 会把来源旋转设为该实体的旋转）；teleport <targets> <location> 只修改位置，保留每个目标原有的 Rotation
+- teleport <targets> <location> <rotation> 把 yaw、pitch 写入 Rotation；原版会把角度归一到 [-180, 180)
+- facing <facingLocation> 从传送后的位置朝向指定坐标；facing entity <facingEntity> 默认使用 feet 锚点，eyes 使用实体的眼部高度（内置玩家、盔甲架、猪、牛、羊、鸡、僵尸、骷髅、苦力怕、蜘蛛、末影人、村民、铁傀儡等常用实体；未收录的实体按脚部处理）。yaw/pitch 按原版公式计算并归一到 [-180, 180)
+- 传送只改写实体的 Pos 与 Rotation（需要保留旋转的形式不改写 Rotation），UUID、id、Tags 和其他 NBT 保持不变。成功时命令 result 是实际传送的实体数量，execute store result 保存该数量，execute store success 为 1
+- 单参数形式（<destination> 或 <location>）需要一个执行实体；没有执行实体时产生命令错误。<targets> ... 形式明确指定目标，不要求有执行实体
+- 调试/服务端模式下，tp/teleport 的镜像命令会始终显式补回本地执行来源：execute as <执行者UUID> [in <维度>] positioned <来源坐标> rotated <来源yaw> <来源pitch> run <原命令>，使服务端的相对坐标、朝向和单参数形式与本地模拟一致
+- 语法高亮：tp/teleport 命令名为蓝色，目标选择器及其参数、裸目标名称/UUID、坐标和旋转数字、facing/entity/eyes/feet 关键字分别使用对应语义配色
+
+== team ==
+
+team add red
+team add blue {"text":"Blue Team","color":"blue"}
+team modify red friendlyFire false
+team modify red color dark_red
+team join red @e[type=pig]
+team join red
+team leave Bob
+team empty green
+team remove green
+team list
+team list red
+
+Java 版语法 team add|remove|empty|modify|join|leave|list，直接修改当前游戏上下文中的团队集合：
+
+- <team>：团队名称，仅允许 -、+、.、_、A-Z、a-z、0-9，区分大小写；重复添加同名团队、操作不存在的团队都会产生命令错误
+- team add <team> [<displayName>]：创建团队，省略显示名时使用团队名；成功返回创建后的团队总数。displayName、prefix、suffix 必须能被 SNBT 解析（与记分项显示名一致，只校验 SNBT，不进一步校验文本组件结构）
+- team remove <team>：删除团队并同时移除其全部成员关系，返回删除后的剩余团队总数
+- team empty <team>：清空团队成员，返回被移除的成员数量
+- team modify <team> <option> <value>：修改显示名或团队设置，成功的 result 为 0。设置项：displayName；color（reset、black、dark_blue、dark_green、dark_aqua、dark_red、dark_purple、gold、gray、dark_gray、blue、green、aqua、red、light_purple、yellow、white）；friendlyFire、seeFriendlyInvisibles（true/false）；nametagVisibility、deathMessageVisibility（always、never、hideForOtherTeams、hideForOwnTeam）；collisionRule（always、never、pushOtherTeams、pushOwnTeam）；prefix、suffix（SNBT 文本组件）。默认值按 26.3 实测：颜色 reset、friendlyFire 与 seeFriendlyInvisibles 均为 true、两种可见性与碰撞规则均为 always、前缀/后缀为空字符串
+- team join <team> [<members>]：成员是记分板持有者，可以是目标选择器（按当前实体列表求值）、玩家名/离线玩家名、UUID、# 虚拟持有者或 *（计分板当前追踪的全部持有者）；省略 <members> 时使用当前执行实体，没有执行实体则产生命令错误。成功返回传入/解析出的成员数量（即使成员已经在该团队也计数）；一个持有者加入新团队时会自动从旧团队移除
+- team leave <members>：<members> 必填，语法同 team join；返回实际从某个团队移除的成员数量，本来不在任何团队的持有者不计入且不报错
+- team list：返回团队总数，并通过数据输出 teams 给出逗号分隔的团队名；team list <team> 返回该团队的成员数量，并通过数据输出 team <团队名> 给出逗号分隔的成员持有者键
+- 团队设置和成员保存在游戏上下文中，不写入实体 NBT；team= / team=! 目标选择器、调试树 游戏上下文 → 团队 分支以及上下文文件保存/加载都会读取这份数据。调试服务端模式下命令仍会经通用镜像发送到服务端，本地团队状态按上述规则维护
+
+== effect ==
+
+effect give @e[type=pig] speed
+effect give @e[type=pig] speed 60 1 true
+effect give @a night_vision infinite 0 true
+effect clear
+effect clear @a speed
+effect clear @e[type=zombie]
+
+Java 版语法 effect give <targets> <effect> [<seconds>|infinite] [<amplifier>] [<hideParticles>] 与 effect clear [<targets> [<effect>]]：
+
+- <targets>：目标选择器、玩家名或 UUID；只对生物（LivingEntity）生效，物品、投射物等非生物目标被忽略。没有目标的 effect clear 使用当前执行实体，没有执行实体时命令失败。
+- <effect>：26.3 的 minecraft:mob_effect 注册项 ID，可省略 minecraft: 命名空间（如 speed、minecraft:night_vision）；未知效果是命令错误。26.3 不支持效果标签（#...），效果标签从 26.4 快照开始加入。
+- 26.3 Java 版支持的 40 个效果 ID：speed、slowness、haste、mining_fatigue、strength、instant_health、instant_damage、jump_boost、nausea、regeneration、resistance、fire_resistance、water_breathing、invisibility、blindness、night_vision、hunger、weakness、poison、wither、health_boost、absorption、saturation、glowing、levitation、luck、unluck、slow_falling、conduit_power、dolphins_grace、bad_omen、hero_of_the_village、darkness、trial_omen、raid_omen、wind_charged、weaving、oozing、infested、breath_of_the_nautilus。仅基岩版的 fatal_poison、freezing 不是 26.3 Java 版注册项。
+- <seconds>：1..1000000 秒（越界为命令错误）；省略时普通效果默认 30 秒（600 tick），instant_health、instant_damage、saturation 直接以 tick 为单位且省略时为 1 tick。infinite 保存为 duration:-1。
+- <amplifier>：0..255，默认 0，按无符号字节保存（255 显示为 -1b）。
+- <hideParticles>：true/false，默认 false；为 true 时同时写入 show_particles:0b 与 show_icon:0b，为 false 时不写 show_particles（默认 true）且 show_icon:1b。要指定 hideParticles 必须同时写出 <amplifier>。
+- 结果：effect give 成功时 execute store success 为 1，result / execute store result 为实际新增或更新效果的实体数；所有目标都不是生物、对该效果免疫、或已有相同/更强效果时命令失败，result 与两种 store 均为 0。effect clear 同理，result 为实际移除效果的实体数（清除全部时只要该实体有任意效果被移除就计 1，清除指定效果时按效果 ID 匹配）；没有效果可移除时失败。execute store success ... run effect ... 在命令失败时也写入 0。
+- 实体 NBT：在实体的 active_effects 列表中添加/更新条目，字段包括 duration、show_icon、可选的 amplifier、id 与仅在为 false 时出现的 show_particles；以更高等级但更短时间替换时会生成不带 id 的 hidden_effect，条目按 26.3 的 MobEffectInstance.update 规则保留/合并。清空后移除 active_effects 字段。效果不会被模拟 tick 消耗。
+- 调试服务端模式下命令仍会镜像到服务端；成功后会按受影响实体 UUID 执行 data get entity <UUID> 并用返回 NBT 更新游戏上下文的实体（保留服务端输出缺失的 id/UUID）。服务端不可用或没有同步执行通道时只维护本地 NBT。
+- 实体免疫（26.3 实测）：wither、ender_dragon 免疫全部效果；spider、cave_spider、nautilus、zombie_nautilus 免疫 poison；wither_skeleton 免疫 wither；parched 免疫 weakness。此外 poison/regeneration 遵循 #minecraft:ignores_poison_and_regen，infested 遵循 #minecraft:immune_to_infested（silverfish），oozing 遵循 #minecraft:immune_to_oozing（slime）。
+
+== kill ==
+
+kill
+kill @e[type=pig]
+kill 00000005-0000-0006-0000-000700000008
+
+Java 版语法 kill [<targets>]：
+
+- <targets> 支持目标选择器、玩家名/实体名（可用引号包裹）、UUID 或离线玩家名；省略时以当前执行来源的实体为目标，没有执行实体时命令失败并返回 0。
+- 成功时从游戏上下文的实体列表中移除所有匹配实体，result 为实际移除的实体数（例如一次杀死 2 只猪得到 result=2）；目标选择器为空、名称/UUID 不存在等没有匹配实体的情况失败并返回 0，execute store result 写入 0。额外参数是命令错误；无执行者属于失败 0，不产生错误信息。
+- 移除后会同步修正当前执行者与 at 坐标实体的实体下标；execute as @e run kill 等已计划的多分支会按 UUID 重新绑定各自执行者，因此每个分支都会杀死自己的目标。
+- 调试服务端模式下命令仍会镜像到服务端；镜像在本地移除实体前按当前执行上下文生成，因此 execute as ... run kill @s 保留 as <UUID>，顶层无目标的 kill 会补成 execute as <默认执行者UUID> run kill。没有同步执行通道时只维护本地实体列表。
+
+== scoreboard objectives add ==
+
+scoreboard objectives add <objective> <criteria> [<displayName>]
+
+- <objective>：单个不含空白的词，允许字符 -、+、.、_、A-Z、a-z、0-9
+- <criteria>：接受简单准则 dummy、trigger、deathCount、playerKillCount、totalKillCount、health、xp、level、food、air、armor，以及统计复合准则（如 minecraft.mined:minecraft.oak_log、minecraft.killed_by:minecraft.zombie）；teamkill.<颜色> 与 killedByTeam.<颜色> 仅做语法校验并标 TODO，队伍事件计分尚未模拟
+- [<displayName>]：可选文本组件（JSON/SNBT 对象、数组或字符串）；保存原始组件文本并随游戏上下文 JSON 的 scoreboard.displayNames 持久化。记分板侧边栏等显示槽位仍不模拟
+- 记分项名称重复、名称字符非法、准则无效或显示名组件无效会产生命令错误；没有同步服务端通道（本地模拟）时 health/xp/统计准则等不会自动随游戏事件更新；服务端路径（调试模式，或普通模式服务端可用时）会在需要读取计分板的命令执行前同步非 dummy 分数（见下文）
+- 语法高亮：scoreboard 为命令蓝、objectives/add 为关键字紫，<objective> 为加粗亮天蓝、<criteria> 为桃色、[<displayName>] 按 JSON 语法着色；vmr.run 这样的目标名整体按 objective 色显示，内部的 run 不再被误判为 execute 子命令关键字
+
+== scoreboard objectives remove ==
+
+scoreboard objectives remove <objective>
+
+- 服务端路径中格式完整时（调试模式，或普通模式服务端可用时），先向服务端发送完整命令；执行完成后才在本地删除对应计分项，同时删除它的显示名和所有持有者的分数
+- 本地没有该计分项时不修改任何数据，命令返回失败 0（不产生命令错误、不输出警告）
+- 没有同步服务端通道时仍使用本地删除实现；语法高亮与 objectives add 一致：<objective> 为加粗亮天蓝，vmr.run 整体按 objective 着色，内部的 run 不会当作 execute 子命令
+
+== 非 dummy 计分项同步 ==
+
+- 仅在服务端路径中启用（调试模式，或普通模式服务端可用时），且仅当本地记分板至少存在一个准则不为 dummy 的计分项时才同步；只有 dummy 计分项时不会发出额外服务端查询
+- 按需刷新：只有当命令实际读取至少一个非 dummy 计分项时才在执行前刷新。只读取 dummy 计分项的命令（例如 execute if predicate luisb1202:random2 run scoreboard players add @s[tag=afijo_aplastante] q_aplastante 3，且谓词不读取非 dummy 记分项）不会为了无关的统计记分项刷新全部实体和分数。ScoreboardReadDetector.readsNonDummyScoreboard 是集中判断点，当前识别：
+  - execute 的 if/unless：score、predicate，以及带 scores 过滤器的 entity、as、at 目标选择器；并递归检查 run 后的命令
+  - tellraw/title 的 score 文本组件，以及 interpret 为 true 的 NBT/storage 文本组件
+  - compute default 与 data modify ... compute (default|block|entity) 的数值提供器：识别 score 提供器及条件谓词中读取计分板的部分（score 提供器的执行求值尚未实现，检测已预留）
+  - scoreboard players get/add/remove/operation/enable，目标为 * 的 set/reset（读取当前持有者集合），以及 execute store result/success score * 和带 scores 过滤器的 store 目标选择器；其他目标只检测带 scores 过滤器的选择器
+  - 目标选择器 scores=... 已纳入检测并按其当前分数过滤；外部谓词、scores 选择器以及无法直接列出记分项来源的文本/数值提供器等读取按保守策略整批刷新
+- 精确刷新计划：FunctionSimulator 根据当前已解析命令只收集实际读取的“持有者 + 记分项”组合（ScoreboardSyncPlan）。对于显式玩家名/UUID，以及顶层 scoreboard players get|add|remove|operation|enable @s ... 解析出的当前执行者，只把这些持有者加入查询；不刷新服务端实体列表，只执行对应持有者的 scoreboard players list <holder>（多个持有者合并为一批）并只写回命令涉及的记分项
+- 选择器或 * 无法预先确定持有者时，先刷新全部实体（execute as @e run data get entity @s；若有实体数据缺少 id，再执行 execute as @a run data get entity @s UUID 补回玩家类型），再只查询命令涉及的记分项；execute 分支内部的 @s 也按该分支可能的持有者回退到所有实体持有者，但仍只查相关记分项。tellraw/title 的 score 文本组件、外部谓词、数值 provider 等无法从命令拆出具体记分项的读取仍保守回退到整表刷新
+- 服务端返回 <holder> has N score(s): 及其后若干 [objective]: value（或 <holder> has no scores to show）时解析分数；在线玩家的分数头使用玩家名，按批量查询顺序映射回原 UUID。只把本次命令请求的记分项写回本地；已成功返回的持有者中，请求的记分项若未出现在列表里就清除旧记录，请求之外的记分项不读取也不修改；无法识别的反馈保持原值
+- 直接以名字读取的虚拟/离线持有者（例如 Alice、#test）会按需查询并写回对应分数；只有选择器/* 路径仍只覆盖当前实体 UUID 持有者，不会自动更新未涉及的虚拟持有者
+- 新增 mts -us（minecraft_test_server -us 等价）手动执行同一读取流程；后台读取完成后在 UI 线程统一写入实体和分数，当时只同步非 dummy 计分项；-us 现已改为同步全部计分项（见“未发布”）
+- 扩展方式：新增会读取计分板的命令时实现 ScoreboardReadDetector.Rule 并调用 ScoreboardReadDetector.register(...)；选择器、谓词、数值提供器和文本组件分别在 TargetSelector.usesScoreboard、PredicateEvaluator.usesScoreboard、NumericProviderEvaluator.usesScoreboard、TextComponentEvaluator.usesScoreboard 中登记
+- 查询超时或通信失败会把当前命令标记为同步错误；没有同步服务端通道（本地模拟）时不受影响
+
+== scoreboard players set ==
+
+scoreboard players set <targets> <objective> <score>
+
+- <targets>：选择器（如 @a、@e[type=pig]）可以匹配多个实体，set 会逐个设置所有选中实体的分数；也支持单个虚拟玩家/实体名字面量，如 Alex、#test
+- 以 # 开头的隐藏虚拟玩家名（如 #leafdecay_hook、#installed）是合法记分板持有者，可用于 scoreboard players set/add/remove/get/reset 以及 execute if/unless score、execute store result/success score；行首的 # 整行仍是注释
+- 复数目标 * 表示当前记分板追踪的所有持有者；set、add、remove、reset 均支持多目标和 *。set/add/remove 成功返回 1，reset 返回处理数量；operation 支持多目标/来源并返回各目标最终分数之和（见下）
+- <objective>：已存在的记分项名称，支持 vmr.run 这类带点名称
+- <score>：32 位整数（-2147483648..2147483647）；越界、非整数或目标记分项不存在会产生命令错误
+- 命令成功返回 1；选择器选中多个实体时仍然只返回 1，不给选中实体返回数量
+- 语法高亮：scoreboard 命令蓝、players/set/add/remove 关键字紫，<targets>（选择器变量青绿、参数键淡紫、参数值柔和绿；名字面量为亮天蓝）、<objective> 亮天蓝、<score> 桃色；同样的配色也适用于 execute ... run（以及 return run）后的该命令，而不只识别行首的 scoreboard
+- 单数 <target> 命令（当前实现中的 get）仍只接受 1 个分数持有者；在该位置 * 无效并报错，多个实体命中也会报错
+
+== scoreboard players add ==
+
+scoreboard players add <targets> <objective> <score>
+
+- 将每个目标持有者在 <objective> 中的分数增加 <score>；目标尚无该记分项的分数时，增加前视为 0 分
+- <score> 必须是非负的 32 位整数（0..2147483647）；负数会产生命令错误，且不创建或修改任何分数
+- <targets> 支持选择器、玩家名/UUID、# 虚拟玩家名和 *；<objective> 必须已经存在
+- 增加结果限制在 32 位有符号整数范围内（超过 2147483647 时按上限保存）；命令成功返回 1
+- remove 使用相同语法和非负分数限制，从当前分数（缺失时视为 0）中减去指定数量；负数同样报错
+- 语法高亮与 set 一致：players/add/remove 为关键字紫，目标选择器使用选择器配色，名字面量与 <objective> 为亮天蓝，<score> 为桃色
+
+== scoreboard players operation ==
+
+scoreboard players operation <targets> <targetObjective> <operation> <source> <sourceObjective>
+
+- <operation> 支持 =、+=、-=、*=、/=、%=、<、>、><。= 赋值，+=/-=/*= 求和/求差/求积，/= 向下取整，%= 取余，</> 取较小/较大值，>< 交换目标与来源分数。
+- 对每个目标，先把缺失的目标分数建立为 0，再按来源列表逐个处理；每个来源分数缺失时也在运算前建立为 0。+=、-=、*= 按 32 位整数运算并允许溢出回绕；/= 使用 Math.floorDiv 向下取整，%= 使用 Math.floorMod（余数取除数符号）；除数为 0 时命令失败。除 >< 外，来源分数保持不变。
+- 目标与来源支持目标选择器、玩家名/UUID、# 虚拟持有者和 *（计分板当前追踪的全部持有者）。多目标/多来源时，每个目标在外层、来源在内层依次运算：一个目标完成全部来源运算后，才处理下一个目标。顺序遵循目标选择器的返回顺序；真实 26.3 中 @e 默认不是距离顺序，@p 或 @e[sort=nearest] 才提供由近到远的顺序，RedTrace 不额外重排。
+- 命令成功时 success=1，result 是每个目标完成所有来源运算后的最终分数之和（按 32 位整数相加）；可用 execute store result 捕获该值。除数为 0 等失败会中止命令，但此前已经完成的修改保留。
+- 语法高亮：scoreboard 命令蓝，players/operation 关键字紫；目标与来源持有者按选择器或名字面量着色，两个记分项亮天蓝，运算符号关键字紫。
+
+== scoreboard players enable ==
+
+scoreboard players enable <targets> <objective>
+
+- <objective> 必须是已存在且准则为 trigger 的记分项；dummy 等其他准则会产生命令错误
+- <targets> 支持目标选择器、玩家名/UUID、# 虚拟持有者和 *。命令接受非玩家实体，并同样为它们记录启用状态；只有玩家能够实际使用 /trigger 触发记分项
+- 对每个目标，若在 <objective> 中没有分数，会先设为 0；已有分数保持不变。只有从未启用变为已启用的目标才计数，成功 result 为新启用的目标数量；所有目标都已启用时输出 [警告] 没有发生变化：记分项 <objective> 的触发器已经启用，返回失败 0（不计入错误，也不中止后续命令），不修改数据
+- 启用状态按“持有者 + 记分项”保存在 Scoreboard 中，随上下文复制和 scoreboard.enabledTriggers 一起持久化；scoreboard players reset 和删除记分项会清除对应状态，成功执行 /trigger 后也会再次禁用。当前仅实现 enable 子命令，/trigger 命令本身的执行尚未接入模拟器
+- 语法高亮：scoreboard 命令蓝、players/enable 关键字紫，目标选择器按选择器配色、名字面量为亮天蓝，<objective> 亮天蓝
+
+== gamerule ==
+
+gamerule keep_inventory
+gamerule keep_inventory true
+gamerule random_tick_speed 5
+
+Java 版语法 gamerule <rule> [<value>]：
+
+- 省略值：查询当前值并以 Gamerule <rule> is currently set to: <value> 反馈，命令成功返回 1
+- 带值：按规则表类型严格校验，布尔规则只接受 true/false，整数规则只接受 32 位十进制整数；写入当前 GameContext.gameRules 并反馈 Gamerule <rule> is now set to: <value>，命令成功返回 1
+- 未知规则名（大小写敏感）、类型不符或整数越界产生该条命令错误，规则值保持不变
+- 26.3 的规则名使用蛇形写法（如 keep_inventory）；keepInventory 不是合法规则名，会按未知规则报错。语法高亮只按 gamerule 后的参数位置着色，不代表规则存在或参数合法
+- 编辑器诊断卡片会在运行前按同一张规则表检查名称、布尔/整数类型和 32 位范围，精确标出规则名或值所在的列；keepInventory 会建议 keep_inventory，同一批检查也覆盖 execute ... run gamerule 与 return run gamerule
+- 修改后的值会立即用于后续函数运行、调试树“游戏规则”分支和上下文快照/保存；execute store result ... run gamerule ... 可捕获成功返回的 1
+- 规则值可被查询/修改不代表规则行为已实现：目前只有 max_command_sequence_length（函数执行链）和 max_command_forks（函数标签多目标与 execute as/at/positioned as 分支）接入行为，其余规则只保存为数据
+
+== random ==
+
+random value 5..10
+random roll 1000.. minecraft:blocks/acacia_leaves
+random value 1..2147483646 redscript:class
+execute store result storage minecraft:__memory__ new_class.path int 1 run random value 0..2147483645 redscript:class
+
+random reset *
+random reset demo:test
+random reset demo:test 42 false true
+random reset * 0 true true
+
+语法：
+
+random (value|roll) <range> [<sequence>]
+random reset * [<seed> [<includeWorldSeed> [<includeSequenceId>]]]
+random reset <sequence> [<seed> [<includeWorldSeed> [<includeSequenceId>]]]
+
+- random value <range> [<sequence>] / random roll <range> [<sequence>]：抽取并返回一个均匀分布的整数。value 与 roll 抽取的数值和 success/result 输出相同，区别只在于原版中 value 仅提示执行玩家、roll 提示所有玩家；RedTrace 没有玩家接收者模型，因此两者都不产生聊天输出。
+- <range> 是整数范围：a..b、..b（省略下界为 -2147483648）、a..（省略上界为 2147483647）、..（完整 int 范围）或单个整数 a（相当于 a..a）。上下界必须是 32 位整数。
+- 范围限制：范围内可能产生的数值个数必须至少为 2。0..2147483646、0..、.. 和完整 32 位整数范围 -2147483648..2147483647 都是合法范围，会返回落在闭区间内的均匀随机整数（大范围使用拒绝采样）。只有单值范围（如 5、0..0、2147483647）或 min>max（如 5..4，可能值少于 2 个）是执行失败：success=0、result=0、无错误信息，不中止函数；execute store result/success 会写入 0。小数、类型后缀、越界整数等不合法参数会产生该行错误。
+- <sequence>：可选的随机序列命名空间 ID，例如 redscript:class。未指定时使用模拟器的世界默认随机源；指定时在该序列自己的状态上抽样，不存在则按当前默认参数现场创建。
+- random reset *：移除所有随机序列，返回真正被移除的序列数量（没有序列时成功返回 0）。reset * 无参数时不修改默认创建参数；带 <seed> / <includeWorldSeed> / <includeSequenceId> 时同时更新后续现场创建序列所用的默认参数（初始默认 seed=0, includeWorldSeed=true, includeSequenceId=true）。省略的布尔参数沿用此前保存的默认值。
+- random reset <sequence>：重新创建指定序列，返回 1；可用 <seed> 和两个布尔值覆盖当前默认创建参数。includeSequenceId=false 时相同 seed 的不同 sequence id 会产生相同的初始随机流；includeWorldSeed=true/false 和不同 seed 会影响派生状态。
+- 随机数、random reset 成功时命令输出 success=1，result 分别为抽取到的整数 / 重置的序列数量；失败时 success=0、result=0。execute store result ... run random value ... 可以保存抽取结果。
+- 模拟器使用固定种子的确定性伪随机实现（世界种子是固定的模拟常量），便于重复调试；不保证与原版 Minecraft 的具体随机值逐位一致，也不适合作为世界概率分布或真实 /random 序列状态的精确验证。
+
+== 相关页面 ==
+[wiki:reference] 命令与数据速查
+[wiki:commands-output] 输出命令参考
+[wiki:keys] 快捷键总表
+[wiki:commands-data] 数据与 execute 参考

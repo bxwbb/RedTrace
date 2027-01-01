@@ -1,0 +1,33 @@
+== Language, configuration and terminal ==
+[wiki:index] Back to the wiki home
+[wiki:quickstart] Quick start and common workflows
+
+== UI language and configuration ==
+
+On startup the editor reads or creates RedTrace.ini next to the jar and loads JSON language files from the sibling language/ directory:
+
+RedTrace-1.3.0-cli-all.jar
+RedTrace.ini
+language/
+  zh_cn.json
+  en_us.json
+
+Initial RedTrace.ini created on a Chinese-language system:
+
+# RedTrace editor configuration
+language=zh_cn
+
+The language value is a language filename under language/ without .json. The jar bundles Chinese (zh_cn) and English (en_us). If the language/ directory is missing on startup, it is created and both bundled files are written there; existing language files are never overwritten. On first launch when the config has no language=, RedTrace reads the JVM system locale: zh* → zh_cn, en* → en_us, other languages fall back to Chinese, and the result is written to RedTrace.ini. Afterwards the startup menu’s “Settings...” → “Language” can switch it; once a language= config exists, later launches always honour that saved choice instead of the system language. Editing the ini and restarting also works; missing/invalid selected language files fall back to Chinese/bundled resources.
+
+To contribute a new language, copy zh_cn.json or en_us.json to e.g. ja_jp.json, translate its JSON key/value pairs, and set language=ja_jp in the ini — no jar rebuild is required. Keys are UI message identifiers/English source text; values are the displayed text for that language.
+
+== Terminal and exit codes ==
+
+- ConsoleMain requires a real interactive terminal (TTY). Redirected output, CI and other non-interactive environments report the problem and return exit code 2. Gradle run or IDE run windows without a real terminal should instead run java -cp ... or java -jar ... directly in Windows Terminal / PowerShell.
+- Exit codes: 0 normal exit or help/version; 1 terminal read/write error; 2 argument error or not an interactive terminal.
+
+== Related pages ==
+[wiki:quickstart] Quick start and common workflows
+[wiki:keys] Shortcut reference
+[wiki:server] Server, client and game context
+[wiki:tutorial] Tutorial and this wiki

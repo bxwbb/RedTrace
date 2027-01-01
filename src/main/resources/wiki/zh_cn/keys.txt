@@ -68,3 +68,67 @@ M-x tutorial       打开交互式教程目录
 C-c C-t / C-c t    打开交互式教程目录
 M-x wiki           打开内部 wiki 目录（别名 internal-wiki）
 M-x mts            查看 Minecraft 服务端命令用法
+
+== 详细说明 ==
+
+== 快捷键 ==
+
+| 按键 | 功能 |
+| --- | --- |
+| C-x C-f | 打开文件或目录（Find file），默认预填当前文件路径（scratch 为当前目录）；Tab 补全，C-p/C-n 翻阅会话内路径历史 |
+| C-x C-s / C-x s | 保存当前文件（save-buffer；单独 C-s 不是保存）。第二键 s 不带 Ctrl，供 Windows Terminal 使用。普通模式下也可直接按 C-c s 保存 |
+| C-x C-w | 另存为（write-file），在 minibuffer 输入目标路径 |
+| C-x C-c | 退出；有未保存修改时在 minibuffer 询问 yes / no |
+| C-x space | 在 .mcfunction 文件中设置或清除当前行断点（先按 C-x，再按空格） |
+| C-x 2 | 在下方拆分选中窗口（split-window-below），新窗口显示同一缓冲区并被选中 |
+| C-x 3 | 在右侧拆分选中窗口（split-window-right），新窗口显示同一缓冲区并被选中 |
+| C-x o | 切换到下一个窗口（other-window） |
+| C-x 0 | 删除选中窗口（delete-window） |
+| C-x 1 | 只保留选中窗口（delete-other-windows） |
+| C-x ^ / C-x - | 把选中窗口增高 / 变矮 1 行 |
+| C-x } / C-x { | 把选中窗口加宽 / 变窄 1 列 |
+| C-x + | 均匀平衡所有窗口（balance-windows） |
+| C-SPC | 在当前光标处设置 mark，之后移动光标形成 Emacs region；选区在实际文本上显示深灰蓝背景高亮（支持多行、软换行续行和只读输出窗口，保留语法前景色），mode line 同时显示 [MARK] |
+| M-g g / M-g M-g | 跳转到行（goto-line）：在 minibuffer 输入 1 起始行号并回车，光标移到该行行首并滚动到可见；空输入回到当前行行首，非数字/非正数提示错误，超出范围夹到缓冲区最后一行；C-g/Esc 取消 |
+| C-x h | mark 缓冲区开头并把点移到末尾，选中整个缓冲区 |
+| M-w | 复制当前 region 到内部 kill ring 并同步到系统剪贴板（AWT 带 owner/重试/回读确认，失败时自动回退 Windows PowerShell Set-Clipboard 或 pbcopy/wl-copy/xclip/xsel）；复制的是缓冲区逻辑纯文本，不含 ANSI 颜色码或终端换行，只读输出窗口也可用 |
+| C-w | 剪切当前 region（仅可编辑缓冲区）；只读缓冲区只提示 Buffer is read-only，不会修改内容 |
+| C-y | 在光标处粘贴最近复制/剪切的文本，支持多行文本（内部 kill ring 为空时尝试读取系统剪贴板） |
+| C-g | 取消 mark、当前前缀或 minibuffer 输入 |
+| M-x | 打开底部 M-x  命令 minibuffer：输入 Emacs 命令名后 Enter 执行；Tab 补全命令名（唯一匹配、公共前缀、分页候选），C-p/C-n 翻阅本次会话命令历史，空输入重复上次命令 |
+| C-c C-r | 运行当前已保存的 .mcfunction 并在右侧显示结果；普通模式在 Minecraft 服务端可用时异步走服务端路径（不可用时本地同步回退），调试模式下带断点异步暂停 |
+| C-c C-t / C-c t | 打开交互式教程目录；也可用 M-x tutorial。从教程文件返回时会拒绝未保存修改和活动调试会话 |
+| M-x wiki | 打开内置内部 wiki 目录（操作流程与快捷键）；也可用别名 M-x internal-wiki，或从启动菜单 Internal wiki... 进入 |
+| C-c s | 普通模式下保存当前文件（用于 cmd/Windows Terminal 中无法输入 Ctrl+S 的环境）；调试模式下是下一步（step over）：执行下一行并在完成后暂停，下一行是函数调用时整段执行。第二键是小写 s，不带 Ctrl |
+| C-c i | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 function 或 execute ... run function 时进入被调函数，停在其第一行完成后。第二键是小写 i，不带 Ctrl |
+| C-c C-n / C-c n | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
+| C-c C-f | 调试暂停时释放/重新锁定源文件光标：释放后方向键、C-n/C-p 等可自由移动文件光标并滚动视口，再次按下回到当前暂停行及其内联执行树 |
+| C-c ! | 在当前 .mcfunction 行打开错误诊断悬浮卡片：显示源代码、出错列、原因、修复建议和补充说明；也可以把光标停在出错行等待卡片自动打开。Esc 关闭，关闭后光标不离开该行时不会自动重开 |
+| C-c C-d | 进入调试模式，mode line 左端显示绿色 -- DEBUG -- |
+| C-c C-q | 退出调试模式并取消活动调试会话，清除高亮并恢复蓝色 -- NORMAL -- |
+| 可打印字符 | 在普通文本缓冲区当前光标处插入文本 |
+| Enter | 文本缓冲区中换行；目录列表中打开选中的文件、进入子目录，或通过 .. 返回上级 |
+| Backspace / Delete / C-d | 删除光标前 / 后一个字符；行首退格或在行尾向后删除会合并相邻行 |
+| C-f / C-b | 向前 / 向后移动一个字符（可跨行） |
+| C-n / C-p | 下一行 / 上一行；尽量保持视觉列位置 |
+| C-a / C-e | 行首 / 行尾 |
+| M-f / M-b | 向前 / 向后移动一个单词（可跨行） |
+| M-< / M-> | 缓冲区开头 / 结尾 |
+| C-v / M-v | 向下 / 向上翻一页 |
+| C-l | 将当前行滚动到窗口中间（recenter） |
+| 方向键、Home / End、PageUp / PageDown | 同等的光标 / 翻页移动 |
+| ^（Shift+6） | 在目录列表中返回上级目录 |
+
+- M- 表示先按 Esc，再按对应键（例如 M-f 是 Esc 后按 f）；方向键等由终端转义序列解码。
+- M-x 已接入可扩展的命令注册表，支持 find-file、save-buffer、write-file、save-buffers-kill-terminal、goto-line、set-mark-command、kill-region、kill-ring-save、copy-region-as-kill、yank、mark-whole-buffer、recenter-top-bottom、beginning-of-buffer、end-of-buffer、方向/行/单词/翻页移动、split-window-below、split-window-right、other-window、delete-window、delete-other-windows、balance-windows、窗口高度/宽度调整、load-game-context、save-game-context，以及 redtrace-debug-mode、redtrace-exit-debug-mode、toggle-debug-mode、redtrace-run-current-function、tutorial、redtrace-step-over、redtrace-step-into、redtrace-continue、redtrace-toggle-breakpoint、mts、minecraft_test_server。未定义命令会在 echo area 提示 Undefined command: ...。
+- 普通 C-c 不是退出键，也不会再触发终端的 SIGINT 中断进程：查看器在进入 raw 模式时会关闭 ISIG（以及 IXON 流控），让 C-c 作为普通按键交给编辑器处理。现在 C-c 是命令前缀：C-c C-r 模拟运行、C-c C-d 进入调试模式、C-c C-q 退出调试模式；如果只按 C-c 会等待第二个键，可用 C-g 取消。退出程序请使用 C-x C-c。
+- 按下 C-x 或 C-c 前缀后，底部 echo area 会列出后续可用按键与功能，例如 C-x- 2/3 Split o Other 0/1 Del {/} Width ^/- Height + Balance C-f Find s Save 和 C-c-  C-r Run  s Save  i Into  n Continue  C-d Debug  t Tutorial  C-q Exit  C-g Cancel（普通模式；调试模式下 s 显示为 Next）。其中第二键小写 s 不带 Ctrl：C-x s 保存；C-c s 在普通模式保存、在调试模式下一步。C-c i 的第二键是不带 Ctrl 的小写 i，表示步入（Ctrl-I 在终端中通常被解码为 Tab，代码也兼容 C-c 后按 Tab 触发同一步入命令）。Windows Terminal 会在终端层吞掉 Ctrl+S，因此这些终端中保存用 C-c s、C-x s 或 C-x C-w。前缀提示只列常用键，完整窗口管理/调整按键和说明见下面几节；C-g 仍可取消任意前缀。
+- C-x C-f 的 minibuffer 支持字符输入、Backspace、Delete、左右移动、Home/End、C-a/C-e/C-b/C-f；Enter 确认，C-g/Esc 取消。相对路径相对于进程当前工作目录，支持 ~ 展开。
+- Find file 支持 Emacs 风格的 Tab 补全：唯一匹配时直接补全；目录会自动在末尾补路径分隔符；多个匹配时先补全公共前缀。到达公共前缀尽头后，第一次 Tab 显示 Complete, but not unique，再按一次 Tab 在 echo area 分页列出候选，继续按 Tab 翻页。按候选前缀继续输入可缩小范围；已完成补全时按 Enter 打开文件。
+- Find file 每次打开会预填当前缓冲区的完整路径；*scratch* 等没有文件路径的缓冲区预填当前工作目录。该 minibuffer 内 C-p 向更旧的历史路径回溯、C-n 向较新的历史路径/本次原始草稿返回，行为类似 shell 命令历史；最多保留最近 100 条本次会话输入的路径，提交后即使打开失败也会记入历史。连续重复的路径不会进入历史（按绝对规范路径判重），C-p/C-n 也会跳过与当前草稿或当前显示项相同的相邻条目。
+- 文件补全列出当前目录的文件和子目录；以 . 开头的隐藏项只有输入以 . 开头的前缀后才会显示。Windows 上匹配文件名时忽略大小写，并保留磁盘上的实际大小写。为了不额外弹出 Emacs 的 *Completions* 窗口，候选直接显示在 echo area。
+
+== 相关页面 ==
+[wiki:quickstart] 快速开始与常用流程
+[wiki:reference] 命令与数据速查
+[wiki:tutorial] 教程与本 wiki

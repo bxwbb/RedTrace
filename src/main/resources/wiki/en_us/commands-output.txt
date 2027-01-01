@@ -1,0 +1,83 @@
+== Output command reference ==
+[wiki:index] Back to the wiki home
+[wiki:reference] Back to commands and data reference
+
+== say ==
+
+say Hello, world
+
+The rest of the line after say is the message; leading message separator whitespace is removed and trailing whitespace is kept. Empty messages are allowed. Following the Java /say default chat format [%sender] %content, the simulator has no command-source model and uses a plain-styled [Unknow]  sender prefix, so say Hello displays [Unknow] Hello. The message supports Java Edition § formatting codes (the [Unknow]  prefix itself stays unstyled). Unlike tellraw, say does not parse JSON text components or expand selectors such as @a; say {"text":"hi"} displays that JSON text literally.
+
+== tellraw ==
+
+tellraw @a {"text":"Hello ","color":"gold","extra":[{"text":"world"}]}
+
+The target selector is resolved against the entity list to determine recipients; no matching target fails the command with result 0 and a warning, and success returns the recipient count. RedTrace emits the visible text and terminal-renderable styles once rather than simulating per-recipient messages. Both legacy field style and typed components (type: "text", "translatable", "score", "selector", "keybind", "nbt", "storage") are accepted. Chat output is shown directly with no [聊天] prefix in both the batch CLI and the editor's *RedTrace Output* window:
+
+On the server-backed path (debug mode, or normal mode when a server is available), the complete tellraw command about to execute is sent to the server first in execution order (without waiting for console feedback); the locally simulated visible text and its color, bold, italic and other styles are then printed with an INFO-level timestamp. Server feedback is not used to build the local text. If the server send fails, no simulated text is printed and a synchronization error is reported; if the send succeeds but local parsing fails, it is handled as a normal command error.
+
+- text: strings, numbers, booleans or nested components; extra / children append child components recursively. Roots may be objects, arrays, strings or primitive scalars.
+- translate / translatable: supports a with argument list, fallback, and %s, %1$s, %2$s, %% formatting. A small set of common chat keys (such as chat.type.text and multiplayer.player.joined) is built in; otherwise the fallback, or the key itself, is used. With no with arguments the key text is kept and its § formatting codes and inherited component styles are still parsed (useful for colored translation-key test strings).
+- score: {"score":{"name":"Alice","objective":"points"}} reads the current simulated/debug scoreboard. Missing scores render as an empty string; name is treated as a literal holder, not a resolved selector.
+- selector: accepts selector text such as @s or @a; selector components still emit the selector literal rather than expanding to entity names, and display fields such as separator are not simulated.
+- keybind: accepts a key binding id such as key.jump; without a client key layout the id itself is emitted.
+- nbt: storage sources are supported, for example {"nbt":"message","storage":"demo:data","interpret":true,"separator":" | "} (the path field and typed type:"nbt" form are also accepted). With interpret:true, selected strings are recursively parsed as text components; with interpret:false, strings emit their raw value and other tags emit SNBT. Multiple results are joined by separator (default , ). Unnamespaced storage IDs default to minecraft:.
+- storage: {"type":"storage","storage":"demo:data","path":"message","interpret":true} is equivalent to an NBT text component with a storage source.
+
+color (16 named colors or #RRGGBB) becomes an ANSI foreground color; bold, italic, underlined/underline, strikethrough and obfuscated become terminal styles. These styles are inherited by extra/children and may be overridden by children. Component colors and formatting act as the base style for internal § codes; Java rules apply (§r resets color and formatting, color codes clear earlier formatting, and subsequent formatting codes can be added again). font, insertion, clickEvent/click_event and hoverEvent/hover_event are still ignored. The batch CLI and the editor's right-hand output window render these ANSI styles; inline debug summaries in the source window show the visible text with codes/styles removed. Unknown component types produce a command error.
+
+== title ==
+
+The Java Edition forms of /title <targets> ... are supported:
+
+title @a times <fadeIn> <stay> <fadeOut>
+title @a title <text-component>
+title @a subtitle <text-component>
+title @a actionbar <text-component>
+title @a clear
+title @a reset
+
+- times takes three non-negative integer ticks and updates the title timing for those targets; defaults are 10 fade-in, 70 stay and 20 fade-out ticks.
+- title, subtitle and actionbar take a text component or plain string, applying component styles and Java Edition § formatting codes. subtitle and actionbar share the target's current timing settings.
+- clear clears the title; reset resets the title and restores that target's timing to defaults.
+- Selectors are resolved against the entity list to validate recipients; title times/reset state remains keyed by the raw target text. No matching target fails the command with result 0 and a warning, and success returns the recipient count.
+- title also works after execute ... run; it does not call a function itself.
+
+The command does not pretend to be an ordinary chat message. It emits a distinct event line with a dark purple background; [事件] is emphasized in bold yellow on that background, metadata is light gray, and the title text keeps its own colors/font styles while the whole line receives the event background. Example:
+
+[0:0:0#0] [事件] 设置标题时间（目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick）
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=5，停留=40，淡出=10，持续时间=55 tick） Hello World
+[0:0:0#0] [事件] 清除标题（目标=@a）
+[0:0:0#0] [事件] 重置标题与时间（目标=@a）
+
+The event background uses ANSI RGB #3B2E5A (SGR 48;2;59;46;90), clearly distinct from unstyled-background say/tellraw chat output. Event lines are visible in the batch CLI and the editor's right-hand output window; inline debug summaries in the source window still show the visible text without styles.
+
+== Output timestamps ==
+
+Every simulation output record (say/tellraw chat, title events, [数据], [警告], [错误], [中止], batch --trace lines and diagnostics) is prefixed with a log-style timestamp:
+
+[0:0:0#0] [Unknow] Hello
+[0:0:0#0] [事件] 发送标题（类型=title，目标=@a，淡入=10，停留=70，淡出=20，持续时间=100 tick） Hello
+[0:0:0#0] [数据] n = 3
+
+- Format: [hour:minute:second#tick], with 20 ticks per second. All commands currently run in the same tick, so the default clock always outputs [0:0:0#0].
+- The timestamp is bold text with a level-specific background: info uses blue #1565C0 with white text, warning uses yellow #F9E2AF with dark text, and error uses red #B71C1C with white text. One space follows before the actual output. Chat, title events, [数据] and --trace are info; [中止]/cancellations are warnings; [错误], syntax diagnostics and execution failures are errors. A title event keeps its separate dark purple event background after the timestamp.
+- The clock is injectable through the SimulationClock interface and MinecraftContext.clock(SimulationClock). By default it is SimulationClock.fixedZero(); SimulationClock.fromGameTicks(LongSupplier) or a custom implementation provides the hook for later delayed scheduling at different ticks.
+- Report headers, help/version output, usage errors and editor UI status are not simulation output records and do not get timestamps.
+
+== Java Edition formatting codes ==
+
+Visible text from say and tellraw supports Minecraft: Java Edition legacy § formatting codes. Codes are stripped from the visible text and converted to terminal ANSI styles:
+
+- Colors: §0–§9, §a–§f; §x§R§R§G§G§B§B six-digit RGB colors
+- §k obfuscated (keeps the original characters and sets the terminal blink style; actual blinking depends on the terminal)
+- §l bold, §m strikethrough, §n underline, §o italic
+- §r resets color and all formatting
+
+Java semantics are followed: a color code clears formatting that was active before it, so formatting lasts only until the next color code. For example, the Y in §lX§cY is no longer bold; write the color before the formatting for bold red text, for example §c§lXY. §r resets both color and all formatting. Only Java Edition codes are implemented. Bedrock-only codes such as §g are not recognized as formatting codes and remain as literal characters in the visible text. The batch CLI and the editor's right-hand output window render these ANSI styles; inline debug summaries in the source window show the visible text with codes removed.
+
+== Related pages ==
+[wiki:reference] Commands and data reference
+[wiki:commands-data] Data and execute reference
+[wiki:keys] Shortcut reference
+[wiki:run] Running commands and output

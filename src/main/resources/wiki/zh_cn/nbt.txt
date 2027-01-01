@@ -1,0 +1,44 @@
+== SNBT 与 NBT 路径 ==
+[wiki:index] 返回 wiki 目录
+[wiki:reference] 返回命令与数据速查
+
+== SNBT 与 NBT 路径 ==
+
+== SNBT 字面量 ==
+
+{
+  byte:1b, short:2s, int:3, long:4L, float:1.5f, double:2.5d,
+  string:"带转义\n和\"引号\"", single:'也支持单引号', bare:hello,
+  flag:true, off:false,
+  list:[1,2b,"x"], nested:{k:v},
+  bytes:[B;1b,2b], ints:[I;1,2], longs:[L;1L,2L]
+}
+
+- 整数后缀：b/B（byte）、s/S（short）、L/l（long）；无后缀整数是 int。
+- 小数后缀：f/F（float）、d/D（double）；无后缀小数或科学计数法默认是单精度浮点 float，需要双精度请显式加 d/D（例如 1.5 是 Float，1.5d 是 Double，1e40 超出 float 范围会报错而 1e40d 有效）。
+- true / false 是 1b / 0b。不带引号的单词是字符串，例如 hello。
+- 支持单引号、双引号字符串及常见转义（\n、\r、\t、\\、\"、\'、\uXXXX 等）。
+- 类型数组必须写匹配类型的元素：[B;1b]、[I;1]、[L;1L]。普通列表 [...] 可以包含不同类型的元素。
+- 数字必须在对应类型范围内；浮点结果必须是有限数。暂不支持 NaN 和 Infinity。
+- 一条命令中的 SNBT 不能跨物理行；使用 SnbtParser.parse(...) 这个 Java API 时允许排版换行。
+
+== NBT 路径 ==
+
+stack
+new_class.class
+stack[-1][-2][-1]
+param_tmp[0]
+list[]              列表、数组或复合标签的全部子元素
+list[0,2,-1]        同一级的下标多选，按书写顺序；负数从末尾开始
+data.value.set      键可以是与命令关键字同名的单词
+map."a.b".x         键含点号或空格时用单/双引号
+
+- 路径用 . 访问复合标签的键，用 [...] 访问列表 / 数组元素。下标从 0 开始，-1 是最后一个元素。
+- [] 对列表和数组选中全部元素；对复合标签按插入顺序选中全部值。
+- 多选中的越界下标会被忽略；全部越界时路径就是不存在。修改命令对不存在的带下标路径不会自动扩展列表。
+- 键的裸写形式与 SNBT 标识符一致；其他键请加引号。路径字符串也由 NbtPath.parse(...) API 支持。
+
+== 相关页面 ==
+[wiki:reference] 命令与数据速查
+[wiki:commands-data] 数据与 execute 参考
+[wiki:commands-world] 世界命令参考

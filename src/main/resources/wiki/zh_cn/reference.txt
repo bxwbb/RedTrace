@@ -28,9 +28,17 @@ return 支持 return <int>、return fail、return run <command>；execute store 
 say、tellraw、title 的可见文本进入输出窗口；tellraw 支持文本组件、颜色和样式；title 支持 title/subtitle/actionbar/times/clear/reset。
 输出行带时间戳和语法颜色；调试时内联摘要使用去掉格式后的文本。
 
+== 详细命令参考 ==
+[wiki:commands-output] 输出命令参考
+[wiki:commands-world] 世界命令参考
+[wiki:commands-data] 数据与 execute 参考
+[wiki:nbt] SNBT 与 NBT 路径
+
 == 限制 ==
-RedTrace 只模拟无需真实世界状态的子集；命令方块链等未实现。
-不支持的命令会产生解析错误并在输出中报告。完整支持列表、参数和更新日志见项目 README。
+RedTrace 是解释器，不是完整的 Minecraft 服务端；只支持本 wiki 列出的命令子集和 NBT/SNBT 范围，不能保证与原版的所有边界行为完全一致。
+不支持的命令会产生解析错误并在输出中报告。
+当前没有撤销/重做、增量搜索、step out 快捷键、变量/栈检查面板或条件断点编辑框。
+函数文件每次调用时解析；没有 Java 热重载、并发调度或持久化存档。
 
 == 相关页面 ==
 [wiki:run] 运行命令与输出

@@ -1,0 +1,267 @@
+== World command reference ==
+[wiki:index] Back to the wiki home
+[wiki:reference] Back to commands and data reference
+
+== Comment rule ==
+Comments start only when the very first character of a line is #. A # after leading whitespace or elsewhere in a line is not a comment.
+
+== Target selectors ==
+
+Command targets are now selectors over the pure-data entity list in GameContext.entities:
+
+@e
+@a
+@p
+@r
+@s
+@e[type=minecraft:pig,distance=..5,limit=1,sort=nearest]
+@e[x=0,y=64,z=0,dx=10,dy=5,dz=10,nbt={data:{owner:"Alice"}}]
+@a[gamemode=!survival,gamemode=!adventure]
+@e[scores={myscore=10,bar=1..5}]
+
+- Variables: @e all entities, @a all players (id is minecraft:player; the type is restored by UUID when entities are refreshed from the server), @p nearest player, @r random player, @s current executor.
+- distance=<range> matches Euclidean distance from the selector origin (..5, 3.., 2..8, exact values; negative/invalid ranges error).
+- x/y/z set the selector origin as absolute coordinates or ~ offsets from the current execution position; dx/dy/dz define an inclusive box cornered at that origin.
+- type=<entity id> / type=!<entity id> matches entity id with optional minecraft: namespace; type=!#namespace:path / type=#namespace:path reads data/<namespace>/tags/entity_type/<path>.json (also accepts entity_types), recursively expands nested tags and supports required:false. The minecraft: namespace also bundles all 49 vanilla 26.3 entity-type tags from the official client JAR, including impact_projectiles; a data-pack tag with the same ID is appended to the vanilla tag by default and replaces it when it sets replace:true. type may be repeated, and every condition must match.
+- nbt=<SNBT compound> / nbt=!<SNBT> matches NBT subsets using NbtMatcher (expected compound keys must exist and match recursively; lists/arrays require equal length and order; scalars require the same NBT type and value). nbt may be repeated, and every condition must match.
+- gamemode=<mode> / gamemode=!<mode> matches players only. Modes are survival, creative, adventure and spectator, read from player NBT playerGameType (0/1/2/3; a missing field defaults to survival, while non-numeric or out-of-range values match nothing). Non-player targets are always filtered out, even with a negated condition. gamemode may be repeated, and every condition must match; for example, @a[gamemode=!survival,gamemode=!adventure] selects players who are neither in survival nor adventure. This implements Java Edition syntax; Bedrock Edition m and default are not supported.
+- scores={objective=range,...} filters entities by their scores in the current scoreboard. Each value accepts an exact score such as 10, 10..12, 5.., ..15 or the full ..; ranges are inclusive and their bounds must be 32-bit integers. Every objective condition must match, and the same objective may be repeated (all repeated conditions apply). An entity with no score for that objective does not match and is not treated as having score 0. A missing objective simply matches no entities and is not a command error; scores={} adds no filtering. A selector may contain only one scores option, with all objectives in that single {...}; repeated scores, invalid or inverted ranges and Bedrock's ! negation produce command errors. Selectors using scores are detected as scoreboard reads and synchronize server scores beforehand when needed.
+- limit=<positive int> and sort=nearest|furthest|random|arbitrary; @p/@r default to limit=1, @p defaults to nearest and @r to random.
+- team=<team name> / team=!<team name> filters by membership in the current team collection; team names are case-sensitive, and it composes with type/tag/nbt/scores/distance/etc. team may be repeated with positive and negative conditions, and every condition must match. team=red matches only members of team red; team=!red matches every entity not in team red (including entities in no team and members of other teams). Referencing a team that does not exist simply matches no entities and is not a command error. A team selector requires a team context; otherwise it produces a command error.
+- tag=<tag> / tag=!<tag> matches the entity NBT Tags string list (scoreboard tags); it composes with type/nbt/scores/distance/etc. tag may be repeated with positive and negative conditions, and every condition must match. name, level, advancements, predicate, x_rotation, y_rotation and haspermission remain unimplemented and produce a clear "not implemented" command error.
+- Example: execute as @e[type=!#luisb1202:no_hostil,tag=!spawn_afijo_setup,nbt=!{Invulnerable:1b}] run function luisb1202:afijos/setup_spawn selects every entity outside the no_hostil type tag, without the spawn_afijo_setup tag and not matching Invulnerable:1b, then runs the target function once per selected entity.
+- When a selector matches no entities, the command returns failure 0 (not a command error and not counted in Failed) and emits [警告] 没有找到匹配目标选择器的实体：<selector>; debug output uses warning severity and does not trigger error pausing.
+- At top level the default executor is the first player in the entity list (at its Pos), or world origin with no executor if there is no player. execute as/at/in/positioned (including positioned as) derives a new execution source.
+- Selectors are used by tellraw, title, scoreboard players, and execute as/at/positioned as/if entity/unless entity; say still uses the fixed [Unknow] sender.
+- Entity scoreboard holders use the UUID string; entities without UUID use @e[list-index]. Non-@ names remain literal fake-player holders.
+
+== tag ==
+
+tag @e[type=pig] add farm
+tag @e[tag=farm] remove farm
+tag @e[type=pig] list
+
+Java syntax: tag <targets> add|remove|list [<name>].
+
+- Resolves targets over the current GameContext.entities; normal simulation directly edits the selected entities' NBT Tags string list, so later tag/type/nbt selectors, context snapshots, context-file saves and the debug tree all observe the change.
+- add <name> adds the tag when absent and the entity has fewer than 1024 tags, returning the number of entities that gained the tag; if every target already has it or is at the limit, fails with result 0.
+- remove <name> on the server-backed path (debug mode, or normal mode when a server is available) first sends the full tag <targets> remove <name> command, then uses the local execution source and <targets> to select entities, collects their UUIDs, runs data get entity <uuid> Tags for each, and replaces each entity's Tags with the server result; Found no elements matching Tags means an empty tag list and removes the Tags field, while No entity was found means the entity is gone from the server and removes it from the game context (future command adapters follow the same convention). Without a synchronous server channel the old local-edit path remains. The success count is still based on the local pre-command tags; an empty list removes the Tags field, and nothing removed fails with result 0.
+- list prints "<name or @e[index]> has the following tags: <comma-separated tags>" per tagged entity and returns the total number of tags across selected entities; fails with result 0 when there are no tags.
+- Tag names are single whitespace-free strings; adding an existing tag does not duplicate it.
+
+== summon ==
+
+summon minecraft:acacia_boat
+summon acacia_boat 10 64 -3
+summon minecraft:acacia_boat ~ ~1 ~ {CustomName:'"Probe"',NoAI:1b}
+
+Java syntax: summon <entity> [<pos>] [<nbt>].
+
+- <entity> is an entity type ID and may omit the minecraft: namespace. When <pos> is omitted, the resolved current execution position (as produced by execute positioned / at) is used. A successful command returns result=1.
+- <nbt> must be an SNBT compound; malformed or non-compound NBT produces a command error.
+- The server-backed path always runs in this order: execute positioned <resolved-pos> summon <entity-type> run data get entity @s (with execute in <dimension> for non-overworld dimensions) spawns the entity and reads its initial NBT, from which the entity UUID is remembered. When no NBT was written, that initial NBT is stored directly in the game-context entity list with its id set to the entity type. When NBT was written, RedTrace sends data merge entity <UUID> <original-SNBT>, then runs data get entity <UUID>, adds the id, and appends the final NBT to the game context. The original summon command is never sent again through the generic mirror, avoiding a duplicate spawn.
+- When the entity is spawned in an unloaded chunk, the first data merge entity / data get entity returns No entity was found. RedTrace then uses forceload query to confirm the chunk is not already force-loaded, temporarily adds forceload add, waits until the entity can be read again, reapplies data merge entity, reads the final NBT with data get entity, and finally runs forceload remove to restore the previous state; chunks force-loaded by another source are not unloaded.
+- execute summon <entity> is also supported: it spawns an entity at the current execution source's dimension and position and switches the executor to the new entity, so @s in the following run command or final condition refers to it. Step previews conservatively treat execute summon as requiring real execution instead of reasoning from the old executor.
+- Without a synchronous server execution channel (ordinary local simulation), RedTrace falls back to a minimal locally generated entity NBT (id, Pos, Motion, Rotation, random UUID), applies the NBT and stores it in the game context.
+- Minecraft 26.3's /data merge entity cannot rewrite an entity's already assigned UUID. If the summon NBT contains UUID, the server's actual UUID is stored, which differs from direct /summon with an explicit UUID.
+
+== tp / teleport ==
+
+tp is an alias of teleport. The following Java Edition forms are supported:
+
+teleport <destination>
+teleport <targets> <destination>
+teleport <location>
+teleport <targets> <location>
+teleport <targets> <location> <rotation>
+teleport <targets> <location> facing <facingLocation>
+teleport <targets> <location> facing entity <facingEntity> [<facingAnchor>]
+
+<rotation> := <yaw> <pitch>
+<facingAnchor> := eyes | feet
+
+- <destination>, <targets> and <facingEntity> accept target selectors, player names/UUIDs, offline player names and the entity's CustomName/name. A <targets> selector may match multiple entities; <destination> and <facingEntity> must select exactly one. An unmatched target selector uses the existing warning/failure-0 convention and does not stop later commands; an ambiguous target or an invalid target string is a command error.
+- <location> and <facingLocation> are coordinate arguments; ~ is relative to the current execution source, not to the entity being teleported.
+- teleport <destination> moves the executing entity to the destination entity's position and copies its Rotation (missing Rotation is treated as 0 0); teleport <targets> <destination> copies the same position and rotation to every target.
+- teleport <location> teleports the executing entity and sets its rotation to the current command execution source rotation (execute at <entity> copies that entity's rotation into the source). teleport <targets> <location> changes only the position and keeps each target's existing Rotation.
+- teleport <targets> <location> <rotation> writes yaw and pitch to Rotation; the angles are wrapped to [-180, 180) like vanilla.
+- facing <facingLocation> looks from the post-teleport position toward the given coordinates. facing entity <facingEntity> uses the feet anchor by default and the entity's eye height for eyes (built-in heights cover the player, armor stand and common mobs such as pig, cow, sheep, chicken, zombie, skeleton, creeper, spider, enderman, villager and iron golem; other entity types fall back to feet). yaw/pitch use the vanilla formula and are wrapped to [-180, 180).
+- Teleporting only rewrites the entity's Pos and Rotation (Rotation is left untouched by the forms that preserve it); UUID, id, Tags and other NBT are preserved. A successful command returns the number of entities actually teleported as its result; execute store result stores that count and execute store success stores 1.
+- The single-argument forms (<destination> or <location>) require an executing entity; without one they produce a command error. Forms with explicit <targets> do not require an execution entity.
+- In debug/server mode the mirrored tp/teleport command always reconstructs the local execution source explicitly: execute as <executor-UUID> [in <dimension>] positioned <source-x> <source-y> <source-z> rotated <source-yaw> <source-pitch> run <original-command>, so relative coordinates, facing and the single-argument forms behave like the local simulation.
+- Syntax highlighting colors the tp/teleport command name blue and gives selector arguments, bare target names/UUIDs, coordinates and rotation numbers, and the facing/entity/eyes/feet keywords their semantic colors.
+
+== team ==
+
+team add red
+team add blue {"text":"Blue Team","color":"blue"}
+team modify red friendlyFire false
+team modify red color dark_red
+team join red @e[type=pig]
+team join red
+team leave Bob
+team empty green
+team remove green
+team list
+team list red
+
+Java syntax: team add|remove|empty|modify|join|leave|list. The command edits the current game context's team collection directly:
+
+- <team>: team names allow only -, +, ., _, A-Z, a-z, 0-9 and are case-sensitive; adding a duplicate team or operating on a missing team produces a command error.
+- team add <team> [<displayName>] creates a team; the display name defaults to the team name. Success returns the total team count after creation. displayName, prefix and suffix must be valid SNBT (like objective display names, only SNBT parsing is validated, not the text-component structure).
+- team remove <team> deletes the team and all its memberships, returning the remaining total team count after removal.
+- team empty <team> removes all members from the team and returns the number of removed members.
+- team modify <team> <option> <value> changes the display name or a team setting; success has result 0. Options: displayName; color (reset, black, dark_blue, dark_green, dark_aqua, dark_red, dark_purple, gold, gray, dark_gray, blue, green, aqua, red, light_purple, yellow, white); friendlyFire, seeFriendlyInvisibles (true/false); nametagVisibility, deathMessageVisibility (always, never, hideForOtherTeams, hideForOwnTeam); collisionRule (always, never, pushOtherTeams, pushOwnTeam); prefix, suffix (SNBT text components). Defaults measured on 26.3: color reset, both friendlyFire and seeFriendlyInvisibles are true, both visibilities and the collision rule are always, and prefix/suffix are empty strings.
+- team join <team> [<members>]: members are scoreboard holders — target selectors (evaluated over the current entity list), player/offline player names, UUIDs, # fake holders or * (all scoreboard-tracked holders). When <members> is omitted, the current execution entity is used; with no execution entity the command errors. Success returns the number of passed/resolved members (already being in that team still counts), and joining a new team removes the holder from its old team.
+- team leave <members>: <members> is required and uses the same syntax as team join. Returns the number of members actually removed from some team; holders already in no team are not counted and do not error.
+- team list returns the team count and emits comma-separated team names as the teams data output; team list <team> returns the member count and emits comma-separated member holder keys as the team <name> data output.
+- Team settings and memberships live in the game context and are not written to entity NBT. team= / team=! target selectors, the debug tree Game context → Teams branch and context-file save/load all read this data. In debug server mode the command is still sent to the server through the generic mirror while local team state is maintained by the rules above.
+
+== effect ==
+
+effect give @e[type=pig] speed
+effect give @e[type=pig] speed 60 1 true
+effect give @a night_vision infinite 0 true
+effect clear
+effect clear @a speed
+effect clear @e[type=zombie]
+
+Java syntax: effect give <targets> <effect> [<seconds>|infinite] [<amplifier>] [<hideParticles>] and effect clear [<targets> [<effect>]].
+
+- <targets>: a target selector, player name or UUID; only living entities are affected, while non-living targets such as items and projectiles are ignored. effect clear without targets uses the current execution entity and fails when there is no execution entity.
+- <effect>: a 26.3 minecraft:mob_effect registry ID, with the minecraft: namespace optional (speed, minecraft:night_vision); an unknown effect is a command error. 26.3 does not support effect tags (#...) — they were added in 26.4 snapshots.
+- The 40 effect IDs supported in 26.3 Java Edition: speed, slowness, haste, mining_fatigue, strength, instant_health, instant_damage, jump_boost, nausea, regeneration, resistance, fire_resistance, water_breathing, invisibility, blindness, night_vision, hunger, weakness, poison, wither, health_boost, absorption, saturation, glowing, levitation, luck, unluck, slow_falling, conduit_power, dolphins_grace, bad_omen, hero_of_the_village, darkness, trial_omen, raid_omen, wind_charged, weaving, oozing, infested, breath_of_the_nautilus. The Bedrock-only fatal_poison and freezing are not registered in 26.3 Java Edition.
+- <seconds>: 1..1000000 seconds (out of range is a command error); omitted, a normal effect defaults to 30 seconds (600 ticks), while instant_health, instant_damage and saturation use ticks directly and default to 1 tick. infinite is stored as duration:-1.
+- <amplifier>: 0..255, default 0, stored as an unsigned byte (255 displays as -1b).
+- <hideParticles>: true/false, default false; true writes both show_particles:0b and show_icon:0b, while false omits show_particles (default true) and writes show_icon:1b. Specifying hideParticles requires also writing <amplifier>.
+- Results: on success effect give has execute store success = 1 and result / execute store result = the number of entities whose effect was newly added or updated; when no target is living, all targets are immune, or all already have the same or a stronger effect, the command fails with result and both store values 0. effect clear likewise returns the number of entities whose effect was actually removed (clearing all counts an entity once if any effect was removed; clearing a specific effect matches by effect ID) and fails when nothing can be removed. execute store success ... run effect ... writes 0 on failure too.
+- Entity NBT: adds/updates entries in the entity's active_effects list with duration, show_icon, optional amplifier, id, and show_particles only when false; replacing an effect with a higher level but shorter duration creates a hidden_effect without id, and entries are merged according to 26.3's MobEffectInstance.update rules. Clearing removes the active_effects field when the list becomes empty. Effect durations are not ticked by the simulator.
+- In debug server mode the command is still mirrored to the server; after success each affected entity UUID is refreshed with data get entity <UUID> and the returned NBT replaces the game-context entity (preserving id/UUID when the server output omits them). Without a server or synchronous execution channel only local NBT is maintained.
+- Entity immunity (measured on 26.3): wither and ender_dragon are immune to all effects; spider, cave_spider, nautilus and zombie_nautilus are immune to poison; wither_skeleton is immune to wither; parched is immune to weakness. In addition, poison/regeneration follow #minecraft:ignores_poison_and_regen, infested follows #minecraft:immune_to_infested (silverfish), and oozing follows #minecraft:immune_to_oozing (slime).
+
+== kill ==
+
+kill
+kill @e[type=pig]
+kill 00000005-0000-0006-0000-000700000008
+
+Java syntax: kill [<targets>]:
+
+- <targets> accepts a target selector, player/entity name (quoted names allowed), UUID or offline player name; when omitted, the current execution source's entity is targeted, and without an execution entity the command fails with result 0.
+- On success all matching entities are removed from the game-context entity list, and the result is the number of entities actually removed (for example killing two pigs returns result 2); when nothing matches (empty selector, unknown name/UUID) the command fails with result 0, and execute store result writes 0. Extra arguments are a command error; a missing executor is a failure with result 0 and no error message.
+- After removal the current executor and at coordinate-entity indices are adjusted, and already-planned execute as @e run kill branches are rebound by UUID, so each branch kills its own target.
+- In debug server mode the command is still mirrored to the server; the mirrored command is built before local removal, so execute as ... run kill @s keeps as <UUID>, and a top-level no-target kill is expanded to execute as <default-executor-UUID> run kill. Without a synchronous execution channel only the local entity list is maintained.
+
+== scoreboard ==
+
+RedTrace provides an in-memory scoreboard subset:
+
+- scoreboard objectives add|remove|list
+- scoreboard players set|add|remove|get|reset|operation|enable with = += -= *= /= %= >< < >
+- execute if/unless score <holder> <objective> (<comparator> <holder> <objective> | matches <int_range>)
+- execute store result|success score <targets> <objective>
+
+scoreboard players accepts literal fake-player holders and target selectors (resolved to entity holders); enable records trigger enabled state, while teams, score display/number formats and reading objectives as NBT/data are not. The /trigger command itself is not yet implemented.
+
+scoreboard objectives add <objective> <criteria> [<displayName>] validates:
+
+- <objective> is one whitespace-free token using - + . _ A-Z a-z 0-9
+- <criteria> accepts dummy, trigger, deathCount, playerKillCount, totalKillCount, health, xp, level, food, air, armor, and statistics compounds such as minecraft.mined:minecraft.oak_log / minecraft.killed_by:minecraft.zombie. teamkill.<color> and killedByTeam.<color> are syntax-checked with TODO markers; team-event scoring is not simulated
+- optional <displayName> is a text component (JSON/SNBT object, array or string), stored as raw component text and persisted in context JSON under scoreboard.displayNames; display slots such as sidebars are still not simulated
+- duplicate objectives, invalid names/criteria/display components fail with command errors; without a server channel (local simulation), non-dummy criteria are validated/stored only and do not auto-update from game events; on the server-backed path (debug mode, or normal mode when a server is available), non-dummy scores are synchronized from the server before commands that need to read the scoreboard (see below)
+- Syntax highlighting: scoreboard is command blue, objectives/add are keyword purple, <objective> is bold bright sky blue, <criteria> peach, and [<displayName>] uses JSON coloring; a name such as vmr.run is colored as one objective token and its run is no longer mistaken for an execute subcommand keyword
+
+scoreboard players set <targets> <objective> <score>:
+
+- <targets> may be a selector matching multiple entities (@a, @e[type=pig], ...), and every selected entity gets the score; a literal fake-player/entity name such as Alex or #test is also accepted
+- Hidden fake-player names beginning with # (such as #leafdecay_hook or #installed) are valid score holders in scoreboard players set/add/remove/get/reset, execute if/unless score, and execute store result/success score; a # at the start of a line still comments out the whole line
+- For plural targets, * expands to every score holder currently tracked by the scoreboard; set, add, remove and reset support multiple targets and *. set/add/remove return 1 on success, reset returns the number handled, and operation supports multiple targets/sources and returns the sum of final target scores (see below)
+- <objective> is an existing objective name and supports dotted names such as vmr.run
+- <score> is a 32-bit integer (-2147483648..2147483647); out-of-range/non-integer values or a missing objective produce command errors
+- success returns 1 even when multiple entities are selected
+- highlighting: command blue, players/set/add/remove keyword purple, selector targets with teal variables, purple parameter keys and soft green parameter values, literal targets sky blue, <objective> sky blue and <score> peach; the same colors also apply after execute ... run (and return run), not only to a scoreboard command at the start of a line
+- Singular <target> commands (currently the holder parameter of get) accept exactly one score holder; * is invalid there and multiple selector matches are rejected
+
+== scoreboard players add ==
+
+scoreboard players add <targets> <objective> <score>
+
+- Adds <score> to each target holder's score in <objective>; a holder with no score for that objective starts from 0
+- <score> must be a non-negative 32-bit integer (0..2147483647); a negative value produces a command error and creates or changes no score
+- <targets> accepts selectors, player names/UUIDs, # fake-player names and *; <objective> must already exist
+- The sum is clamped to the 32-bit signed range (values above 2147483647 are stored as the maximum); success returns 1
+- remove uses the same syntax and non-negative restriction, subtracting from the current score (treated as 0 when missing); negative values also error
+- Highlighting matches set: players/add/remove are purple keywords, selector targets use selector colors, literal targets and <objective> are sky blue, and <score> is peach
+
+== scoreboard players operation ==
+
+scoreboard players operation <targets> <targetObjective> <operation> <source> <sourceObjective>
+
+- <operation> supports =, +=, -=, *=, /=, %=, <, >, ><: assignment, addition, subtraction, multiplication, floor division, remainder, minimum, maximum and swapping the target/source scores.
+- For each target, a missing target score is first created as 0, then the source list is processed in order; a missing source score is also created as 0 before the operation. +=, -= and *= use 32-bit wrapping integer arithmetic; /= uses Math.floorDiv and %= uses Math.floorMod (the remainder takes the divisor's sign). Division by zero fails the command. Except for ><, source scores are not changed.
+- Targets and sources accept target selectors, player names/UUIDs, # fake-player names and * (all holders currently tracked by the scoreboard). With several targets/sources, targets are the outer loop and sources the inner loop: each target completes all source operations before the next target is processed. Ordering follows the target selector's returned order. In real 26.3, @e does not default to distance order; @p or @e[sort=nearest] provides near-to-far order, and RedTrace does not sort again.
+- On success, success=1 and result is the sum of every target's final score after all source operations (32-bit addition), so execute store result can capture it. Failures such as division by zero abort the command while retaining changes already completed.
+- Highlighting: scoreboard command blue, players/operation purple keywords, target/source holders colored as selectors or literal names, both objectives sky blue, and the operation symbol a purple keyword.
+
+== scoreboard players enable ==
+
+scoreboard players enable <targets> <objective>
+
+- <objective> must already exist with criteria trigger; dummy and other criteria produce a command error.
+- <targets> accepts target selectors, player names/UUIDs, # fake-player names and *. Non-player entities are accepted and also receive enabled state; only players can actually use /trigger.
+- For each target, a missing score is created as 0, while an existing score is preserved. Only targets that change from disabled to enabled count; success result is the number newly enabled. When every target is already enabled, the command reports [警告] 没有发生变化：记分项 <objective> 的触发器已经启用, returns failure 0 (not counted as an error and does not stop later commands), and changes nothing.
+- Enabled state is stored per holder and objective in Scoreboard, copied with the context, and persisted under scoreboard.enabledTriggers; scoreboard players reset and objective removal clear it, and a successful /trigger re-disables it. Only the enable subcommand is implemented here; executing /trigger itself is not yet wired into the simulator.
+- Highlighting: scoreboard command blue, players/enable purple keywords, selector targets use selector colors, literal targets are sky blue, and <objective> is sky blue.
+
+== scoreboard objectives remove ==
+
+scoreboard objectives remove <objective>:
+
+- On the server-backed path (debug mode, or normal mode when a server is available) with a complete command, the full command is sent to the server first; only after it completes is the objective removed locally, together with its display name and all holders' scores.
+- When the local objective does not exist, nothing changes and the command returns failure 0 without a command error or warning.
+- Without a synchronous server channel, the local removal path is used. Highlighting matches objectives add: <objective> is bold bright sky blue, and a name such as vmr.run is colored as one objective token rather than treating run as an execute subcommand.
+
+== Non-dummy score synchronization ==
+
+- Enabled only on the server-backed path (debug mode, or normal mode when a server is available), and only when the local scoreboard has at least one objective whose criteria is not dummy; with only dummy objectives no extra server queries are sent.
+- Refreshes on demand: a refresh runs before execution only when the command actually reads at least one non-dummy objective. Commands that only read dummy objectives (for example execute if predicate luisb1202:random2 run scoreboard players add @s[tag=afijo_aplastante] q_aplastante 3 when the predicate does not read a non-dummy objective) no longer refresh every entity and score for unrelated statistics objectives. ScoreboardReadDetector.readsNonDummyScoreboard is the central decision point and currently recognizes:
+  - execute if/unless: score, predicate, and entity/as/at/positioned as target selectors containing a scores filter; commands after run are checked recursively
+  - score text components in tellraw/title, plus NBT/storage text components whose interpret is true
+  - numeric providers in compute default and data modify ... compute (default|block|entity): score providers and scoreboard-reading parts of conditional predicates are detected (evaluation of the score provider is not implemented yet; detection is already in place)
+  - scoreboard players get/add/remove/operation/enable, set/reset whose target is * (which reads the current holder set), and execute store result/success score * plus store target selectors with scores filters; other targets only check selectors with scores filters
+  - selector scores=... filters are detected and filter by current scores; reads from external predicates, scores selectors and text/numeric providers whose objective sources cannot be listed directly use the conservative whole-batch refresh
+- Precise refresh plan: FunctionSimulator extracts only the holder/objective pairs the parsed command actually reads into a ScoreboardSyncPlan. For explicit player names/UUIDs and for a top-level scoreboard players get|add|remove|operation|enable @s ... resolved to the current executor, only those holders are queried: the server entity list is not refreshed, one scoreboard players list <holder> is run per distinct holder (as one batch), and only the objectives involved in that command are written back.
+- When a selector or * makes the holders unknown, all entities are refreshed first (execute as @e run data get entity @s; if any entity data lacks id, execute as @a run data get entity @s UUID restores player types), then only the objectives involved in the command are queried. @s inside an execute branch also falls back to all entity holders for that branch but still limits the objectives. Score text components in tellraw/title, external predicates, numeric providers and other reads whose objective cannot be extracted still fall back conservatively to a whole-table refresh.
+- A <holder> has N score(s): response followed by [objective]: value lines (or <holder> has no scores to show) is parsed; online-player headers use the player name and are mapped back to the original UUID by batch query order. Only objectives requested by the current command are written back: requested objectives absent from a successfully returned holder's list clear that holder's old record, while unrequested objectives are neither read nor modified; unrecognized feedback keeps old values.
+- Virtual/offline holders named directly (for example Alice or #test) are queried and updated on demand. Only selector/* paths remain limited to current entity UUID holders and do not automatically update unrelated virtual holders.
+- mts -us (minecraft_test_server -us is equivalent) performs the same read sequence manually; after background reads finish, entities and scores are written together on the UI thread. At that time it synchronized only non-dummy objectives; -us now synchronizes every objective (see “Unreleased”).
+- Extension points: new scoreboard-reading commands implement ScoreboardReadDetector.Rule and call ScoreboardReadDetector.register(...); selectors, predicates, numeric providers and text components are declared in TargetSelector.usesScoreboard, PredicateEvaluator.usesScoreboard, NumericProviderEvaluator.usesScoreboard and TextComponentEvaluator.usesScoreboard.
+- A query timeout or communication failure reports a synchronization error for the current command; local simulation without a server channel is unaffected.
+
+== gamerule ==
+
+Java syntax: gamerule <rule> [<value>].
+
+- Without a value, queries the current value, reports Gamerule <rule> is currently set to: <value>, and succeeds with result 1.
+- With a value, strictly type-checks against the rule table: boolean rules accept only true/false, and integer rules accept only a 32-bit decimal integer. The value is written to the current GameContext.gameRules, reports Gamerule <rule> is now set to: <value>, and succeeds with result 1.
+- Unknown rule names (case-sensitive), wrong types and out-of-range integers produce a command error and leave the rule unchanged.
+- Minecraft 26.3 game rule names use the snake_case form (keep_inventory); keepInventory is not a valid rule name and is reported as an unknown rule. Syntax highlighting only colors the argument position after gamerule; it does not mean the rule exists or that the arguments are valid.
+- Diagnostic cards check names, boolean/integer types and the 32-bit range against the same table before execution and point to the exact rule-name or value column; keepInventory suggests keep_inventory, and the same checks cover execute ... run gamerule and return run gamerule.
+- Changes take effect immediately for later commands, the debug tree's Game Rules branch, and context snapshots/save files. execute store result ... run gamerule ... captures the successful result 1.
+- Querying/setting a rule does not mean its behavior is implemented. Only max_command_sequence_length (function execution chains) and max_command_forks (multi-target function tags and execute as/at/positioned as branches) currently affect behavior; the other rules remain stored data only.
+
+== random ==
+
+random value 5..10
+random roll 1000.. minecraft:blocks/acacia_leaves
+random value 1..2147483646 redscript:class
+random reset *
+random reset demo:test 42 false true
+
+random value|roll <range> [<sequence>] draws a uniformly distributed integer. Ranges may be a..b, ..b, a.., .., or one value a; bounds are 32-bit integers. The range must produce at least two possible values; single-value or min > max ranges fail with success=0/result=0 and no error. Large ranges use rejection sampling. Optional named sequences are created on first use with saved defaults (seed=0, includeWorldSeed=true, includeSequenceId=true); reset * removes sequences and updates defaults when arguments are provided; reset <sequence> recreates that sequence with optional seed/world/sequence flags. The simulator is deterministic with a fixed simulated world seed and is not guaranteed to match real Minecraft randomness bit-for-bit.
+
+== Related pages ==
+[wiki:reference] Commands and data reference
+[wiki:commands-output] Output command reference
+[wiki:commands-data] Data and execute reference
+[wiki:keys] Shortcut reference

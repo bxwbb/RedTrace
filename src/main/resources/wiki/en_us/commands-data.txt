@@ -1,0 +1,179 @@
+== Data and execute reference ==
+[wiki:index] Back to the wiki home
+[wiki:reference] Back to commands and data reference
+
+== data ==
+
+data get block <pos> [<path>] [<scale>]
+data get entity <target> [<path>] [<scale>]
+data get storage <storage-id> [<path>] [<scale>]
+data merge block <pos> <nbt>
+data merge entity <target> <nbt>
+data merge storage <storage-id> <nbt>
+data remove block <pos> <path>
+data remove entity <target> <path>
+data remove storage <id> <path>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> set     <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> merge   <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> append  <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> prepend <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> insert <index> <source>
+
+<source> := value <SNBT>
+          | from (block <pos>|entity <target>|storage <storage-id>) [<path>]
+          | string (block <pos>|entity <target>|storage <storage-id>) [<path> [<start> [<end>]]]
+          | compute (default|block <pos>|entity <target>) (integer|float) <provider>
+
+# RedTrace extension kept for older scripts (Java Edition 26.3 no longer uses this form):
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> compute <operator> <source>
+
+data get, data merge, data modify and data remove all support block, entity and storage. <storage-id> must include a namespace, for example demo:data.
+
+When data get/merge/modify/remove entity cannot find its target entity, it is no longer a command error: an unmatched target selector or a missing name/UUID reports [警告] 没有找到实体：<target> and returns failure 0, is not counted as a failed command, does not trigger error pausing, and later commands continue. A selector matching multiple entities, an ambiguous target name or an invalid target string remains a command error.
+
+- get:
+  - Targets: block <pos> reads block-entity NBT at the current execution dimension/coordinates; when the context lacks block-entity data, debug server mode reads it with /data get block and caches it in the referenced block. entity <target> accepts a target selector, UUID, offline player name (matched by offline UUID), or the entity's CustomName/name. storage <storage-id> reads command storage.
+  - Every successful data get has success count 1, so execute store success writes 1; the values below are the command result used by execute store result. On failure, the success count and both store results are 0.
+  - Without <path>, the whole target NBT is shown and the command result is 1. With <path>, the path must select exactly one tag; a missing path or multiple selected tags fails.
+  - Result without scale (verified on Java Edition 26.3): numeric tags are floored; strings return their UTF-16 length (Chinese and emoji count code units); compounds return their key count; lists and typed arrays return their element count.
+  - With scale, exactly one numeric tag is required and the result is floor(value × scale). Selecting a string, compound, list or typed array fails instead of ignoring the scale; the 26.3 server feedback is Can't get <path>; only numeric tags are allowed. Multiple selected tags also fail.
+  - Failed data get commands emit no [数据] line. The debug [数据] line shows the original NBT; with scale, the scaled value is reflected in the command result.
+- merge: data merge block <pos> <nbt>, data merge entity <target> <nbt> and data merge storage <storage-id> <nbt> recursively merge a compound into the target NBT (compound keys merge recursively, other types are replaced, and keys absent from the source are kept):
+  - block looks up the referenced block at the current execution dimension/coordinates; when its block-entity NBT is missing, debug server mode reads it with /data get block, merges it, and caches it. A non-block-entity target or unavailable NBT fails.
+  - entity accepts a target selector, UUID, offline player name or the entity's CustomName/name, and must select exactly one entity; merging does not rewrite the entity's existing UUID or entity-type id.
+  - storage merges into command storage and creates it when absent; the debug summary shows before/after storage differences such as storage t:d n: 1 → 2 and storage t:d extra: 新增 1b.
+  - <nbt> must be a compound tag; success returns 1 for all three target types.
+- modify: block <pos>, entity <target> and storage <storage-id> share the same set/merge/append/prepend/insert actions and value / from / string / compute sources, while retaining the legacy compute <operator> arithmetic form; the command result is the number of targets actually changed.
+  - block reads and writes back the referenced block's block-entity NBT; when NBT is missing, debug server mode reads it with /data get block. A successful modification clears that block's predicate cache. A non-block-entity target or unavailable NBT fails.
+  - entity accepts a target selector, UUID, offline player name or the entity's CustomName/name, and must select exactly one entity; modification does not rewrite the entity's existing UUID or entity-type id.
+  - storage is created when absent; the debug summary shows before/after storage differences for data modify (including writes whose source is from/string/compute).
+  - Missing paths, type mismatches, out-of-range indices or an action that changes nothing fail; a failed data modify (including an entity-source warning) used as an execute run child writes 0 to execute store success/store result.
+
+- Output semantics (Java Edition 26.3 output table): every successful /data command has success count 1, so execute store success writes 1; on failure, the success count and both store results are 0. execute store result stores: the special data get result above; 1 for successful data merge and data remove; the number of lists/arrays that gained a new element for data modify append/prepend/insert; the number of changed target tags for set; and the number of changed target compounds for merge.
+- remove: block <pos>, entity <target> and storage <storage-id> are all supported; the command deletes every tag selected by the path, returns 1 on success (not the number of removed tags), and fails when the path does not exist or selects nothing. Multi-select indices such as list[0,2,-1] are processed from highest to lowest so earlier removals do not shift later indices.
+  - block reads and writes back the referenced block's block-entity NBT; when NBT is missing, debug server mode reads it with /data get block. A successful removal clears that block's predicate cache so execute if block does not keep using stale match results. A non-block-entity target or unavailable NBT fails.
+  - entity accepts a target selector, UUID, offline player name or the entity's CustomName/name, and must select exactly one entity; removal does not remove the entity's existing UUID or entity-type id.
+  - storage fails when the command storage does not exist; the debug summary shows before/after storage differences for the command.
+
+remove deletes selected tags (multi-select indices are processed high-to-low). set creates missing plain-key compound paths and counts only targets whose value actually changes; setting an existing target to the same value fails with result 0 (26.3's Nothing changed). merge recursively merges compounds and counts only targets whose content changes; merging an empty or no-op compound fails with result 0. append/prepend insert the whole source tag as one element, even when the source is a list or compound. insert uses a zero-based index and does not create missing targets. Negative indices follow Minecraft/Python style; [] selects all elements. The legacy compute <operator> supports add/sub/mul/div/mod while preserving the numeric NBT type. from deep-copies one selected tag, or the whole target root when the path is omitted; a missing storage source is treated as an empty compound {}. string slices a string or numeric tag; numeric tags are first converted to SNBT text with their type suffix (5b, 6s, 12345, 8L, 2.5f, 3.25d), indices count UTF-16 code units (not Unicode code points), omitted start/end default to 0/length, negatives count from the end, and out-of-range or reversed indices fail. compute (default|block <pos>|entity <target>) (integer|float) <provider> evaluates an inline numeric provider as the source; default needs no target, while block/entity validate a position or a single entity and supply the compute context (a missing entity uses the warning/failure-0 convention). Supported providers are the existing compute implementations (constant, storage, arithmetic/conditional/random, etc.; evaluating the score provider is still unimplemented), and integer/float write Int/Float tags. Value types are strict: {level:3} does not match {level:3b}.
+
+RedTrace also supports set compute default integer|float <provider> using the numeric-provider expression format described below. Numeric providers are evaluated once and written as the requested numeric type.
+
+== function, tags and macros ==
+
+function demo:lib/announce
+function demo:lib/add_counter {amount:5,label:"hi"}
+function demo:lib/add_counter with storage demo:data macro_args
+function demo:lib/add_counter with storage demo:data
+function #demo:lib/all
+
+- Function IDs use namespace:path, resolved to <pack-root>/data/<namespace>/function/<path>.mcfunction (also legacy functions directories).
+- Direct SNBT compound arguments, with storage <id> [<path>] and with entity <target> [<path>] are supported. Omitted path uses the whole storage root or entity data; a path such as with entity @s data must select exactly one compound tag. with block is still unsupported. Function-call highlighting distinguishes the function name, with, storage/entity, the resource or entity target and the argument path.
+- Function tags read data/<namespace>/tags/function/<path>.json with ordered string entries or {"id":"...","required":false} objects. Nested tags, deduplication, optional missing entries, missing required entries and cycle errors are handled. Return values from non-Void target functions are summed; all-Void tags return Void. return run function #tag stops at the first non-Void result; execute if/unless function #tag executes tag entries in order until the first non-Void result.
+- Functions are always recognized strictly as a whole. If a function file (the main function, a called function or a macro-expanded function) contains any unparsable command line, including a command RedTrace does not support yet, that function is not recognized and none of its lines execute; the error is reported in *RedTrace Output*. A main-function syntax error aborts the run immediately; a called-function parse failure fails only the calling line and the caller continues. return immediately ends that function and propagates its success/result; reaching the end without return produces Void. return run treats a Void inner command as a failure returning 0. Outer execute store result/success ... run return ... can capture the return's own result before the function ends.
+- A function is a macro function if any line's first non-whitespace character is $. Only $ lines are macro commands: remove $, substitute $(key) from the call arguments, then parse as a normal command. At least one valid placeholder is required per macro line; keys are [A-Za-z0-9_]. Extra unused arguments are allowed; missing used keys or calling a macro without arguments fail that call. Non-macro functions ignore supplied arguments.
+- Argument substitution follows the wiki: Byte/Short/Int/Long become decimal without suffixes; Float/Double become plain decimal text with at most 15 fractional digits (scientific notation expanded); String uses the raw value without outer quotes; List/Compound/arrays use SNBT.
+
+== return ==
+
+return 9
+return fail
+return run function demo:lib/helper
+execute store result storage demo:data out int 1 run return run data get storage demo:data x
+
+return <int32> must be a 32-bit integer literal; return fail is an explicit failure with result 0 (no [错误]); return run <command> runs one inner command and ends the function with its success/result. return is itself a command with success/result, so outer execute store can capture it. return run execute ... run ... always returns and ends the function; an outer execute ... run return run ... does not execute return if the outer condition fails. execute if/unless function treats a value as true only when the function returns a result and it is non-zero.
+
+== compute ==
+
+compute default integer|float <provider> [scale] evaluates a numeric provider and returns its integer result. Float results are scaled when provided, floored and clamped to the 32-bit integer range. Integer values reject a scale.
+
+== execute ==
+
+Supported building blocks:
+
+execute <subcommands>... run <command>
+execute <subcommands>... (if|unless) <condition>
+
+subcommand := if <condition>
+            | unless <condition>
+            | store result|success storage <id> <path> <type> <scale>
+            | store result|success entity <target> <path> <type> <scale>
+            | store result|success score <targets> <objective>
+            | as <targets>
+            | at <targets>
+            | in <dimension>
+            | positioned <x> <y> <z>
+            | positioned as <targets>
+            | summon <entity>
+
+condition  := data storage <id> <path>
+            | data storage <id> <SNBT>
+            | predicate <predicate-id>
+            | predicate <SNBT>
+            | function <id>
+            | block <pos> <block-predicate>
+            | score <target> <targetObjective> (=|<|<=|>|>=) <source> <sourceObjective>
+            | score <target> <objective> matches <range>
+            | items block <pos> <slots> <item-predicate>
+            | items entity <targets> <slots> <item-predicate>
+
+block-predicate := <block-id>|<#block-tag> [ [state=value,...] ] [ {NBT} ]
+
+slots := <slot-name> | <slot-prefix>.* (for example armor.*, container.*)
+item-predicate := * | <item-id> | #<item-tag> [ [<component>=<value>|<component>~<predicate>,...] ]
+
+- Subcommands run left-to-right. A false intermediate condition aborts the branch: later conditions, stores and run do not execute, and nothing is written by already-recorded stores. This returns success=0/result=0 without an error.
+- execute follows Java Edition's breadth-first semantics: all if/unless, as/at/in/positioned (including positioned as) and store subcommands are evaluated for every command context before any run executes; store writes are applied last, so side effects from one branch's run cannot affect another branch's earlier conditions or selector resolution.
+- A trailing if/unless without run returns the condition's result (selected tag count for a path, 1 for matched SNBT/predicate, or 0). Stores recorded before a finishing condition do write based on the final success/result.
+- store result writes the integer result; store success writes 1/0. The value is multiplied by scale and converted to the requested NBT type. A Void inner command skips the write entirely. A completed failing inner command (run/trailing condition) writes 0; an aborted intermediate condition writes nothing.
+- store result/success score <targets> <objective> accepts target selectors, player names/offline-player names, UUIDs, # fake-player names and * (every holder currently tracked by the scoreboard when store is processed). The target selector is evaluated in the execution context at the store subcommand, so one store can write several holders, for example execute as @e[type=player] store result score @s mobhpmax run data get entity @s Health. <objective> accepts dotted names such as vmr.run and must already exist.
+- store result/success score has no scale or NBT type: the integer result/success is written directly. A selector matching no entity, * with no tracked holder, or a missing objective fails the command.
+- store result/success entity <target> <path> <type> <scale> uses a single entity target with the same target syntax as data get entity (a selector must select exactly one entity), resolved in the execution context of the store subcommand. The path follows the same NBT path rules as data modify entity; writes preserve the entity's existing UUID and id. The target entity must still exist when the store is applied, and an unwritable path fails the command.
+- data storage <id> <path> matches if at least one tag is selected. The SNBT form matches the whole root with subset compound matching, equal-length/ordered lists and arrays, exact NBT types/values, and true/false as 1b/0b.
+- function <id> runs the function once (side effects are preserved) and tests whether it has a non-zero return value.
+- block <pos> <block-predicate> evaluates referenced blocks in the current execution dimension (defaults to minecraft:overworld and can be changed with in). <pos> accepts absolute and ~ relative coordinates and floors the resolved position to block coordinates. The predicate accepts a block ID or #block-tag, optional [state=value,...] block states, and an optional {SNBT} block-entity NBT predicate; block tags are expanded recursively from data-pack data/<namespace>/tags/block/ (with legacy tags/blocks/ fallback). A successful trailing condition returns success/result 1, while a false intermediate condition stops later subcommands. If the referenced block is not loaded or its type/state/NBT information is insufficient, the condition fails and unless block also fails rather than passing; the coordinate is recorded as a referenced block with unknown data. Determined predicate results are cached in the block's typeChecks. On the server-backed path, unknown block-entity state is loaded first with /data get block; predicates that cannot be decided locally are probed with server execute if block ... run scoreboard players set ... and a temporary scoreboard objective, then cached, and a true probe for an exact block ID also fills in type. Local ^ coordinates are not yet supported because the simulator does not model execution rotation.
+- items block|entity <source> <slots> <item-predicate> reads item stacks in the selected slot or slot range from block-entity or entity NBT. It supports *, item IDs, item tags from data-pack data/<namespace>/tags/item/ (legacy tags/items/ also accepted) and bundled vanilla 26.3 data, plus optional [component=value] / [component~predicate] tests. Named slots include weapon/weapon.mainhand/weapon.offhand/weapon.*, armor.head|chest|legs|feet|body|*, saddle, contents, container.*, hotbar.*, inventory.*, enderchest.*, mob.inventory.*, horse.*, player.cursor and player.crafting.*; blocks read Items, while entities read equipment, the player's Inventory/EnderItems, or another entity's Items/Inventory. count=<n> compares stack counts; enchantments~[...] / stored_enchantments~[...] use the vanilla predicate-list format with enchantments and levels.min/levels.max; custom_data~{...} uses NBT subset matching and other components use NBT equality/subset matching. On success, result is the sum of matching item counts across all selected slots (not the number of slots); successful unless returns 1. Unknown block-entity/slot information fails the condition; runtime-only slots not saved in entity NBT, such as player.cursor and the player's current crafting grid, are treated as empty offline. Arbitrary SNBT slot sources and custom registered slot sources are not implemented yet and report a command error.
+- score: if score <target> <targetObjective> (=|<|<=|>|>=) <source> <sourceObjective> compares the scores of two score holders in their respective objectives; matches <range> checks whether the left score is inside an inclusive interval. <target> / <source> accept target selectors, player names (including offline player names), UUIDs, # fake-player names and *. A target selector must allow at most one entity (@s, @p, @r, or @e/@a with limit=1); a selector that can match multiple entities is a command error. Both objectives must exist and follow the objective name rules; a missing objective is a command error. Holders without a score and * make the condition fail rather than raising an error. <range> is a 32-bit integer range: 0 matches exactly, ..0 is less-than-or-equal, 0.. is greater-than-or-equal, 0..1 is inclusive, and .. matches every integer. A single value is valid; minimum > maximum or a value outside the 32-bit range is a command error. A successful condition returns 1, otherwise 0; as a trailing condition, success and result are both 1.
+- positioned <x> <y> <z> / positioned as <targets>: positioned <pos> sets the execution position to the resolved coordinates (supporting ~ relative offsets); positioned as <targets> evaluates the target selector against the current execution source and creates one execution branch per target at that entity's Pos without changing the @s executor or the dimension. All target positions form command contexts in breadth-first order before subsequent subcommands and run execute. Each positioned as target branch counts against max_command_forks; matching no target produces a warning and failure 0 like other target-selector commands. Mirrored leaf commands use the resolved absolute coordinates in positioned <x> <y> <z>.
+- store can be repeated; store storage targets use the same rules as data modify set.
+- in <dimension> switches the execution dimension and scales the execution coordinates by the ratio of the current and target dimension types' coordinate_scale: x' = x × s1 / s2, y' = y, z' = z × s1 / s2 (s1 is the previous dimension type, s2 the target). The dimension ID may omit the minecraft: namespace; an unknown dimension is a command error and prevents subsequent subcommands or run from executing. The vanilla dimension types overworld, overworld_caves and the_end have coordinate_scale 1.0, while the_nether is 8.0; coordinate_scale in data-pack data/<namespace>/dimension_type/.json overrides the built-in value and applies to dimensions using that type (default 1.0; non-numeric or non-positive values are read errors). in and positioned apply in written order: positioned 80 64 -160 in the_nether yields 10 64 -20, while in the_nether positioned 80 64 -160 keeps 80 64 -160. Mirrored leaf commands add in <dimension> when the final execution dimension is not the overworld.
+- summon <entity> spawns an entity at the current execution source's position and switches the subsequent executor to it, so @s in the following run or final condition refers to the new entity and @e selectors can see it. On the server path it uses execute positioned ... summon ... run data get entity @s to read the initial NBT just like /summon, but execute summon accepts no position or NBT arguments; when there is no NBT, the initial NBT is added directly to the game context.
+- as/at/in/positioned (including positioned as)/summon modifiers, if/unless entity, if/unless block, if/unless items and if/unless score are supported, as are store result/success storage, entity and score; other world-context modifiers/conditions (align, anchored, facing, on, rotated, store block/bossbar, biome/blocks/loaded/slots/etc.) are not implemented. Local ^ coordinates for if block are also not implemented yet.
+- Syntax highlighting: store's result/success, storage/score/entity, NBT type and scale are colored; for store ... storage <id> <path>, the storage ID and NBT path use their semantic colors, for store ... entity <target> <path> the entity target and following NBT path use their semantic colors (for example data, frontier and x in data.frontier[-1].x are all path keys and data is no longer misclassified as the data command), and commands after run keep their own highlighting.
+
+== Predicates (data-pack files and inline SNBT) ==
+
+execute if predicate <namespace:path> reads <pack-root>/data/<namespace>/predicate/<path>.json (legacy predicates/ directories are also supported). The JSON field condition is equivalent to the type field used by RedTrace inline predicates, and nested subpredicates recognize both fields. A missing file, invalid id path or invalid JSON/SNBT produces a command error. Inline SNBT predicates such as {...} and true remain supported as a RedTrace extension. Supported forms:
+
+| Form | Meaning |
+| --- | --- |
+| true / false or non-zero / zero numeric | Constant true/false |
+| {"type":"all_of","terms":[...]} | All subpredicates pass |
+| {"type":"any_of","terms":[...]} | Any subpredicate passes |
+| {"type":"inverted","term":<predicate>} | Negates a subpredicate |
+| {"type":"int_value_check","value":...,"test":...} | Integer provider check (range min/max or equality) |
+| {"type":"float_value_check","value":...,"test":...} | Floating-point provider check |
+| {"type":"storage","storage":"<id>","path":"<path>","match":<SNBT>} | RedTrace extension: path exists, or a selected tag matches match |
+| {"type":"random_chance","chance":...} | Random chance using a numeric provider |
+| {"type":"entity_scores","entity":"...","scores":{...}} | Simplified literal-holder scoreboard checks |
+| {"type":"weather_check",...} | Simulated world defaults to clear weather |
+
+type (or condition in data-pack JSON) may carry a minecraft: prefix. For example, data/luisb1202/predicate/random2.5.json may contain {"condition":"minecraft:random_chance","chance":0.5}; dots such as the one in random2.5.json are part of the path. Unsupported/world-dependent predicate types produce an unsupported-predicate error.
+
+== Numeric providers ==
+
+Numeric providers are used by compute default, data modify ... set compute (default|block|entity), inline predicate value checks and random_chance. Implemented forms include:
+
+- constant, storage (with optional fallback)
+- add, sub, mul, div, mod, floor_div, floor_mod, pow, abs, negate, min, max, avg
+- conditional, number_dispatcher
+- uniform, weighted_list, binomial
+- from_float, from_int, floor, ceil, round, truncate, sqrt, sin, cos, and float length
+
+Storage provider IDs without a namespace resolve under the default minecraft: namespace (for example "__memory__" reads minecraft:__memory__). The simulator reports these computations as a recursive tree: provider type, inputs, storage/path/value or constant value, intermediate node results and final result. Random providers display their actual sampled result without being sampled again for display.
+
+== Related pages ==
+[wiki:reference] Commands and data reference
+[wiki:commands-output] Output command reference
+[wiki:commands-world] World command reference
+[wiki:nbt] SNBT and NBT paths

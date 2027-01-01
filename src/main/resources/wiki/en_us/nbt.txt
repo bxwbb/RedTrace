@@ -1,0 +1,22 @@
+== SNBT and NBT paths ==
+[wiki:index] Back to the wiki home
+[wiki:reference] Back to commands and data reference
+
+== SNBT and NBT paths ==
+
+SNBT supports byte b/B, short s/S, int (no suffix), long L/l, float f/F, double d/D, booleans true/false, typed arrays [B;...], [I;...], [L;...], lists, compounds, quoted strings with common escapes and bare string words. Unsuffixed decimals/scientific literals default to Float; use d/D for Double. NaN/Infinity are unsupported. Integers must fit their type and floats must be finite.
+
+Paths use . for compound keys and [...] for list/array elements:
+
+stack[-1][-2][-1]
+new_class.class
+list[]
+list[0,2,-1]
+map."a.b".x
+
+Indices are zero-based and negative indices count from the end. [] selects all children; out-of-range multi-select indices are ignored. Bare keys follow SNBT identifiers; quote keys containing dots/spaces. SnbtParser.parse(...) and NbtPath.parse(...) are available APIs.
+
+== Related pages ==
+[wiki:reference] Commands and data reference
+[wiki:commands-data] Data and execute reference
+[wiki:commands-world] World command reference

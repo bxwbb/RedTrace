@@ -23,6 +23,27 @@ execute 支持 if/unless 的 data、predicate、function、entity、block、scor
 data get/merge/modify/remove 可读写 storage、entity 和 block 目标。
 C-c C-l 载入游戏上下文 JSON；C-c C-w 保存当前上下文（调试暂停时保存暂停状态）。
 
+== 详细说明 ==
+
+== 普通模式模拟运行结果窗口（C-c C-r） ==
+
+- 普通模式下的 C-c C-r：要求当前选中窗口是已保存的普通 .mcfunction。有未保存修改时拒绝并提示 Save buffer before simulation (C-x s)；.txt、*scratch*、Dired、输出缓冲区会提示 Simulation is only supported in .mcfunction files。
+- 模拟用 FunctionSimulator 和 SimulationOptions.defaults() 执行一次当前文件（默认最多 100000 条命令），沿用当前游戏上下文，不重置 storage；数据包根目录和批处理 CLI 一样默认从文件路径推断。它不设置断点、不暂停等待输入，也不写回 .mcfunction 文件。
+- 服务端可用时（已注入服务端生命周期，或配置目录中已安装并校验 server.jar），普通模式 C-c C-r 会先异步启动 Minecraft 服务端，执行与会话调试相同的 tick freeze、gamerule 同步和实体快照加载，然后在后台用服务端镜像执行模拟：非 dummy 计分板按需同步、tellraw 先发送再输出格式化文本、tag/计分板目标删除等服务端优先命令都走同一路径。成功后显示普通格式的 RedTrace simulation run 报告，随后停止并清理服务端。服务端启动失败、启动前退出或模拟中抛出异常时，会停止服务端并回退到本地同步模拟，在 echo area 附加原因。
+- 普通模式 C-c C-r 不读取断点、不暂停、不高亮；普通模式下 C-c s 是保存，C-c i / C-c C-n 没有活动调试会话时不会启动任何东西；调试模式下 C-c s 仍是下一步。启动服务端和后台模拟期间会拒绝再次运行、进入调试模式和文本编辑；完成后恢复。
+- 第一次运行会在源窗口右侧拆出结果窗口，但选中窗口、光标和焦点仍留在源窗口。结果窗口不是选中窗口，只是显示只读的 *RedTrace Output*；可用 C-x o 切过去滚动查看，再 C-x o 回来。
+- 重复运行会复用同一个结果窗口并刷新它的内容，不会继续多拆窗口；刷新会新建一个只读报告缓冲区并重置结果窗口的滚动位置。若结果窗口已被关闭（C-x 0 / C-x 1）或已经被换成别的缓冲区，下一次运行会重新在源窗口右侧拆一个新结果窗口。右侧空间不足时提示 Window is too small to open simulation output on the right，不会运行也不会拆窗。
+- *RedTrace Output* 是不绑定文件的虚拟只读 EditorBuffer：没有路径、没有修改标记，mode line 显示 [RO]，不能编辑、保存或另存为（只提示 Buffer is read-only）；退出编辑器后不保留。可以像普通只读窗口一样用光标/翻页/滚动键阅读，也可以用 C-x C-f 替换该窗口的缓冲区。
+- 报告开头显示 RedTrace simulation run、File:、Status:（OK / completed with errors / aborted: ...）和 Commands: <执行数>  Failed: <失败数>。其后按模拟顺序列出：
+  - 直接显示聊天可见文本（无 [聊天] 前缀）：say 消息以及 tellraw 文本组件的可见文本，颜色/粗体/斜体等以 ANSI 样式显示
+  - [数据] <path> = <SNBT>：data get 产生的结果
+  - [错误] <位置> | <原因>：命令错误；普通命令出错后仍继续执行后续行，与模拟器一致
+- [警告] <位置> | <原因>：非命令错误警告，包括目标选择器没有匹配实体，以及 data get/merge/modify/remove entity 找不到目标实体（选择器无匹配、名称或 UUID 不存在）；不计入 Failed，普通模拟仍继续执行后续行
+  - [中止] ... 或语法诊断：执行上限/递归等中止、主函数语法错误等致命问题
+  - 如果没有聊天或数据输出，报告显示 (no chat or data output)，仍然有状态和命令计数
+- 运行完成后 echo area 显示摘要：成功为 Simulation finished: commands=N; see *RedTrace Output*；有失败命令为 Simulation finished with N failed command(s); ...；有语法错误/中止为 Simulation failed: ...。报告不会像 --trace 那样列出每条成功执行的命令；服务端路径会把实际执行的命令同步到真实服务端（其中 tellraw 会先发送给服务端），本地回退路径则完全在内存中模拟。
+- tellraw 文本组件的详细支持范围见下方 tellraw 与“Java 版格式化代码”小节；颜色、粗体和斜体的 ANSI 样式会在可显示样式的输出窗口中渲染，非法 JSON 组件作为该条命令错误报告。
+
 == 相关页面 ==
 [wiki:debug] 调试流程
 [wiki:server] 服务端、客户端与游戏上下文

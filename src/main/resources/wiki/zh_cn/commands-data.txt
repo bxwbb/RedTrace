@@ -1,0 +1,219 @@
+== 数据与 execute 参考 ==
+[wiki:index] 返回 wiki 目录
+[wiki:reference] 返回命令与数据速查
+
+== data ==
+
+data get block <pos> [<path>] [<scale>]
+data get entity <target> [<path>] [<scale>]
+data get storage <storage-id> [<path>] [<scale>]
+data merge block <pos> <nbt>
+data merge entity <target> <nbt>
+data merge storage <storage-id> <nbt>
+data remove block <pos> <path>
+data remove entity <target> <path>
+data remove storage <storage-id> <path>
+
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> set     <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> merge   <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> append  <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> prepend <source>
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> insert <index> <source>
+
+<source> := value <SNBT>
+          | from (block <pos>|entity <target>|storage <storage-id>) [<path>]
+          | string (block <pos>|entity <target>|storage <storage-id>) [<path> [<start> [<end>]]]
+          | compute (default|block <pos>|entity <target>) (integer|float) <provider>
+
+# 兼容旧脚本的 RedTrace 扩展（Java 版 26.3 已不使用此形式）：
+data modify (block <pos>|entity <target>|storage <storage-id>) <path> compute <operator> <source>
+
+data get、data merge、data modify 和 data remove 都支持 block、entity 和 storage。<storage-id> 必须带命名空间，例如 demo:data。
+
+data get/merge/modify/remove entity 找不到目标实体时不会形成命令错误：目标选择器没有匹配任何实体，或按名称/UUID 查找不存在，都会输出 [警告] 没有找到实体：<target>，命令返回失败 0，不计入失败命令数，也不会触发错误暂停，后续命令继续执行。目标选择器匹配多个实体、目标名称不唯一、目标字符串无效仍然产生命令错误。
+
+- get：
+  - 目标：block <pos> 按当前执行来源的维度与坐标读取方块实体 NBT；上下文缺少方块实体数据时，调试服务端模式会通过 /data get block 回读并缓存到引用方块中。entity <target> 支持目标选择器、UUID、离线玩家名（按离线 UUID 匹配）以及实体 CustomName/name。storage <storage-id> 读取命令存储。
+  - 所有成功的 data get 命令成功次数为 1，execute store success 写入 1；下面列出的数值用于命令 result / execute store result。失败时成功次数与两种 store 的结果均为 0。
+  - 未指定 <path>：显示目标的整个 NBT，命令返回值为 1。指定 <path>：路径必须恰好选中一个标签；路径不存在或多选都会使该行失败。
+  - 不带 scale 的返回值（Minecraft Java 版 26.3 实测）：数值标签向下取整；字符串返回 UTF-16 长度（中文和 emoji 都按码元计数）；复合标签返回键数量；列表和类型数组返回元素数量。
+  - 带 scale：只允许恰好选中一个数值标签，返回 floor(数值 × scale)。如果选中的是字符串、复合标签、列表或类型数组，命令直接失败，不会忽略缩放因子；26.3 服务端反馈为 Can't get <path>; only numeric tags are allowed。路径多选同样失败。
+  - 失败的 data get 不输出 [数据] 行。调试摘要的 [数据] 显示原始 NBT；带 scale 时缩放后的值体现在命令返回值中。
+- merge：data merge block <pos> <nbt>、data merge entity <target> <nbt>、data merge storage <storage-id> <nbt> 把复合标签递归合并到目标 NBT（复合标签的键递归合并，其他类型直接替换；未出现在源中的键保留）：
+  - block 按当前执行来源的维度与坐标查找引用方块；缺少方块实体 NBT 时，调试服务端模式会通过 /data get block 回读后合并并缓存。目标不是方块实体或无法取得 NBT 时失败。
+  - entity 支持目标选择器、UUID、离线玩家名和实体 CustomName/name，必须恰好选中一个实体；合并不会改写实体已有的 UUID 和实体类型 id。
+  - storage 合并到命令存储并在 storage 不存在时创建；调试摘要会显示该命令执行前后 storage 的差异（例如 storage t:d n: 1 → 2、storage t:d extra: 新增 1b）。
+  - <nbt> 必须是复合标签；三类目标成功时命令结果均为 1。
+- modify：block <pos>、entity <target> 和 storage <storage-id> 共用同一套 set/merge/append/prepend/insert 动作与 value / from / string / compute 数据来源，并保留旧式 compute <operator> 运算形式；命令结果是实际修改的目标数量。
+  - block 读取并写回引用方块的方块实体 NBT；缺少 NBT 时，调试服务端模式会通过 /data get block 回读。修改后清除该方块的谓词缓存。方块不是方块实体或 NBT 不可用时失败。
+  - entity 支持目标选择器、UUID、离线玩家名和实体 CustomName/name，必须恰好选中一个实体；修改不会改写实体已有的 UUID 和实体类型 id。
+  - storage 在不存在时创建；调试摘要会显示 data modify 执行前后 storage 的差异（from/string/compute 作为来源写入时同样显示）。
+  - 路径不存在、类型不符、下标越界或该操作没有改变任何数据时失败；失败的 data modify（包括来源实体未找到的警告）作为 execute run 的子命令时，execute store success/store result 写入 0。
+- 输出语义（Java 版 26.3 输出表）：成功的 /data 命令成功次数均为 1，execute store success 写入 1；失败时成功次数与两种 store 的结果均为 0。execute store result 的值：data get 按上面的特殊规则；data merge 和 data remove 成功时为 1；data modify append/prepend/insert 为加入新元素的列表或数组数量；data modify set 为成功更改的目标标签数量；data modify merge 为成功更改的目标复合标签数量。
+- remove：block <pos>、entity <target> 和 storage <storage-id> 三种目标均支持，删除路径选中的所有标签；成功时命令结果为 1（不是删除的标签数量），路径不存在或没有选中任何标签时失败。list[0,2,-1] 这类多选会按下标从大到小删除，避免下标移动造成误删。
+  - block 读取并写回引用方块的方块实体 NBT；缺少 NBT 时，调试服务端模式会通过 /data get block 回读。删除后清除该方块的谓词缓存，避免 execute if block 继续使用旧的匹配结果。方块不是方块实体或 NBT 不可用时失败。
+  - entity 支持目标选择器、UUID、离线玩家名和实体 CustomName/name，必须恰好选中一个实体；删除不会移除实体已有的 UUID 和实体类型 id。
+  - storage 在命令存储不存在时失败；删除后调试摘要会显示该命令执行前后 storage 的差异。
+- set：覆盖已有目标。若目标完全不存在，且路径只由普通键组成（如 user.profile.level），会自动创建缺失的复合标签；带下标或 [] 的路径不会凭空创建数组元素。只有值真正发生变化的目标才计入命令结果，给已有目标设置相同值会失败并返回 0（对应 26.3 的 Nothing changed）。
+- merge：把复合标签递归合并到目标复合标签；来源和传入的源标签都会先深拷贝，不会与目标共享引用。缺失的纯键路径同样会自动创建。只有合并后内容发生变化的目标才计数，合并空的或不改变任何键的复合标签会失败并返回 0。
+- append / prepend：目标是列表或类型数组。无论源标签是什么类型，源标签整体作为一个元素追加/前置：append value [] 会把一个空列表作为新元素加入；append value [3,4] 加入的是单元素列表 [3,4]，不会把它拆成两个整数；append value {a:1} 加入一个复合标签。from 来源复制当时的整个标签，同样是单个元素；string 和 compute 来源分别提供一个字符串或数字标签。对缺失的纯键路径执行 append / prepend 会创建一个列表，例如 fresh append value [] 得到 [[]]。类型数组作为目标时，源必须是匹配类型的标量元素。
+- insert <index>：在现有列表或数组的 index 位置插入一个源元素，合法范围是 0..size（这里的 index 不接受负数）；不存在的目标不会被创建。源是列表/数组时的处理与 append 相同：整个源标签作为一个元素插入。
+- 负下标路径：路径选择器里的负数下标按 Minecraft 的倒序规则解析，等价于 Python 的负下标。例如 stack[-1] 指向 stack 的最后一个元素，stack[-2] 指向倒数第二个；如果 stack 为空则 stack[-1] 不存在。于是 data modify storage minecraft:__memory__ stack[-1] append value [] 会把空列表追加到 stack 最后一个元素（该元素本身必须是列表或类型数组）里。
+- compute <operator>：旧式 RedTrace 兼容扩展，只修改已有的数字目标，并保留目标原本的 NBT 数字类型（1b + 2b 仍是字节）。支持 add、sub、mul、div、mod；整数除法向零截断，除零、模零、非数字目标、非有限浮点结果都会失败。多目标会先全部计算成功再写回。
+- from：from (block <pos>|entity <target>|storage <storage-id>) [<path>]。省略 <path> 时复制整个目标根标签；带 <path> 时路径必须恰好选中一个标签，否则失败；复制的是当时的深拷贝。block 按当前执行来源的维度与坐标读取方块实体 NBT（缺失时调试服务端模式会先回读），entity 支持目标选择器、UUID、离线玩家名和 CustomName/name 并沿用未找到实体时的警告语义。不存在的 storage 按空复合标签 {} 处理。
+- string：string (block <pos>|entity <target>|storage <storage-id>) [<path> [<start> [<end>]]]。从字符串或数字标签取子字符串（切片）：数字标签先按 SNBT 文本转换为字符串，保留类型后缀（5b、6s、12345、8L、2.5f、3.25d）；下标按 UTF-16 码元计数，省略 <start> 从 0 开始、省略 <end> 到字符串末尾，负值从末尾计算；越界或 <start> 大于 <end> 会失败。来源标签不是字符串或数字、或省略路径而根标签是复合标签时也会失败。
+- compute：compute (default|block <pos>|entity <target>) (integer|float) <provider> 使用内联数值提供器作为数据来源；default 不需要目标，block/entity 会校验坐标或单个实体（实体未找到按警告失败 0）并提供计算上下文。<provider> 沿用 compute 命令的数值提供器实现（constant、storage、算术/条件/随机等；score 提供器的执行求值尚未实现），integer 写成 Int、float 写成 Float。该来源可配合任意 set/merge/append/prepend/insert 动作。
+- 一次 data modify 的结果是被修改的目标数量。目标不存在、类型不符、下标越界、来源失败或操作未改变数据等会形成该行的错误（实体未找到仍是警告失败 0），但不会中止函数后续行。
+
+数据类型严格区分。例如 {level:3} 不匹配实际的 {level:3b}，匹配规则见下面的 execute 部分。
+
+== function ==
+
+function demo:lib/announce
+function demo:lib/add_counter {amount:5,label:"hi"}
+function demo:lib/add_counter with storage demo:data macro_args
+function demo:lib/add_counter with storage demo:data
+function #demo:lib/all
+
+- 函数 id 的格式是 namespace:path，解析到 <pack-root>/data/<namespace>/function/<path>.mcfunction；也会尝试旧版的 functions 目录。--root 可以直接指向 data 目录。
+- 调用形式：function <name> 无参数；function <name> <arguments> 直接传入 SNBT 复合标签；function <name> with storage <id> [<path>] 从 storage 取参数；function <name> with entity <target> [<path>] 从单个实体的 NBT 路径取参数（例如 with entity @s data）。省略 path 时使用整个 storage 根或实体数据；带 path 时必须恰好选中一个复合标签，否则命令失败。with block ... 暂不支持。函数调用的语法高亮会区分函数名、with、storage/entity、资源位置/实体目标和参数路径。
+- 函数标签：<name> 也可以写成 #namespace:path，读取 <pack-root>/data/<namespace>/tags/function/<path>.json（兼容旧版 functions）。values 的字符串或 {"id":"...","required":false} 对象按定义顺序执行；嵌套的 #tag 会展开，重复的同一函数 id 只执行首次出现，required:false 的缺失函数/标签跳过，必需项缺失或标签循环会报错。function #tag 直接调用会执行标签中的所有函数；所有非 Void 函数的返回值相加作为 result；标签内全是 Void 函数时结果为 Void。
+- 返回值传播：没有执行过 return 就正常到达末尾的函数是 Void；单个函数执行 return 后立即结束，函数的 success/result 等于该 return 自身的输出。return run function #tag 会在首个非 Void 返回值处停止整个标签执行，并返回该值；return run execute store ... run function #tag 同样在写入 store 后传播第一个非 Void 返回值。execute if/unless function #tag 依次执行标签函数，跳过 Void，遇到首个非 Void 结果即据此判断（成功且非 0 为真）并停止后续标签函数。Void 函数用于 execute store 时不会写入；return run function 遇到 Void 函数时自身失败并输出 0。
+- 主文件/被调函数解析：函数始终整体严格识别。只要函数文件（主文件、被调函数或宏展开后的函数）含有无法解析的命令行，包括 RedTrace 尚未支持的命令，该函数就不会被识别，也不会执行其中任何一行，错误会报告到 *RedTrace Output*。主文件语法错误会直接报错退出；被调用函数解析失败只会让调用它的那一行失败，调用者可以继续执行。
+
+== 宏函数 ==
+
+- 函数中只要有一行的首个非空白字符是 $，整个函数就是宏函数。只有这些 $ 行是宏命令：去掉 $、把 $(key) 替换为本次调用传入复合标签的对应值后，再作为普通命令解析；其他行按普通函数行原样解析（不做占位符替换）。每条宏行至少要有一个有效 $(key)，key 只能由 [A-Za-z0-9_] 组成。
+- 通过 function demo:macro {key:...}、function demo:macro with storage <id> [<path>] 或 function demo:macro with entity <target> [<path>] 传参；with storage 不带路径时把整个 storage 根作为参数复合标签，with entity 则从单个实体的指定 NBT 路径（如 @s data）读取复合标签。额外未使用的键允许存在，但宏行用到的键缺失会让调用行失败；宏函数没有传参数复合标签也会失败。
+- 参数替换规则（按 Wiki）：Byte/Short/Int/Long 转成不带 b/s/L 后缀的十进制整数；Float/Double 转成不带 f/d 后缀的普通十进制文本，最多 15 位小数，科学计数法展开（例如 1.2E1d → 12）；String 使用不带最外层引号的原始值；List/Compound/ByteArray/IntArray/LongArray 使用相应 SNBT 文本。字符串参数插入后如果包含空格/特殊字符，由宏行本身决定是否放在引号或 say 消息中。
+- 非宏函数收到直接参数或 with storage 复合标签时会忽略这些参数而不报错（参数源仍按语法解析）。替换后形成非法命令、宏行缺少有效占位符、缺少参数等会让整个宏函数在本次调用中解析失败，该 function 行报错而调用者继续执行。
+
+== return ==
+
+return 9
+return fail
+return run function demo:lib/helper
+return run data get storage demo:data result
+execute store result storage demo:data out int 1 run return run data get storage demo:data x
+execute if function demo:lib/check run say 返回值非零
+
+return 可以在函数中使用，结束所在函数的执行，并设定该函数的成败标志和返回值。它自身也有命令输出（success/result），可以被外层的 execute store ... run 捕获。
+
+- return <value>：<value> 必须是 32 位整数字面量（-2147483648..2147483647，可带正号）。这里不接受小数、1b/1L 等 NBT 类型后缀或越界整数；不合法时整个函数解析失败。成功返回 <value>：函数成败标志为成功，返回值为 <value>；return 自身的 success=1、result=<value>。
+- return fail：立即结束并设置函数成败标志为失败、返回值 0；return 自身 success=0、result=0。这是明确的失败语义，不是语法/执行错误，不会产生 [错误]。被 execute store ... 捕获时按失败写入 success=0 或 result=0。
+- return run <命令>：执行一次内层命令，然后立即结束当前函数；函数的成败标志和返回值等于内层命令的 success 和 result。内层命令失败时，return 自身失败并输出 success=0、result=0，函数仍会结束。内层命令是 Void（如没有执行 return 的函数）时，return run 也按失败处理并输出 0。
+  - return run execute ... run ...：return 一定会执行并结束函数；若其中的 execute 条件不成立，函数得到失败结果 0。
+  - execute ... run return run ...：如果外层 execute 条件不成立，return 不会被执行，函数继续执行后续行。
+- return 自身的输出可被捕获：execute store result storage <id> <path> int 1 run return run data get storage <id> <x> 会先把 <x> 的结果保存到 <path>，再让当前函数以该结果返回并结束（后续行不执行）。同理 execute store success ... run return fail 写入 0。return run execute store ... run ... 中内层的 store 也会在内层命令完成后、函数返回前写入。
+- execute if/unless function <id>：真正执行该函数一次（副作用会保留），判断其是否有返回结果且返回值不为 0。return 7 和 return -1 为真；return 0、return fail 以及没有 return 的 Void 函数为假。
+- 当前函数执行 return 后剩余行不会执行；调用者继续执行调用行之后的内容。嵌套函数各自只结束自己的函数体，return run function ... 把内层结果向外传播；return run 也可以和普通 function 一样被 C-c i 步入调试。
+
+== execute ==
+
+execute <子命令>... run <command>
+execute <子命令>... (if|unless) <condition>
+
+<子命令> := if <condition>
+           | unless <condition>
+            | store result  storage <id> <path> <type> <scale>
+            | store success storage <id> <path> <type> <scale>
+            | store result  entity <target> <path> <type> <scale>
+            | store success entity <target> <path> <type> <scale>
+            | store result  score <targets> <objective>
+            | store success score <targets> <objective>
+           | as <targets>
+           | at <targets>
+           | in <dimension>
+           | positioned <x> <y> <z>
+           | positioned as <targets>
+           | summon <entity>
+
+<condition> := data storage <id> <path>
+             | data storage <id> <SNBT>
+             | predicate <predicate-id>
+             | predicate <SNBT>
+             | function <id>
+             | block <pos> <block-predicate>
+             | score <target> <targetObjective> (=|<|<=|>|>=) <source> <sourceObjective>
+             | score <target> <objective> matches <range>
+             | items block <pos> <slots> <item-predicate>
+             | items entity <targets> <slots> <item-predicate>
+
+<block-predicate> := <block-id>|<#block-tag> [ [state=value,...] ] [ {NBT} ]
+
+<slots> := <槽位名> | <槽位>.* （如 armor.*、container.*）
+<item-predicate> := * | <item-id> | #<item-tag> [ [<component>=<value>|<component>~<predicate>,...] ]
+
+<type> := byte | short | int | long | float | double
+
+- 顺序执行与结尾：子命令从左到右依次处理；所有中途的 if / unless 条件都成立才继续。run 只能在末尾出现一次，后面可以继续是另一条 execute（嵌套 execute 不改变语义）；也可以不带 run，直接在末尾放一个 if / unless 条件作为测试命令。execute run <command> 也是合法的（没有修饰/条件，直接执行命令）。
+- 中途条件不成立 = 分支执行中断：不再执行后面的条件、store 记录和 run；即使 store 写在失败条件之前，也不会写入任何值（目标原值保持不变，目标不存在也不创建）。此时命令 success=0、result=0，不是错误，不计入失败数，--trace 显示 条件不成立。
+- 结尾条件：没有 run 时，最后一个 if / unless 条件直接输出测试结果，不是错误：
+  - if data storage <id> <path> 成功时 result=路径实际选中的标签数量（例如 list[] 选中 3 个标签则 result=3）；if data ... <SNBT> 或 if predicate ... 成功时 result=1。
+  - if 条件不成立时 success=0、result=0；unless 在条件原本不成立时成功并 result=1，在条件原本成立时失败并 result=0。
+  - 结尾条件测试即使失败，也已是一条执行完毕的命令；前面记录的 store 会按 success=0/result=0 写入（与中途条件中断不写不同）。
+  - execute if/unless function <id> 会执行函数并检查返回值，但按 Java 版它不能位于子命令链的末尾，RedTrace 对此报错。
+- data storage <id> <path>：路径至少选中一个标签时为真；storage 不存在时为假。成功时的 result 是匹配数量。
+- data storage <id> <SNBT>：把 SNBT 与整个 storage 根复合标签匹配，模式是实际的子集：模式复合标签中出现的每个键都必须存在并递归匹配，实际可以有额外键。列表和数组要求长度相等、顺序一致；标量要求 NBT 类型和值都相等；布尔字面量 true / false 是 1b / 0b。
+- function <id>：真正加载并执行该函数一次（它的聊天输出、数据修改等副作用都会保留），是否有返回值存在且返回值不为 0。return 0、return fail、Void 函数以及失败的 return run 都使条件为假；return 7、return -1 为真。execute unless function 对结果取反。
+- block <pos> <block-predicate>：按当前执行维度（默认主世界，可由 in 切换）在“游戏上下文 → 引用方块”中查找方块。<pos> 支持绝对坐标和 ~ 相对坐标，解析后向下取整为方块坐标；<block-predicate> 支持方块 ID、#方块标签，以及可选的 [state=value,...] 方块状态和 {SNBT} 方块实体 NBT 谓词；方块标签从数据包 data/<namespace>/tags/block/（兼容旧 tags/blocks/）递归读取。匹配成功后结尾条件 success/result=1；中间条件不成立会终止后续子命令。引用方块没有被加载、或类型/状态/NBT 信息不足时，按“条件不通过”处理，unless block 也不会因此通过，同时把该坐标记录为引用方块（占位信息保持未知）。已经确定的谓词结果会缓存到该方块的 typeChecks。在服务端路径中，方块实体状态未知时先通过 /data get block 读取 NBT；本地无法确定的类型/状态/NBT 谓词通过服务端 execute if block ... run scoreboard players set ... 和临时记分项探测真假并缓存，精确方块 ID 探测为真时还会补全 type。局部坐标 ^ 暂不支持（模拟器尚未建模执行旋转）。
+- items block|entity <source> <slots> <item-predicate>：从方块实体或实体 NBT 读取指定槽位/槽位区间的物品，支持 *、物品 ID、数据包 data/<namespace>/tags/item/（兼容 tags/items/）及内置原版 26.3 的 #物品标签，以及可选的 [component=value] / [component~predicate] 测试。命名槽位支持 weapon/weapon.mainhand/weapon.offhand/weapon.*、armor.head|chest|legs|feet|body|*、saddle、contents、container.*、hotbar.*、inventory.*、enderchest.*、mob.inventory.*、horse.*、player.cursor 和 player.crafting.*；方块从 Items 读取，实体从 equipment、玩家 Inventory/EnderItems 或其他实体的 Items/Inventory 读取。count=<n> 直接比较堆叠数量；enchantments~[...] / stored_enchantments~[...] 按原版附魔谓词列表的 enchantments+levels.min/max 格式匹配；custom_data~{...} 使用 NBT 子集匹配，其他组件使用 NBT 相等/子集匹配。条件成立时 result 是全部指定槽位中匹配物品的数量之和（不是槽位数）；unless 成功时 result 为 1。方块实体/槽位未知或信息不足时按条件不通过处理；player.cursor、玩家当前合成格等未写入实体 NBT 的运行时槽位在离线上下文中视为空。任意 SNBT 槽位源和自定义注册槽位源暂不支持，会作为命令错误报告。
+- score：if score <target> <targetObjective> (=|<|<=|>|>=) <source> <sourceObjective> 比较两个分数持有者在各自记分项中的分数；matches <range> 检查左侧分数是否位于闭区间。<target> / <source> 支持目标选择器、玩家名（可包含离线玩家名）、UUID、# 虚拟玩家名和 *；目标选择器必须最多只能选中一个实体（@s、@p、@r 或带 limit=1 的 @e/@a），会匹配多个实体的选择器是命令错误。两个记分项都必须存在且名称符合记分项规则，不存在的记分项会产生命令错误。没有分数的持有者和 * 使条件不通过（不是命令错误）。<range> 是 32 位整数范围：0 精确匹配、..0 小于等于、0.. 大于等于、0..1 为闭区间、.. 匹配全部整数；单值有效，最小值大于最大值或超出 32 位范围是命令错误。条件成立时命令结果为 1，否则为 0；作为结尾条件成功时 success/result 均为 1。
+- positioned <x> <y> <z> / positioned as <targets>：positioned <pos> 把执行位置设置为解析后的坐标（支持 ~ 相对偏移）；positioned as <targets> 按当前执行来源求值目标选择器，为每个目标实体以其 Pos 建立执行分支，不改变 @s 执行者，也不改变维度。所有目标位置先按广度优先顺序形成命令上下文分支，再执行后续子命令和 run。positioned as 的每个目标分支计入 max_command_forks；未匹配任何目标时与其他目标选择器命令一样产生警告并返回失败 0。服务端镜像叶子命令时使用解析后的绝对坐标 positioned <x> <y> <z>。
+- in <dimension>：把执行维度切换为指定维度，并按当前维度类型与目标维度类型的 coordinate_scale 比值缩放执行坐标：x' = x × s1 / s2、y' = y、z' = z × s1 / s2（s1 为改变前的维度类型、s2 为目标维度类型）。维度 ID 可省略 minecraft: 命名空间；未知维度是命令错误，不会执行后续子命令或 run。原版维度类型 overworld、overworld_caves、the_end 的 coordinate_scale 为 1.0，the_nether 为 8.0；数据包 data/<namespace>/dimension_type/.json 中的 coordinate_scale 会覆盖内置值并应用于使用该类型的维度（缺省为 1.0，非数字或非正数报告读取错误）。in 与 positioned 按书写顺序生效：positioned 80 64 -160 in the_nether 会得到 10 64 -20，而 in the_nether positioned 80 64 -160 保持 80 64 -160。服务端镜像叶子命令在最终执行维度不是主世界时会补上 in <维度>。
+- summon <entity>：在当前执行来源的位置生成一个实体，并把后续执行者切换为新实体；之后 run 或结尾条件里的 @s 指向它，@e 等选择器也能看到这条新增实体。服务端路径与 /summon 一样使用 execute positioned ... summon ... run data get entity @s 读取初始 NBT，但 execute summon 不接受位置和 NBT 参数；没有 NBT 时直接把初始 NBT 加入游戏上下文。
+- store 可以出现多次，处理到它时先记录位置，不影响其他子命令；等最后一个结尾条件或 run 命令执行完后才写入：
+  - result 写入内部命令的整数结果；success 写入 1（成功）或 0（失败或条件不成立）。如果内部命令是 Void（没有 success/result 输出，例如没有执行 return 的普通函数），则整个 store 不写入，目标保持原值（不存在则仍不存在）；例如 execute store result storage t:d keep int 1 run function demo:void 不会覆盖 keep。
+  - 写入值 = (result 或 success) × scale，再按指定类型截断。scale 可以是普通整数或小数。
+  - store result/success score <targets> <objective> 的 <targets> 支持目标选择器、玩家名/离线玩家名、UUID、# 开头的虚拟玩家名和 *（store 处理时记分板追踪的全部持有者）；目标选择器在 store 子命令所在的执行上下文求值，可一次写入多个持有者，例如 execute as @e[type=player] store result score @s mobhpmax run data get entity @s Health。<objective> 支持 vmr.run 这类带点名称，目标记分项必须已经存在。
+  - store result/success score 不使用 scale 或 NBT 类型：result/success 直接以整数写入记分项；选择器没有匹配任何实体、* 没有任何可写持有者或目标记分项不存在时命令失败。
+  - 结尾条件测试失败、或 run 的内部命令执行失败时，分支已经完整执行完：按 success=0/result=0 写入 0，并保留内部命令的错误。中途条件中断时则不写入（见上）。
+  - execute store ... run return ... 会先按 return 自身的 success/result 写入，再让所在函数立即结束。
+  - store storage 的目标使用与 data modify ... set 相同的规则：纯键路径不存在会创建，带下标的路径必须已存在。
+  - store result/success entity <target> <path> <type> <scale> 的 <target> 是单个实体参数（与 data get entity 相同的目标语法，选择器必须恰好选中一个实体），在 store 子命令所在的执行上下文解析；<path> 使用与 data modify entity 相同的 NBT 路径规则，写入时保留实体已有的 UUID 和 id。目标实体在写入时必须仍存在，路径不可写时命令失败。
+- 语法高亮：store 的 result/success、storage/score/entity、NBT 类型与 scale 分色；store ... storage <id> <path> 的资源位置和 NBT 路径按键名着色，store ... entity <target> <path> 的实体目标与后续 NBT 路径分别着色（例如 data.frontier[-1].x 的 data、frontier、x 都是路径键，不再把 data 误染成 data 命令），run 后的命令继续按自身规则着色。
+- execute 自身的状态和结果来自结尾条件或内部命令；中途中断返回失败 0，结尾条件按上述匹配数量/1/0 输出。
+- execute 按 Java 版广度优先语义处理：先为所有命令上下文处理完 if/unless、as/at/in/positioned（含 positioned as）和 store 记录，再执行 run，最后应用 store；因此某个分支 run 的内部副作用不会影响同一条 execute 其他分支的前置条件或选择器求值。
+- RedTrace 的范围：目前只模拟不需要真实世界状态的 execute 子集：if/unless data storage、if/unless predicate（数据包谓词 ID 或内联 SNBT，见下）、if/unless function、if/unless block、if/unless score、if/unless items、store result/success storage、store result/success entity、store result/success score 和 run，以及这些子命令的任意顺序/重复组合。已支持 as/at/in/positioned（含 positioned as）/summon 上下文修饰与 if/unless entity；align、anchored、facing、on、rotated 等其他上下文修饰，store block/bossbar，以及 biome、blocks、data block/entity、dimension、loaded、slots、stopwatch 等依赖世界/实体/记分板的条件暂不支持（会被解析为语法错误），不能在没有世界模拟的环境下可靠执行。if block 的局部坐标 ^ 也暂未实现。
+
+== 谓词（数据包文件与内联 SNBT） ==
+
+execute if predicate <namespace:path> 会读取数据包谓词文件 <pack-root>/data/<namespace>/predicate/<path>.json（兼容旧版 predicates/ 目录）。JSON 中的 condition 字段与内联谓词的 type 字段等价，嵌套子谓词同样识别两种字段；文件不存在、id 路径无效或 JSON/SNBT 无效会产生命令错误。也支持直接把 {...}、true 等 SNBT 作为内联谓词（RedTrace 扩展）。例如：
+
+execute if predicate luisb1202:random2.5 run say 外部谓词通过
+execute if predicate true run say 常量真
+execute if predicate {type:"inverted",term:false} run say 取反
+execute if predicate {type:"all_of",terms:[{type:"storage",storage:"demo:data",path:"state.ok"}]} run say 组合条件
+
+对应的 data/luisb1202/predicate/random2.5.json 可以写成 {"condition":"minecraft:random_chance","chance":0.5}。谓词文件名中的点（如 random2.5.json）是路径的一部分。
+
+谓词规则：
+
+| 形式 | 含义 |
+| --- | --- |
+| true / false 或任意非零 / 零数字 | 常量真 / 假（true 解析为 1b） |
+| {"type":"all_of","terms":[...]} | 所有子谓词为真；terms 必须为列表 |
+| {"type":"any_of","terms":[...]} | 至少一个子谓词为真 |
+| {"type":"inverted","term":<谓词>} | 对子谓词取反 |
+| {"type":"storage","storage":"<id>","path":"<path>","match":<SNBT>} | RedTrace 扩展：路径存在为真；带 match 时，选中的任意标签与模式匹配才为真 |
+
+type（或数据包 JSON 中的 condition）可以带 minecraft: 前缀，例如 "minecraft:all_of"。storage 叶子不是原版谓词类型，是 RedTrace 为了在没有世界状态时也能编写真实条件而提供的扩展。其他谓词类型会报“不支持的谓词类型”。
+
+== compute 命令 ==
+compute default integer|float <provider> [scale] 计算一个数值提供器并返回整数结果。
+提供 scale 时，浮点结果先按比例缩放、向下取整并夹到 32 位整数范围；整数结果不接受 scale。
+
+== 数值提供器 ==
+数值提供器用于 compute default、data modify ... set compute (default|block|entity)、内联谓词的数值检查和 random_chance。已实现的形式包括：
+- constant、storage（可选 fallback）
+- add、sub、mul、div、mod、floor_div、floor_mod、pow、abs、negate、min、max、avg
+- conditional、number_dispatcher
+- uniform、weighted_list、binomial
+- from_float、from_int、floor、ceil、round、truncate、sqrt、sin、cos 以及浮点 length
+不带命名空间的 storage 提供器 ID 在默认 minecraft: 命名空间下解析（例如 __memory__ 读取 minecraft:__memory__）。模拟器会以递归树报告这些计算：提供器类型、输入、storage/path/value 或常量值、中间节点结果和最终结果。随机提供器显示实际采样结果，不会为了显示再采样一次。
+
+== 相关页面 ==
+[wiki:reference] 命令与数据速查
+[wiki:commands-output] 输出命令参考
+[wiki:commands-world] 世界命令参考
+[wiki:nbt] SNBT 与 NBT 路径

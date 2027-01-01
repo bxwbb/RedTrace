@@ -28,9 +28,17 @@ After a function returns, the caller continues after the calling line; nested fu
 Visible say, tellraw and title text goes to the output window; tellraw supports text components, colors and styles; title supports title/subtitle/actionbar/times/clear/reset.
 Output lines carry timestamps and syntax colors; debug inline summaries use plain visible text.
 
+== Detailed command reference ==
+[wiki:commands-output] Output command reference
+[wiki:commands-world] World command reference
+[wiki:commands-data] Data and execute reference
+[wiki:nbt] SNBT and NBT paths
+
 == Limits ==
-RedTrace simulates the subset that does not require real world state; command-block chains and similar systems are not implemented.
-Unsupported commands report parse errors in the output. The full support list, parameters and changelog are in the project README.
+RedTrace is an interpreter, not a complete Minecraft server; it supports only the command subset and NBT/SNBT scope listed in this wiki and does not promise identical behavior for every vanilla edge case.
+Unsupported commands report parse errors in the output.
+The editor currently has no undo/redo, incremental search, step-out shortcut, variable/stack inspector or conditional-breakpoint editor.
+Function files are parsed on every call; there is no Java hot reload, concurrent scheduling or persistent storage of debug state.
 
 == Related pages ==
 [wiki:run] Running commands and output

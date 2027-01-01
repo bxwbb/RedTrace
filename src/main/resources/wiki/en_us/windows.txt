@@ -26,6 +26,20 @@ Opening a directory shows the read-only Dired browser; Enter opens an entry and 
 M-x prompts for an extended command; Tab completes and C-p/C-n browse history. Enter on an empty prompt repeats the last complete extended command.
 M-g g jumps to a line; C-l recenters the current line; C-v/M-v page through the buffer.
 
+== Detailed reference ==
+
+== Windows ==
+
+An Emacs window here is a viewport inside the terminal, not an operating-system window.
+
+- C-x 2 splits below and C-x 3 splits to the right; the new window is selected and initially shows the same buffer with its own cursor and scroll state.
+- C-x o cycles windows in layout order. C-x 0 deletes the selected window; C-x 1 keeps only it.
+- C-x ^, C-x -, C-x }, C-x { resize by one row/column; C-x + restores equal 50/50 splits.
+- Adjacent windows are separated by one-row/one-column box-drawing lines with dark gray styling.
+- Minimum sizes prevent unusable splits. An overly small terminal collapses to the selected window with a message.
+- Window deletion/replacement refuses to discard the only view of a modified buffer.
+- C-x C-f and Dired affect only the selected window. Shared buffers share modification state but have independent cursors and scrolling.
+
 == Related pages ==
 [wiki:keys] Shortcut reference
 [wiki:editing] Editing, regions and saving
