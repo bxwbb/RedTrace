@@ -441,7 +441,7 @@ class TutorialUiTest {
             assertStep(session, "Step 1/13");
 
             press(session, 'n');
-            assertEquals(1, session.lineIndex(), "光标应位于 say Before the function call 行");
+            assertEquals(1, session.lineIndex(), "光标应位于第一条 say 行");
             press(session, 'x');
             type(session, " ");
             assertStep(session, "Step 2/13");
@@ -611,6 +611,25 @@ class TutorialUiTest {
             assertStep(session, "步骤 3/12");
             assertTrue(session.message().contains("-- 普通模式 --"), session.message());
             assertFalse(session.message().contains("-- NORMAL --"), session.message());
+        } finally {
+            EditorLocalization.restore(previous);
+        }
+    }
+
+    @Test
+    void debugLessonNamesTheFirstSayLineWithoutDependingOnItsLanguage() throws IOException {
+        EditorLocalization.Snapshot previous = EditorLocalization.snapshot();
+        try {
+            Files.writeString(tempDir.resolve("RedTrace.ini"), "language=zh_cn\n", StandardCharsets.UTF_8);
+            EditorLocalization.initialize(tempDir, Locale.SIMPLIFIED_CHINESE);
+            EmacsSession session = new EmacsSession(StartMenus.create(StartMenus.TUTORIAL));
+            session.resize(30, 120);
+            choose(session, "tutorial:debug");
+            assertStep(session, "步骤 1/13");
+            assertTrue(session.buffer().line(1).contains("调用函数之前"),
+                    session.buffer().line(1));
+            assertTrue(session.message().contains("第一条 say 命令行"), session.message());
+            assertFalse(session.message().contains("Before the function call"), session.message());
         } finally {
             EditorLocalization.restore(previous);
         }

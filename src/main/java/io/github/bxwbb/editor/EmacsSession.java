@@ -1529,7 +1529,7 @@ public final class EmacsSession {
                             (before, now) -> fileName(now.file()).equals("greet_macro.mcfunction")
                                     && !fileName(before.file()).equals("greet_macro.mcfunction")));
             case TutorialRepository.LESSON_DEBUG -> List.of(
-                    tutorialStep("Tutorial step: move to the line say Before the function call and press C-x space to set a breakpoint; a red dot appears in the gutter. Press C-x space again any time to remove it",
+                    tutorialStep("Tutorial step: move to the first say line (the line directly above the execute ... run function line) and press C-x space to set a breakpoint; a red dot appears in the gutter. Press C-x space again any time to remove it",
                             TutorialSpotlight.FILE_WINDOW,
                             (before, now) -> !before.breakpointAtCursor() && now.breakpointAtCursor()),
                     tutorialStep("Tutorial step: press C-c C-d to enter debug mode",
