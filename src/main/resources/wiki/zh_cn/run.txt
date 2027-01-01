@@ -1,0 +1,29 @@
+== 运行命令与输出 ==
+[wiki:index] 返回 wiki 目录
+提示：普通模式下 C-c C-r 是运行；调试模式下 C-c C-r 是启动调试。
+
+== 普通模式运行 ==
+按 C-c C-r 运行当前已保存的 .mcfunction。
+结果显示在右侧只读的 *RedTrace Output* 窗口；选中窗口仍是源文件。
+C-x o 切到输出窗口查看，再按 C-x o 返回源文件。
+重复运行会复用同一个输出窗口；输出窗口被关闭后会重新创建。
+普通模式运行不读取断点、不暂停、不高亮暂停行。
+
+== 输出内容 ==
+say、tellraw、title 的可见输出、data get 的数据、命令错误和警告都会进入输出窗口。
+输出行带有时间戳和语法颜色；内联摘要和错误卡片使用去掉格式后的可见文本。
+命令失败会在输出中显示原因；支持的命令和限制见 [wiki:reference]。
+
+== execute 条件与结果 ==
+execute 支持 if/unless 的 data、predicate、function、entity、block、score、items 条件。
+修饰符包括 as、at、positioned、in；支持 store result/success 和 run。
+还可以在末尾写 final 条件；execute store 可写入 storage、entity 或 scoreboard。
+
+== 数据与上下文 ==
+data get/merge/modify/remove 可读写 storage、entity 和 block 目标。
+C-c C-l 载入游戏上下文 JSON；C-c C-w 保存当前上下文（调试暂停时保存暂停状态）。
+
+== 相关页面 ==
+[wiki:debug] 调试流程
+[wiki:server] 服务端、客户端与游戏上下文
+[wiki:reference] 命令与数据速查

@@ -1,0 +1,29 @@
+== Running commands and output ==
+[wiki:index] Back to the wiki home
+Tip: C-c C-r runs in normal mode and starts debugging in debug mode.
+
+== Running in normal mode ==
+Press C-c C-r to run the current saved .mcfunction.
+The result appears in the read-only *RedTrace Output* window on the right; focus stays in the source window.
+C-x o switches to the output window and C-x o again returns to the source.
+Repeated runs reuse the same output window; if it was closed, a new one is created.
+Normal-mode runs ignore breakpoints, never pause and do not show a paused-line highlight.
+
+== Output ==
+Visible output from say, tellraw and title, data get results, command errors and warnings go to the output window.
+Output lines carry timestamps and syntax colors; inline summaries and the diagnostic card use plain visible text.
+Failed commands are reported with their reason. See [wiki:reference] for supported commands and limits.
+
+== execute conditions and results ==
+execute supports if/unless with data, predicate, function, entity, block, score and items conditions.
+Modifiers include as, at, positioned and in; store result/success and run are supported.
+Execute can also end with final conditions; execute store can write to storage, entity or scoreboard.
+
+== Data and context ==
+data get/merge/modify/remove work on storage, entity and block targets.
+C-c C-l loads a game-context JSON file; C-c C-w saves the current context (the paused state while debugging).
+
+== Related pages ==
+[wiki:debug] Debugging workflow
+[wiki:server] Server, client and game context
+[wiki:reference] Commands and data reference

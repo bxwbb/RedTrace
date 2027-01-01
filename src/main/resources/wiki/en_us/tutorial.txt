@@ -1,0 +1,35 @@
+== Tutorial and this wiki ==
+[wiki:index] Back to the wiki home
+Tip: the interactive tutorial teaches by doing; this wiki is the manual you can consult at any time.
+
+== Interactive tutorial ==
+C-c C-t, C-c t or M-x tutorial opens the lesson list.
+The lesson list shows progress; each lesson shows only the current step, advances after the action is done and marks [done] after all steps.
+The right-side *Tutorial* panel always shows the current step; it is not part of the C-x o window cycle.
+Lesson 1 starts with four interface-tour spotlights (file window, tutorial panel, mode line, echo area); later action steps do not cover code with a window spotlight.
+Lesson 2 is Cursor Quest: its map file is read-only, and bracketed checkpoints require the cursor on the leftmost [ of the label; C-e stops at line end and C-a at line start.
+When a tutorial lesson finishes, the *RedTrace Output* window opened by that run closes automatically.
+Old tutorial files are not overwritten automatically; Reset tutorial examples in the lesson list overwrites the current language's files and clears progress.
+
+== Lessons ==
+Lesson 1: Editor basics - move, type and save
+Lesson 2: Cursor quest - master cursor movement
+Lesson 3: Windows, prefix keys and M-x
+Lesson 4: Run your first commands
+Lesson 5: Execute and conditions
+Lesson 6: Functions and macros
+Lesson 7: Breakpoints and debugging
+Lesson 8: Server, client and game context
+Lesson 9: Editor tools and diagnostics
+Lesson 10: Commands and data reference
+
+== Using this wiki ==
+The start menu's Internal wiki... item or M-x wiki opens the home; Up/Down selects and Enter opens a page.
+Pages are read-only. Move to a [wiki:xxx] link line and press Enter to open it; [wiki:index] returns to the home.
+M-x wiki returns to the home at any time; unsaved changes or an active debug session make it refuse to switch.
+Page content follows the current interface language, is built into RedTrace and is not written to the application directory.
+
+== Related pages ==
+[wiki:quickstart] Quick start and common workflows
+[wiki:keys] Shortcut reference
+[wiki:editing] Editing, regions and saving

@@ -1,0 +1,36 @@
+== Debugging workflow ==
+[wiki:index] Back to the wiki home
+Tip: in normal mode C-c s saves; only while paused in debug mode does C-c s step over.
+
+== Breakpoints and entering debug ==
+Breakpoints work only in .mcfunction files. Move to a line and press C-x space to toggle one; a red dot appears in the gutter.
+Press C-c C-d to enter debug mode; press C-c C-r to start debugging and pause at the first breakpoint.
+Press C-c C-q to leave debug mode.
+
+== What the pause shows ==
+The paused line is highlighted light blue and has a yellow arrow at the left of the gutter; breakpoints show a red dot next to it.
+Below the paused line is the inline summary, then the Game context tree.
+The Game context tree starts with Game context and contains Storage, Scoreboard, Game Rules, Entities, Teams, Dimensions and Referenced Blocks.
+C-n/C-p selects tree nodes and Enter expands or collapses them. C-c C-f releases or locks the source cursor so you can scroll the code.
+
+== Step over, step into, continue ==
+C-c s steps over: it executes the next line without entering a called function; a function call runs completely and then returns.
+C-c i steps into a called function and pauses inside it; this also works for execute ... run function and return run function.
+C-c C-n or C-c n continues to the next breakpoint or to the end.
+When the next line calls a function, C-c s first shows the execute preview tree and the i Into / s Over prompt.
+Press i to step in, s to step over or C-g to cancel; multi-branch execute prompts once per branch.
+
+== Execute preview tree ==
+When the next line is function or execute ... run function, a read-only execute preview tree appears below the paused line.
+It shows conditions, as/at/positioned/in, store, nested subcommands, run results and branches.
+The tree refreshes when the pause line or branch changes; i/s chooses whether to enter or skip the call.
+
+== Game context tree ==
+Game context -> Storage, Scoreboard, Game Rules, Entities, Teams, Dimensions, Referenced Blocks.
+Entity UUIDs and block coordinates can be expanded to inspect fields; on an entity UUID row, C-c g jumps to the Entities branch.
+While paused, C-n/C-p navigate the tree and do not move the source cursor; C-c C-f releases the cursor for scrolling.
+
+== Related pages ==
+[wiki:run] Running commands and output
+[wiki:server] Server, client and game context
+[wiki:keys] Shortcut reference

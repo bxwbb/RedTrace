@@ -70,7 +70,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar examples\hello.mcfunction
 java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 ```
 
-不指定文件启动时显示只读的 `*RedTrace Menu*` 启动菜单：终端足够高时顶部显示 [title.txt](src/main/resources/title.txt) 的字符拼 RedTrace 标志，否则回退为简洁的 `RedTrace` 文字标题；版本、分隔线和字符按钮成列居中显示，按钮为 `[ 打开文件... ]`、`[ 新建空白缓冲区 ]`、`[ 设置... ]`、`[ 退出 RedTrace ]`。用上下方向键或 `C-p`/`C-n` 循环选择，当前项反显并带 `>` 标记，`Enter` 确认，选项多时自动滚动保持选中项可见。进入“设置...”后可选“语言：…”，语言页提供 `简体中文`、`English` 和 `< 返回`；确认后立即重绘菜单并写回 `RedTrace.ini` 的 `language=`（其他配置行保留）。`C-x C-f` 也可以直接打开文件，`C-x C-c` 退出。菜单逻辑封装为可复用的 `ChoiceMenu`；之前的字符欢迎页 `WelcomeScreen` 保留但当前不再作为启动页。
+不指定文件启动时显示只读的 `*RedTrace Menu*` 启动菜单：终端足够高时顶部显示 [title.txt](src/main/resources/title.txt) 的字符拼 RedTrace 标志，否则回退为简洁的 `RedTrace` 文字标题；版本、分隔线和字符按钮成列居中显示，按钮为 `[ 打开文件... ]`、`[ 新建空白缓冲区 ]`、`[ 交互式教程... ]`、`[ 内部 wiki... ]`、`[ 设置... ]`、`[ 退出 RedTrace ]`。用上下方向键或 `C-p`/`C-n` 循环选择，当前项反显并带 `>` 标记，`Enter` 确认，选项多时自动滚动保持选中项可见。进入“设置...”后可选“语言：…”，语言页提供 `简体中文`、`English` 和 `< 返回`；确认后立即重绘菜单并写回 `RedTrace.ini` 的 `language=`（其他配置行保留）。`C-x C-f` 也可以直接打开文件，`C-x C-c` 退出。菜单逻辑封装为可复用的 `ChoiceMenu`；之前的字符欢迎页 `WelcomeScreen` 保留但当前不再作为启动页。
 
 ### 快捷键
 
@@ -99,6 +99,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 | `M-x` | 打开底部 `M-x ` 命令 minibuffer：输入 Emacs 命令名后 `Enter` 执行；`Tab` 补全命令名（唯一匹配、公共前缀、分页候选），`C-p`/`C-n` 翻阅本次会话命令历史，空输入重复上次命令 |
 | `C-c C-r` | 运行当前已保存的 `.mcfunction` 并在右侧显示结果；普通模式在 Minecraft 服务端可用时异步走服务端路径（不可用时本地同步回退），调试模式下带断点异步暂停 |
 | `C-c C-t` / `C-c t` | 打开交互式教程目录；也可用 `M-x tutorial`。从教程文件返回时会拒绝未保存修改和活动调试会话 |
+| `M-x wiki` | 打开内置内部 wiki 目录（操作流程与快捷键）；也可用别名 `M-x internal-wiki`，或从启动菜单 `Internal wiki...` 进入 |
 | `C-c s` | 普通模式下保存当前文件（用于 cmd/Windows Terminal 中无法输入 `Ctrl+S` 的环境）；调试模式下是下一步（step over）：执行下一行并在完成后暂停，下一行是函数调用时整段执行。第二键是小写 `s`，**不带 Ctrl** |
 | `C-c i` | 调试暂停时的步入（step into）：执行下一行并在完成后暂停；下一行是 `function` 或 `execute ... run function` 时进入被调函数，停在其第一行完成后。第二键是小写 `i`，**不带 Ctrl** |
 | `C-c C-n` / `C-c n` | 调试暂停时继续执行到下一断点或结束；无暂停行时立即清除高亮 |
@@ -326,6 +327,13 @@ System.out.println(output.text());   // The game is frozen
 - 教程完成后会自动关闭本次运行打开的只读 `*RedTrace Output*` 窗口，回到文件窗口和教程面板。界面导览和步骤提示里的 mode line 徽标使用当前语言的本地化文本：中文显示 `-- 普通模式 --`，英文显示 `-- NORMAL --`。
 - 目录中的 `Reset tutorial examples` 会先进入确认页，确认后覆盖当前语言的教程文件并清空进度。
 - 在教程文件中按 `C-c C-t`、`C-c t` 或 `M-x tutorial` 返回课程目录；有未保存修改或活动调试会话时会拒绝返回并提示，避免丢失内容。课程示例使用 `data storage`，因此可以反复运行而不依赖预先存在的计分项。
+
+### 内部 wiki（初始菜单 / `M-x wiki`）
+
+- 初始菜单新增 `Internal wiki...` 按钮，打开只读的内部 wiki 目录。目录列出 9 个页面：快速开始与常用流程、快捷键总表、编辑/选区与保存、窗口/目录与导航、运行命令与输出、调试流程、服务端/客户端与游戏上下文、命令与数据速查、教程与本 wiki。
+- 页面内容内置于 JAR 的 `wiki/<语言>/`，按当前界面语言加载，不写入应用目录；`M-x wiki`（别名 `internal-wiki`）也可从任意未修改缓冲区返回目录。
+- 页面是只读缓冲区（mode line 显示 `[RO]`）；标题以蓝色加粗显示，`[wiki:xxx]` 链接以青色下划线显示。把光标移到链接行按 `Enter` 打开目标页面，`[wiki:index]` 返回目录。非链接行按 `Enter` 只提示 `No wiki link on this line`，不会修改内容。
+- 打开 wiki 目录或页面时会拒绝未保存修改和活动调试会话；查看 wiki 不会改动文件或缓冲区状态。
 
 ### 错误诊断悬浮卡片（`C-c !`）
 
@@ -1244,6 +1252,7 @@ docs/DEBUG_API.md                       编辑器调试 API 与 NeoForge 接入�
 
 ### 未发布
 
+- 新增内置只读内部 wiki：开始菜单 `Internal wiki...` 或 `M-x wiki` 打开目录，提供 9 个中英文页面（快速开始、快捷键、编辑/选区/保存、窗口/目录/导航、运行/输出、调试、服务端/客户端/上下文、命令与数据速查、教程/wiki 本身）。页面用 `[wiki:页面]` 链接互相跳转，把光标移到链接行按 Enter 打开，`[wiki:index]` 返回目录；页面只读，标题加粗着色、链接青色下划线，内容跟随界面语言且不写入应用目录。
 - 修复第 8 课“手动服务端”步骤启动服务端后不自动前进：该步现在同时接受“手动服务端进入 `RUNNING` 自动推进”和原有的“按 Enter 跳过”；服务端就绪由后台服务端 tick 驱动教程刷新，不需要再按一次键。
 - 修复全屏重绘偶发残留上一帧零散字符：升级 JLine 3.30.4 → 4.7.1（包含 Windows 虚拟终端换行路径与全屏同步输出修复），并禁用 JLine 的插入/删除行滚动优化，避免高频刷新时终端中间帧留下残影。
 - 移除操作步骤的整窗聚光高亮（文件窗口、输出窗口和教程面板），尤其第 7 课调试代码、Game context 树和 execute 执行树不再被黄色覆盖，恢复并保留原始语法高亮、选区、光标和树样式；只保留第 1 课界面导览的 4 个区域高亮，以及 mode line/echo area 说明步骤的高亮和连接线。

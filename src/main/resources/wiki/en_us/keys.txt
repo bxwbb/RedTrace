@@ -1,0 +1,70 @@
+== Shortcut reference ==
+[wiki:index] Back to the wiki home
+Tip: M- means press Esc and then the key. After C-x or C-c, the echo area lists the available keys.
+
+== Cursor and scrolling ==
+Up / Down or C-p / C-n        Previous / next line
+Left / Right or C-b / C-f     Previous / next character
+C-a / C-e                     Beginning / end of line
+M-f / M-b                     Next / previous word
+M-< / M->                     Beginning / end of buffer
+C-v / M-v                     Page down / page up
+PageUp / PageDown             Page up / page down
+C-l                           Recenter the current line
+M-g g                         Jump to a line
+
+== Files and windows ==
+C-x C-f            Open a file or directory (Tab completes, C-p/C-n history)
+C-x 2 / C-x 3      Split below / to the right
+C-x o              Switch to the next window
+C-x 0 / C-x 1      Delete the current window / keep only the current window
+C-x ^ / C-x -      Increase / decrease window height
+C-x } / C-x {      Increase / decrease window width
+C-x +              Balance windows
+The focused window's mode line lights up and follows the focus after C-x o.
+
+== Save, quit and regions ==
+C-c s              Save in normal mode; step over while paused in debug mode
+C-x C-s / C-x s    Save the current file (plain C-s is not save)
+C-x C-w            Write to another file
+C-x C-c            Quit; asks yes/no when there are unsaved changes
+C-SPC              Set the mark
+M-w / C-w / C-y    Copy / cut / yank the region
+C-x h              Select the whole buffer
+C-g                Cancel the mark, prefix key or minibuffer input
+Enter              Newline in text buffers; open an entry in Dired; follow a wiki link
+
+== Run, debug and context ==
+C-c C-r            Run the current .mcfunction in normal mode; start debug in debug mode
+C-c C-d            Enter debug mode
+C-c s              Step over while paused
+C-c i              Step into while paused
+C-c C-n / C-c n    Continue to the next breakpoint or to the end
+C-c C-q            Leave debug mode
+C-c C-f            Release / lock the source cursor while paused
+C-x space          Toggle a breakpoint on the current .mcfunction line
+C-n / C-p / Enter  Select / expand a debug tree node
+C-c C-l            Load a game-context JSON file
+C-c C-w            Save the current game context (the paused state while debugging)
+C-c g              Open the function / tag / predicate link at point
+C-c !              Show the diagnostic card for the current line; Esc closes it
+Wait about 300ms   Show a read-only hover preview on a link
+
+== Common M-x commands ==
+Files: find-file, save-buffer, write-file, save-buffers-kill-terminal, save-buffers-kill-emacs
+Editing: goto-line, set-mark-command, kill-region, kill-ring-save, yank, mark-whole-buffer, recenter-top-bottom
+Movement: beginning-of-buffer, end-of-buffer, forward-char, backward-char, next-line, previous-line,
+      beginning-of-line, end-of-line, forward-word, backward-word, scroll-up, scroll-down
+Windows: split-window-below, split-window-right, other-window, delete-window, delete-other-windows,
+      balance-windows, enlarge-window, shrink-window, enlarge-window-horizontally, shrink-window-horizontally
+Context and debugging: load-game-context, save-game-context, redtrace-debug-mode, redtrace-exit-debug-mode,
+      toggle-debug-mode, redtrace-run-current-function, redtrace-step-over, redtrace-step-into,
+      redtrace-continue, redtrace-toggle-breakpoint, show-diagnostic
+Other: tutorial, wiki, internal-wiki, mts, minecraft_test_server
+
+== Commands, tutorial and wiki ==
+M-x                Enter an extended command (Tab completes, C-p/C-n history)
+M-x tutorial       Open the interactive tutorial list
+C-c C-t / C-c t    Open the interactive tutorial list
+M-x wiki           Open the internal wiki home (alias internal-wiki)
+M-x mts            Show Minecraft server command usage

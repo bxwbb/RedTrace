@@ -1,0 +1,49 @@
+== Quick start and common workflows ==
+[wiki:index] Back to the wiki home
+Tip: move the cursor to a link line starting with [wiki: and press Enter to open it; M-x wiki returns to the home.
+
+== From the start menu ==
+Starting RedTrace without a file shows the *RedTrace Menu*.
+Use Up/Down or C-p/C-n to select and Enter to confirm.
+  Open file...                 Open a file or directory
+  New empty *scratch* buffer   Start an empty buffer
+  Interactive tutorial...      Interactive tutorial
+  Internal wiki...             This internal wiki
+  Settings...                  Interface language and Minecraft server settings
+  Quit RedTrace                Quit
+
+== Open, edit, save, run ==
+1. Press C-x C-f, enter a path (Tab completes) and press Enter.
+2. Edit the file; in normal mode C-c s saves, as do C-x C-s and C-x s.
+3. C-x C-w writes to another file; C-x C-c quits and asks yes/no when there are unsaved changes.
+4. C-c C-r runs the current .mcfunction; the result appears in a read-only window on the right.
+5. C-x o switches to the output window; C-x o again returns to the file window.
+
+== Debugging workflow ==
+1. Press C-c C-d in a .mcfunction file to enter debug mode.
+2. Move to the line where execution should pause and press C-x space to set a breakpoint (red dot).
+3. Press C-c C-r to start debugging and pause at the breakpoint.
+4. Below the paused line are the inline summary and the Game context tree; C-n/C-p select nodes and Enter expands or collapses them.
+5. C-c s steps over, C-c i steps into, C-c n continues, and C-c C-q leaves debug mode.
+6. When the next line calls a function, an execute tree appears first with the i Into / s Over prompt; press i to step in or s to step over.
+
+== Server and client ==
+Press M-x and enter mts -s to start a manual Minecraft server; mts -rs cleans runtime data first.
+M-x mts -j "PlayerName" launches a separate client that joins the current server automatically.
+M-x mts -c "say hi" sends a server command; mts -u, -ue and -us refresh entities or scoreboards.
+M-x mts alone shows the usage; C-c C-l and C-c C-w load or save the game context.
+
+== Tutorial and this wiki ==
+C-c C-t, C-c t or M-x tutorial opens the interactive tutorial.
+M-x wiki opens this wiki's home. A [wiki:xxx] line is a link; move there and press Enter.
+Wiki pages are read-only and never modify files.
+
+== Related pages ==
+[wiki:keys] Shortcut reference
+[wiki:editing] Editing, regions and saving
+[wiki:windows] Windows, Dired and navigation
+[wiki:run] Running commands and output
+[wiki:debug] Debugging workflow
+[wiki:server] Server, client and game context
+[wiki:reference] Commands and data reference
+[wiki:tutorial] Tutorial and this wiki

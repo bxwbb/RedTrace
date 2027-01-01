@@ -1,0 +1,37 @@
+== Editing, regions and saving ==
+[wiki:index] Back to the wiki home
+Tip: in normal mode C-c s saves; while paused in debug mode C-c s steps over and does not save.
+
+== Typing and moving ==
+The arrow keys or C-p/C-n/C-b/C-f move the cursor; C-a/C-e go to line start/end; M-f/M-b move by word.
+Enter inserts a newline in text buffers; Backspace deletes backward; Delete or C-d deletes forward.
+Tab completes paths or command names inside the minibuffer.
+
+== Regions and the clipboard ==
+C-SPC sets the mark; move the cursor to select the region.
+M-w copies, C-w cuts and C-y yanks; C-x h selects the whole buffer.
+C-g cancels the mark or region. Read-only Dired, output and wiki buffers can be copied but not cut.
+
+== Saving, writing and quitting ==
+C-c s saves the current file in normal mode; C-x C-s and C-x s also work.
+C-x C-w writes to another file and asks before overwriting an existing target.
+C-x C-c quits and asks yes/no when there are unsaved changes.
+C-x C-f refuses to open another file while the current buffer has unsaved changes.
+The mode line shows -:**- when modified and -:--- when saved.
+
+== Dired ==
+C-x C-f opens a directory as a read-only Dired listing; Tab completes paths while typing.
+Enter opens the selected file or enters a subdirectory; ^ goes to the parent directory.
+
+== Diagnostics, links and hover previews ==
+C-c ! shows the diagnostic card for the current line and Esc closes it; leaving the cursor on an error line for about 300ms also opens it.
+Function names, function tags, predicates, block/entity types and item tags are links.
+Press C-c g on a link to open it; hovering for about 300ms shows a read-only preview.
+
+== Limits ==
+Undo/redo and incremental search are not implemented yet; plain C-s is not save.
+
+== Related pages ==
+[wiki:keys] Shortcut reference
+[wiki:windows] Windows, Dired and navigation
+[wiki:reference] Commands and data reference

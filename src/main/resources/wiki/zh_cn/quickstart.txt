@@ -1,0 +1,49 @@
+== 快速开始与常用流程 ==
+[wiki:index] 返回 wiki 目录
+提示：把光标移到以 [wiki: 开头的链接行，按 Enter 打开该页；按 M-x wiki 返回本目录。
+
+== 从启动菜单开始 ==
+不指定文件启动 RedTrace 时显示 *RedTrace Menu*。
+Up/Down 或 C-p/C-n 选择，Enter 确认。
+  Open file...                 打开文件或目录
+  New empty *scratch* buffer   新建空白缓冲区
+  Interactive tutorial...      交互式教程
+  Internal wiki...             这个内部 wiki
+  Settings...                  界面语言和 Minecraft 服务端设置
+  Quit RedTrace                退出
+
+== 打开、编辑、保存、运行 ==
+1. 按 C-x C-f 输入文件路径；Tab 补全，Enter 打开。
+2. 编辑文件；普通模式下 C-c s 保存，也可用 C-x C-s 或 C-x s。
+3. C-x C-w 另存为；C-x C-c 退出，有未保存修改时会询问 yes/no。
+4. C-c C-r 运行当前 .mcfunction，结果显示在右侧只读窗口。
+5. C-x o 切到输出窗口，再按 C-x o 回到文件窗口。
+
+== 调试流程 ==
+1. 在 .mcfunction 文件按 C-c C-d 进入调试模式。
+2. 把光标放到要暂停的行，按 C-x space 设置断点；行号栏出现红色圆点。
+3. C-c C-r 启动调试，命中断点后暂停。
+4. 暂停行下方是内联摘要和游戏上下文树；C-n/C-p 选节点，Enter 展开或折叠。
+5. C-c s 步过，C-c i 步入，C-c n 继续，C-c C-q 退出调试模式。
+6. 下一行是函数调用时会先显示执行树和 i Into / s Over 提示；按 i 步入，按 s 步过。
+
+== 服务端与客户端 ==
+按 M-x，输入 mts -s 启动手动 Minecraft 服务端；mts -rs 会先清理运行数据。
+M-x mts -j "PlayerName" 启动独立客户端并自动加入当前服务端。
+M-x mts -c "say hi" 发送服务端命令；mts -u、-ue、-us 刷新实体或计分板。
+单独 M-x mts 只显示用法；C-c C-l / C-c C-w 载入或保存游戏上下文。
+
+== 教程与 wiki ==
+C-c C-t、C-c t 或 M-x tutorial 打开交互式教程。
+M-x wiki 打开这个 wiki 的目录。每页的 [wiki:xxx] 是链接，移到该行按 Enter 打开。
+wiki 页面是只读的，不会修改任何文件。
+
+== 相关页面 ==
+[wiki:keys] 快捷键总表
+[wiki:editing] 编辑、选区与保存
+[wiki:windows] 窗口、目录与导航
+[wiki:run] 运行命令与输出
+[wiki:debug] 调试流程
+[wiki:server] 服务端、客户端与游戏上下文
+[wiki:reference] 命令与数据速查
+[wiki:tutorial] 教程与本 wiki

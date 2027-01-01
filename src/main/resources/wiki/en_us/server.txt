@@ -1,0 +1,40 @@
+== Server, client and game context ==
+[wiki:index] Back to the wiki home
+Tip: Minecraft servers and clients are real Java processes; RedTrace handles the EULA and download on first use.
+
+== Starting a manual server ==
+Press M-x and enter mts -s to start a manual Minecraft server; mts -rs cleans runtime files first.
+Append -Xms<size> and -Xmx<size> in any order; JVM defaults are used when omitted.
+Missing server files or EULA are prompted; after accepting the EULA, a missing server.jar is downloaded and verified.
+Settings -> Minecraft server configures IP, port, the Java 25 path, proxy, EULA, client directory and the server download.
+The server directory is minecraft-server/26.3 under the application directory; only one server may run at a time.
+
+== Joining a client ==
+While a manual server or the active debug session owns a RUNNING server, use M-x mts -j "PlayerName".
+The name must be 3-16 letters, digits or underscores; a separate client starts and joins the current server automatically.
+The client is op'd on join and is stopped when it leaves.
+
+== Server commands ==
+M-x mts -c "say hi" sends one console command.
+M-x mts -u refreshes all server state (currently entities and all scoreboards).
+M-x mts -ue refreshes entities; M-x mts -us refreshes entities and synchronizes scoreboards.
+M-x mts alone only prints usage and sends no command.
+Server commands require a RUNNING server owned by a manual server or an active debug session.
+
+== Server status ==
+The server status mark at the right end of every mode line is gray when stopped, yellow when starting and green when running.
+Settings -> Minecraft server changes the server download, EULA, Java path, proxy and client directory.
+
+== Game context ==
+C-c C-l opens a file and loads the game context; C-c C-w saves the current context, or the paused state while debugging.
+While paused, the Game context tree shows Storage, Scoreboard, Game Rules, Entities, Teams, Dimensions and Referenced Blocks.
+C-n/C-p selects nodes and Enter expands or collapses them; browsing the tree does not execute commands.
+
+== Debugging with a server ==
+In debug mode, C-c C-r starts a server automatically (or reuses a manual server), freezes the game, synchronizes gamerules and reads an entity snapshot.
+The debug session then executes commands one by one and mirrors each command to the server.
+
+== Related pages ==
+[wiki:debug] Debugging workflow
+[wiki:reference] Commands and data reference
+[wiki:keys] Shortcut reference

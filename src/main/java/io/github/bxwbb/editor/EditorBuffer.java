@@ -31,6 +31,7 @@ public final class EditorBuffer {
     private final boolean bom;
     private final boolean readOnly;
     private final boolean welcome;
+    private final boolean wiki;
     private ChoiceMenu menu;
     private boolean modified;
     private long contentVersion;
@@ -54,6 +55,13 @@ public final class EditorBuffer {
     private EditorBuffer(Path path, String displayName, List<String> lines, boolean directoryListing,
                          List<Entry> entries, String lineSeparator, boolean bom, boolean readOnly,
                          boolean welcome) {
+        this(path, displayName, lines, directoryListing, entries, lineSeparator, bom, readOnly,
+                welcome, false);
+    }
+
+    private EditorBuffer(Path path, String displayName, List<String> lines, boolean directoryListing,
+                         List<Entry> entries, String lineSeparator, boolean bom, boolean readOnly,
+                         boolean welcome, boolean wiki) {
         this.path = path;
         this.displayName = displayName;
         this.lines = new ArrayList<>(lines);
@@ -63,6 +71,7 @@ public final class EditorBuffer {
         this.bom = bom;
         this.readOnly = readOnly;
         this.welcome = welcome;
+        this.wiki = wiki;
     }
 
     public static EditorBuffer scratch() {
@@ -77,6 +86,21 @@ public final class EditorBuffer {
 
     public boolean isWelcome() {
         return welcome;
+    }
+
+    /** 只读的内部 wiki 页面。 */
+    public static EditorBuffer wiki(String displayName, String text, List<FormattedText> formattedLines) {
+        Objects.requireNonNull(displayName, "displayName");
+        Objects.requireNonNull(text, "text");
+        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+        EditorBuffer buffer = new EditorBuffer(null, displayName, List.of(normalized.split("\n", -1)),
+                false, List.of(), "\n", false, true, false, true);
+        buffer.formattedLines = formattedLines == null ? List.of() : List.copyOf(formattedLines);
+        return buffer;
+    }
+
+    public boolean isWiki() {
+        return wiki;
     }
 
     /** 只读按钮菜单缓冲区：line(i) 是对应按钮的文本，真正的布局由渲染器负责。 */

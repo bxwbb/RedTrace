@@ -873,7 +873,9 @@ public final class EmacsSession {
     }
 
     private void enterPressed() {
-        if (selected.buffer.isDirectoryListing()) {
+        if (selected.buffer.isWiki()) {
+            followWikiLinkOnCurrentLine();
+        } else if (selected.buffer.isDirectoryListing()) {
             openCurrentDirectoryEntry();
         } else if (selected.buffer.isWelcome()) {
             startScratchBuffer();
@@ -918,6 +920,7 @@ public final class EmacsSession {
             case "open-file" -> beginFindFileMinibuffer();
             case "scratch" -> startScratchBuffer();
             case "tutorial" -> openSubmenu(StartMenus.TUTORIAL);
+            case "wiki" -> openSubmenu(StartMenus.WIKI);
             case "tutorial-reset" -> openSubmenu(StartMenus.TUTORIAL_RESET);
             case "tutorial-reset-confirm" -> resetTutorialExamples();
             case "settings" -> openSubmenu(StartMenus.SETTINGS);
@@ -945,6 +948,8 @@ public final class EmacsSession {
                     chooseMenuLanguage(id.substring("language:".length()));
                 } else if (id.startsWith("tutorial:")) {
                     openTutorialLesson(id.substring("tutorial:".length()));
+                } else if (id.startsWith("wiki:")) {
+                    openWikiPage(id.substring("wiki:".length()));
                 } else {
                     message = EditorLocalization.t("Unknown menu action: %s", id);
                 }
@@ -986,6 +991,83 @@ public final class EmacsSession {
         endTutorialFlow();
         startMenuHistory.clear();
         showStartMenu(StartMenus.TUTORIAL);
+    }
+
+    /** M-x wiki：打开内部 wiki 目录；未保存修改和活动调试会话会被拒绝。 */
+    private void openWikiMenu() {
+        if (debugSessionActive()) {
+            message = EditorLocalization.t(
+                    "Debug session active; press C-c C-q to leave debug mode before opening the internal wiki");
+            return;
+        }
+        if (selected.buffer.isModified()) {
+            message = EditorLocalization.t("Unsaved changes; save with C-c s or C-x C-w first");
+            return;
+        }
+        endTutorialFlow();
+        startMenuHistory.clear();
+        showStartMenu(StartMenus.WIKI);
+    }
+
+    private void openWikiPage(String pageId) {
+        WikiRepository.Page page = WikiRepository.page(pageId);
+        if (page == null) {
+            message = EditorLocalization.t("Unknown wiki page: %s", pageId);
+            return;
+        }
+        if (debugSessionActive()) {
+            message = EditorLocalization.t(
+                    "Debug session active; press C-c C-q to leave debug mode before opening the internal wiki");
+            return;
+        }
+        if (selected.buffer.isModified()) {
+            message = EditorLocalization.t("Unsaved changes; save with C-c s or C-x C-w first");
+            return;
+        }
+        try {
+            String text = WikiRepository.content(page);
+            EditorBuffer wiki = EditorBuffer.wiki("*Wiki: " + WikiRepository.title(page) + "*",
+                    text, WikiFormatter.format(text));
+            endTutorialFlow();
+            selected.buffer = wiki;
+            selected.lineIndex = 0;
+            selected.charOffset = 0;
+            selected.topLine = 0;
+            selected.leftColumn = 0;
+            selected.goalColumn = -1;
+            clearMark();
+            mode = InputMode.NORMAL;
+            applyWindowGeometry();
+            message = EditorLocalization.t(
+                    "Wiki page: %s (move to a [wiki:name] link line and press Enter; M-x wiki returns to the home)",
+                    WikiRepository.title(page));
+        } catch (IOException | RuntimeException exception) {
+            message = EditorLocalization.t("Failed to load wiki page: %s", detailOf(exception));
+        }
+    }
+
+    /** wiki 页面的 Enter：当前行是 [wiki:xxx] 链接时打开目标，否则给出提示。 */
+    private void followWikiLinkOnCurrentLine() {
+        String line = selected.buffer.line(selected.lineIndex).stripLeading();
+        if (!line.startsWith("[wiki:")) {
+            message = EditorLocalization.t("No wiki link on this line");
+            return;
+        }
+        int end = line.indexOf(']');
+        if (end < 0) {
+            message = EditorLocalization.t("No wiki link on this line");
+            return;
+        }
+        String target = line.substring("[wiki:".length(), end);
+        if (target.isEmpty() || !target.matches("[A-Za-z0-9_-]+")) {
+            message = EditorLocalization.t("No wiki link on this line");
+            return;
+        }
+        if (target.equals("index")) {
+            showStartMenu(StartMenus.WIKI);
+            return;
+        }
+        openWikiPage(target);
     }
 
     private void openTutorialLesson(String lessonId) {
@@ -4285,6 +4367,8 @@ public final class EmacsSession {
                     else runSimulationCommand();
                 }),
                 new ExtendedCommand("tutorial", this::openTutorialMenu),
+                new ExtendedCommand("wiki", this::openWikiMenu),
+                new ExtendedCommand("internal-wiki", this::openWikiMenu),
                 new ExtendedCommand("redtrace-step-over", this::debugStepNextCommand),
                 new ExtendedCommand("redtrace-step-into", this::debugStepIntoCommand),
                 new ExtendedCommand("redtrace-continue", this::debugContinueCommand),

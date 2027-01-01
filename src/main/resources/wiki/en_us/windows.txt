@@ -1,0 +1,32 @@
+== Windows, Dired and navigation ==
+[wiki:index] Back to the wiki home
+Tip: windows are separated by box-drawing lines; each window has its own mode line, cursor and scroll position.
+
+== Window operations ==
+C-x 2          Split the current window below
+C-x 3          Split the current window to the right
+C-x o          Switch to the next window
+C-x 0          Delete the current window
+C-x 1          Keep only the current window
+C-x ^ / C-x -  Increase / decrease window height
+C-x } / C-x {  Increase / decrease window width
+C-x +          Balance all windows
+
+== Focus and the mode line ==
+The focused window's mode line is reverse-highlighted; C-x o moves the lit mode line with the focus.
+Each mode line shows the mode, file name, modification marker and [RW]/[RO] status.
+A vertical split needs at least one text row and one mode line per window; a horizontal split has a minimum width.
+
+== Files and directories ==
+C-x C-f opens a file or directory; Tab completes while typing and C-p/C-n browse path history.
+The prompt is prefilled with the current file path; *scratch* uses the current directory.
+Opening a directory shows the read-only Dired browser; Enter opens an entry and ^ goes to the parent.
+
+== M-x and navigation ==
+M-x prompts for an extended command; Tab completes and C-p/C-n browse history. Enter on an empty prompt repeats the last complete extended command.
+M-g g jumps to a line; C-l recenters the current line; C-v/M-v page through the buffer.
+
+== Related pages ==
+[wiki:keys] Shortcut reference
+[wiki:editing] Editing, regions and saving
+[wiki:tutorial] Tutorial and this wiki

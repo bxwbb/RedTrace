@@ -63,7 +63,7 @@ java -jar build\libs\RedTrace-1.3.0-cli-all.jar examples\hello.mcfunction
 java -jar build\libs\RedTrace-1.3.0-cli-all.jar --help
 ```
 
-Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a tall enough terminal the top shows the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt), otherwise it falls back to a concise `RedTrace` text title. The version, divider and character buttons are centered in a column with `[ Open file... ]`, `[ New empty *scratch* buffer ]`, `[ Settings... ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. “Settings...” contains “Language: …”; the language page offers `简体中文`, `English` and `< Back`, and confirming immediately rebuilds the menu and writes `language=` into `RedTrace.ini` while preserving other config lines. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
+Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a tall enough terminal the top shows the RedTrace logo made from characters in [title.txt](src/main/resources/title.txt), otherwise it falls back to a concise `RedTrace` text title. The version, divider and character buttons are centered in a column with `[ Open file... ]`, `[ New empty *scratch* buffer ]`, `[ Interactive tutorial... ]`, `[ Internal wiki... ]`, `[ Settings... ]` and `[ Quit RedTrace ]`. Up/Down or `C-p`/`C-n` move the selection cyclically; the selected button is reverse-video with a `>` marker; `Enter` confirms, and long lists scroll to keep the selection visible. “Settings...” contains “Language: …”; the language page offers `简体中文`, `English` and `< Back`, and confirming immediately rebuilds the menu and writes `language=` into `RedTrace.ini` while preserving other config lines. `C-x C-f` still opens a file directly and `C-x C-c` quits. The menu logic is encapsulated in reusable `ChoiceMenu`; the character welcome page `WelcomeScreen` remains in the code but is no longer the startup page.
 
 ### Key bindings
 
@@ -90,6 +90,7 @@ Starting without a file shows the read-only `*RedTrace Menu*` start menu: on a t
 | `M-x` | Open the bottom `M-x ` command minibuffer: enter an Emacs command name and press `Enter`; `Tab` completes command names (unique match, common prefix, paginated candidates), `C-p`/`C-n` browse this session's command history, and empty input repeats the last command |
 | `C-c C-r` | Run the saved `.mcfunction` and show output on the right; normal mode uses the Minecraft server path asynchronously when a server is available (falling back to a local synchronous run), while debug mode runs with breakpoints and starts the Minecraft server |
 | `C-c C-t` / `C-c t` | Open the interactive tutorial menu; also available as `M-x tutorial`. Returning from a tutorial file is refused when there are unsaved changes or an active debug session |
+| `M-x wiki` | Open the built-in internal wiki home (operation flows and shortcuts); alias `M-x internal-wiki`, or use `Internal wiki...` in the start menu |
 | `C-c s` | Save the current file in normal mode (useful in cmd/Windows Terminal where `Ctrl+S` is swallowed); in debug mode, step over while paused |
 | `C-c i` | Step into while paused |
 | `C-c C-n` / `C-c n` | Continue to the next breakpoint or completion |
@@ -277,6 +278,13 @@ The main editor currently has no undo/redo, incremental search or configurable w
 - When a tutorial lesson finishes, the read-only `*RedTrace Output*` window opened by that tutorial run is closed automatically, returning to the file window and tutorial panel. The mode-line badge shown in the interface tour and step instructions follows the current language: Chinese shows `-- 普通模式 --` and English shows `-- NORMAL --`.
 - `Reset tutorial examples` opens a confirmation page; confirming overwrites the current language's lesson files and clears progress.
 - In a tutorial file, press `C-c C-t`, `C-c t` or run `M-x tutorial` to return to the lesson list; unsaved changes or an active debug session block the shortcut with a message so content is not lost. The examples use `data storage`, so they can be rerun without relying on pre-existing scoreboard objectives.
+
+### Internal wiki (start menu / `M-x wiki`)
+
+- The start menu now has an `Internal wiki...` button that opens the read-only internal wiki home. The directory lists nine pages: quick start and common workflows, shortcut reference, editing/regions/saving, windows/Dired/navigation, running commands and output, debugging workflow, server/client/game context, commands and data reference, and tutorial/this wiki.
+- Page content is built into the JAR under `wiki/<language>/` and loaded for the current interface language without writing to the application directory; `M-x wiki` (alias `internal-wiki`) also returns to the home from any unmodified buffer.
+- Pages are read-only buffers (the mode line shows `[RO]`); headings are blue and bold and `[wiki:xxx]` links are cyan and underlined. Move the cursor to a link line and press `Enter` to open it; `[wiki:index]` returns home. Pressing `Enter` on a non-link line only reports `No wiki link on this line` and changes nothing.
+- Opening the wiki home or a page refuses unsaved changes and an active debug session; browsing the wiki never modifies files or buffer contents.
 
 ### Diagnostic cards (`C-c !`)
 
@@ -1075,6 +1083,7 @@ Tests cover SNBT types/escaping/typed arrays/paths, storage and scoreboard opera
 
 ### Unreleased
 
+- Added a built-in read-only internal wiki: the start menu's `Internal wiki...` item or `M-x wiki` opens a nine-page English/Chinese manual (quick start, shortcuts, editing/regions/saving, windows/Dired/navigation, running/output, debugging, server/client/context, commands and data reference, and the tutorial/wiki itself). Pages link to each other with `[wiki:page]`; move to a link line and press Enter, and `[wiki:index]` returns home. Pages are read-only, headings are bold and colored, links are cyan and underlined, and content follows the interface language without writing to the application directory.
 - Fixed Lesson 8's manual-server step not advancing after the server was started: the step now advances automatically when the manual server reaches `RUNNING` and still accepts Enter to skip; the background server tick drives the tutorial refresh, so no extra key press is required.
 - Fixed occasional scattered characters left from the previous frame during full-screen redraws: upgraded JLine 3.30.4 → 4.7.1 (which includes the Windows virtual terminal wrap-path and full-screen synchronized-output fixes) and disabled JLine's insert/delete-line scroll optimization so high-frequency refreshes cannot leave intermediate-frame artifacts.
 - Removed whole-window spotlight overlays from action steps (file window, output window and tutorial panel). In particular, Lesson 7's debug code, Game context tree and execute trees are no longer covered in yellow, so syntax highlighting, regions, the cursor and tree styles keep their original colors. Only Lesson 1's four interface-tour highlights and the mode line/echo area explanation highlights with connectors remain.

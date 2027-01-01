@@ -1,0 +1,38 @@
+== 命令与数据速查 ==
+[wiki:index] 返回 wiki 目录
+提示：这里只列出常用范围；RedTrace 不是完整的 Minecraft 服务器实现。
+
+== 支持的命令 ==
+数据：data get / merge / modify / remove，目标支持 storage、entity、block。
+输出：say、tellraw、title。
+计分板与世界：scoreboard objectives/players、team、effect、tag、summon、tp/teleport、kill、gamerule、random。
+函数：function、return。
+执行：execute。
+
+== SNBT 与 NBT 路径 ==
+SNBT 支持复合标签、列表、数组、字符串、数字（b/s/l/f/d 后缀）和转义。
+NBT 路径支持多选下标、负数下标，以及 set、merge、append、prepend、insert、compute、remove 操作。
+data get/merge/modify/remove 可作用于 storage、entity 和 block 目标。
+
+== execute ==
+条件：if/unless 的 data、predicate、function、entity、block、score、items。
+修饰符：as、at、positioned、in；可以组合多个条件、修饰符和 store。
+store：result/success 可写入 storage、entity 或 scoreboard；支持 run 和结尾 final 条件。
+
+== 函数与宏 ==
+function 支持函数标签；函数文件可使用宏参数 $(name)。
+return 支持 return <int>、return fail、return run <command>；execute store 可以包裹 return 的连接行。
+函数返回后调用者继续执行调用行之后的内容；嵌套函数各自结束自己的函数体。
+
+== 输出与格式 ==
+say、tellraw、title 的可见文本进入输出窗口；tellraw 支持文本组件、颜色和样式；title 支持 title/subtitle/actionbar/times/clear/reset。
+输出行带时间戳和语法颜色；调试时内联摘要使用去掉格式后的文本。
+
+== 限制 ==
+RedTrace 只模拟无需真实世界状态的子集；命令方块链等未实现。
+不支持的命令会产生解析错误并在输出中报告。完整支持列表、参数和更新日志见项目 README。
+
+== 相关页面 ==
+[wiki:run] 运行命令与输出
+[wiki:debug] 调试流程
+[wiki:quickstart] 快速开始与常用流程

@@ -20,6 +20,7 @@ public final class StartMenus {
     public static final String SERVER = "minecraft-server";
     public static final String TUTORIAL = "tutorial";
     public static final String TUTORIAL_RESET = "tutorial-reset";
+    public static final String WIKI = "wiki";
 
     private StartMenus() {
     }
@@ -31,6 +32,7 @@ public final class StartMenus {
             case SERVER -> server();
             case TUTORIAL -> tutorial();
             case TUTORIAL_RESET -> tutorialReset();
+            case WIKI -> wiki();
             default -> main();
         };
     }
@@ -47,6 +49,7 @@ public final class StartMenus {
                         new ChoiceMenu.Item("open-file", EditorLocalization.t("Open file...")),
                         new ChoiceMenu.Item("scratch", EditorLocalization.t("New empty *scratch* buffer")),
                         new ChoiceMenu.Item("tutorial", EditorLocalization.t("Interactive tutorial...")),
+                        new ChoiceMenu.Item("wiki", EditorLocalization.t("Internal wiki...")),
                         new ChoiceMenu.Item("settings", EditorLocalization.t("Settings...")),
                         new ChoiceMenu.Item("quit", EditorLocalization.t("Quit RedTrace")))));
     }
@@ -83,6 +86,20 @@ public final class StartMenus {
                         new ChoiceMenu.Item("tutorial-reset-confirm",
                                 EditorLocalization.t("Yes, reset")),
                         new ChoiceMenu.Item("back", EditorLocalization.t("< Back")))));
+    }
+
+    public static EditorBuffer wiki() {
+        List<ChoiceMenu.Item> items = new ArrayList<>();
+        for (WikiRepository.Page page : WikiRepository.pages()) {
+            items.add(new ChoiceMenu.Item("wiki:" + page.id(), WikiRepository.title(page)));
+        }
+        items.add(new ChoiceMenu.Item("back", EditorLocalization.t("< Back")));
+        return EditorBuffer.menu(new ChoiceMenu(
+                WIKI, List.of(),
+                EditorLocalization.t("RedTrace internal wiki"),
+                EditorLocalization.t("Operation flows and shortcuts"),
+                EditorLocalization.t("Up/Down Select  Enter Open  M-x wiki Home"),
+                items));
     }
 
     public static EditorBuffer settings() {

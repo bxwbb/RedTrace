@@ -1,0 +1,38 @@
+== Commands and data reference ==
+[wiki:index] Back to the wiki home
+Tip: this is a quick summary; RedTrace is not a complete Minecraft server implementation.
+
+== Supported commands ==
+Data: data get / merge / modify / remove with storage, entity and block targets.
+Output: say, tellraw, title.
+Scoreboard and world: scoreboard objectives/players, team, effect, tag, summon, tp/teleport, kill, gamerule, random.
+Functions: function, return.
+Execution: execute.
+
+== SNBT and NBT paths ==
+SNBT supports compounds, lists, arrays, strings, numbers with b/s/l/f/d suffixes and escapes.
+NBT paths support multi-select indices, negative indices and set, merge, append, prepend, insert, compute, remove.
+data get/merge/modify/remove work on storage, entity and block targets.
+
+== execute ==
+Conditions: if/unless with data, predicate, function, entity, block, score and items.
+Modifiers: as, at, positioned and in; conditions, modifiers and store can be combined.
+Store: result/success can write to storage, entity or scoreboard; run and final conditions are supported.
+
+== Functions and macros ==
+function supports function tags; function files can use macro arguments $(name).
+return supports return <int>, return fail and return run <command>; execute store can wrap return.
+After a function returns, the caller continues after the calling line; nested functions each finish their own body.
+
+== Output and formatting ==
+Visible say, tellraw and title text goes to the output window; tellraw supports text components, colors and styles; title supports title/subtitle/actionbar/times/clear/reset.
+Output lines carry timestamps and syntax colors; debug inline summaries use plain visible text.
+
+== Limits ==
+RedTrace simulates the subset that does not require real world state; command-block chains and similar systems are not implemented.
+Unsupported commands report parse errors in the output. The full support list, parameters and changelog are in the project README.
+
+== Related pages ==
+[wiki:run] Running commands and output
+[wiki:debug] Debugging workflow
+[wiki:quickstart] Quick start and common workflows
