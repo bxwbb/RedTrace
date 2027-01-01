@@ -177,7 +177,7 @@ class TutorialUiTest {
             assertTrue(hasConnectorLine(session), "echo area 应有从教程面板引出的连接线");
             enter(session);
             assertStep(session, "Step 5/12");
-            assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
+            assertNoSpotlight(session);
 
             // 回车是插入新行，不是“向下移动光标”；不应完成移动步骤。
             enter(session);
@@ -207,12 +207,12 @@ class TutorialUiTest {
 
             press(session, 'c', 'r');
             assertStep(session, "Step 11/12");
-            assertSpotlight(session, EmacsSession.TutorialSpotlight.OUTPUT_WINDOW);
+            assertNoSpotlight(session);
             press(session, 'x');
             type(session, "o");
             assertEquals("*RedTrace Output*", session.buffer().displayName());
             assertStep(session, "Step 12/12");
-            assertSpotlight(session, EmacsSession.TutorialSpotlight.FILE_WINDOW);
+            assertNoSpotlight(session);
             press(session, 'x');
             type(session, "o");
             assertTrue(session.message().contains("Tutorial lesson complete"), session.message());
@@ -388,7 +388,7 @@ class TutorialUiTest {
         String spotlightBackground = "48;2;250;214;120";
         assertFalse(screen.lines().stream()
                         .anyMatch(line -> line.contains(spotlightBackground)),
-                "光标闯关不应绘制整窗聚光高亮");
+                "当前步骤不应绘制整窗聚光高亮");
     }
 
     @Test
@@ -453,6 +453,14 @@ class TutorialUiTest {
                 return debug != null && debug.getState() == DebugState.PAUSED;
             }, "教程断点暂停");
             assertStep(session, "Step 4/13");
+            assertNoSpotlight(session);
+            Screen paused = EmacsRenderer.render(session, 30, 120);
+            assertTrue(paused.lines().stream().anyMatch(line ->
+                            line.contains(EmacsRenderer.DEBUG_LINE_HIGHLIGHT_STYLE)),
+                    "调试暂停行和树应保留原始蓝色高亮");
+            assertTrue(paused.lines().stream().anyMatch(line ->
+                            line.contains(EmacsRenderer.DEBUG_TREE_SELECTED_STYLE)),
+                    "调试树选中行应保留白色选中样式");
 
             // 展开 Game context，逐层进入 Storage 和 rt_demo:demo。
             enter(session);
