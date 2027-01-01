@@ -1,6 +1,6 @@
 # ==================== CURSOR QUEST ====================
-# Reach each checkpoint. The tutorial advances only when the cursor is actually on it.
-# Up/down/left/right are the four arrow keys or C-p / C-n / C-b / C-f.
+# Reach each checkpoint. The cursor must sit on the LEFTMOST character of its [label], the [ character itself.
+# C-e stops at the line end after the end label; C-a stops at column 1 (the leading #). Each step states the exact target.
 #
 #       [2UP] .... [4LEFT] .................... [3RIGHT]
 #         |

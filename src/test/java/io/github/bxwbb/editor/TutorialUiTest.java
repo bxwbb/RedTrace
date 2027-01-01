@@ -263,6 +263,8 @@ class TutorialUiTest {
             session.resize(30, 120);
             choose(session, "tutorial:cursor");
             assertStep(session, "Step 1/13");
+            assertTrue(session.message().contains("LEFTMOST character of [1DOWN]"),
+                    session.message());
             assertTrue(session.buffer().isReadOnly(), "光标闯关地图应以只读缓冲区打开");
             assertFalse(session.buffer().isEditable());
             String mapFirstLine = session.buffer().line(0);
@@ -338,6 +340,8 @@ class TutorialUiTest {
             assertStep(session, "Step 11/13");
             session.handleKey(KeyEvent.meta('<'));
             assertStep(session, "Step 12/13");
+            assertTrue(session.message().contains("LEFTMOST character of [11PAGEDOWN]"),
+                    session.message());
 
             // 第 12 关：C-v 翻到下半页，再 C-n/C-p 调整到 [11PAGEDOWN]。
             press(session, 'v');
